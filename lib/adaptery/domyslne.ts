@@ -7,6 +7,7 @@ import { ALLEGRO_ZAPIS_DEFINITION } from './allegro-zapis'
 import { BASE_COURIER_DEFINITION } from './basecourier'
 import { BASE_COURIER_ZAPIS_DEFINITION } from './basecourier-zapis'
 import { DPD_DEFINITION, DPD_ZAPIS_DEFINITION } from './dpd'
+import { FAKTUROWNIA_DEFINITION } from './fakturownia'
 import { IDOSELL_DEFINITION, IDOSELL_ZAPIS_DEFINITION } from './idosell'
 import { INPOST_SHIPX_DEFINITION } from './inpost'
 import { INPOST_SHIPX_ZAPIS_DEFINITION } from './inpost-zapis'
@@ -50,5 +51,6 @@ export function defaultRegistry(): AdapterRegistry {
     PP_DEFINITION,
     PP_ZAPIS_DEFINITION,
     KSEF_DEFINITION,
+    FAKTUROWNIA_DEFINITION,
   ])
 }

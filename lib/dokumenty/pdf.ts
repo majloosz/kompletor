@@ -1,8 +1,10 @@
 // PDF wystawionej faktury zamówienia: przycisk „PDF” na karcie zamówienia i punkt zaczepienia dla maila
 // „Faktura” / „Wysłane” z załącznikiem (poczta woła `pdfFakturyZamowienia` zamiast własnego pobierania).
 // Plik przychodzi z programu do faktur na żądanie i nie jest zapisywany w bazie ani na dysku (to dane klienta).
-// Program wFirma (`invoices/download`) i „KSeF bezpośrednio” (nasz generator: faktura przyjęta w KSeF albo wystawiona
+// Program wFirma (`invoices/download`), Fakturownia (`invoices/<id>.pdf`) i „KSeF bezpośrednio” (nasz generator: faktura przyjęta w KSeF albo wystawiona
 // poza KSeF dla osoby prywatnej); inny program dopisze się tu przez zdolność `pdf` dostawcy.
+import { FakturowniaAdapter } from '../adaptery/fakturownia'
+import { FAKTUROWNIA_KEY, SEKRETY_FAKTUROWNI } from '../fakturownia/ustawienia'
 import type { PrismaClient } from '@prisma/client'
 import { PODGLAD_AUDIT } from '../klienci/odczyt'
 import { WFIRMA_KEYS } from '../konfiguracja'
@@ -72,15 +74,25 @@ export async function pdfFakturyZamowienia(db: PrismaClient, orderId: string, de
   if (u.program === 'ksef') return pdfFakturyKsef(db, orderId, deps)
   const f = await wystawionaFaktura(db, orderId, deps.packageNo, deps.docId)
   if (!f?.wfirmaDocId) throw new BladPdfFaktury('To zamówienie nie ma jeszcze wystawionej faktury', 404)
-  if (u.program !== 'wfirma') throw new BladPdfFaktury('PDF faktury jest dostępny z programu wFirma albo Faktury Kompletora + KSeF', 409)
-  const k = await resolveSecrets(db, WFIRMA_KEYS, deps.secrets)
-  if (!WFIRMA_KEYS.every((n) => k[n])) throw new BladPdfFaktury('Brak kluczy wFirmy w konfiguracji firmy', 409)
-  const zapis = new WfirmaZapis({ accessKey: k['WFIRMA_ACCESS_KEY']!, secretKey: k['WFIRMA_SECRET_KEY']!, appKey: k['WFIRMA_APP_KEY']!, companyId: k['WFIRMA_COMPANY_ID']! }, deps.fetch ?? fetch, 0, 60_000)
   let pdf: { contentType: string; base64: string }
-  try {
-    pdf = await zapis.pobierzPdf(f.wfirmaDocId)
-  } catch (e) {
-    throw new BladPdfFaktury(`Nie udało się pobrać PDF z wFirmy: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+  if (u.program === FAKTUROWNIA_KEY) {
+    const k = await resolveSecrets(db, SEKRETY_FAKTUROWNI, deps.secrets)
+    if (!SEKRETY_FAKTUROWNI.every((n) => k[n])) throw new BladPdfFaktury('Brak subdomeny albo tokenu Fakturowni w konfiguracji firmy', 409)
+    try {
+      pdf = await new FakturowniaAdapter({ secrets: k, fetch: deps.fetch ?? fetch }).getInvoicePdf(f.wfirmaDocId)
+    } catch (e) {
+      throw new BladPdfFaktury(`Nie udało się pobrać PDF z Fakturowni: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+    }
+  } else {
+    if (u.program !== 'wfirma') throw new BladPdfFaktury('PDF faktury jest dostępny z programu wFirma, Fakturownia albo Faktury Kompletora + KSeF', 409)
+    const k = await resolveSecrets(db, WFIRMA_KEYS, deps.secrets)
+    if (!WFIRMA_KEYS.every((n) => k[n])) throw new BladPdfFaktury('Brak kluczy wFirmy w konfiguracji firmy', 409)
+    const zapis = new WfirmaZapis({ accessKey: k['WFIRMA_ACCESS_KEY']!, secretKey: k['WFIRMA_SECRET_KEY']!, appKey: k['WFIRMA_APP_KEY']!, companyId: k['WFIRMA_COMPANY_ID']! }, deps.fetch ?? fetch, 0, 60_000)
+    try {
+      pdf = await zapis.pobierzPdf(f.wfirmaDocId)
+    } catch (e) {
+      throw new BladPdfFaktury(`Nie udało się pobrać PDF z wFirmy: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+    }
   }
   await db.auditLog.create({ data: { entity: PODGLAD_AUDIT, entityId: orderId, actorId: deps.actorId, after: { cel: CEL_PDF_FAKTURY, zakres: 'PELNY', docId: f.wfirmaDocId } } })
   return { nazwaPliku: nazwa(f.number, f.wfirmaDocId), contentType: pdf.contentType, bytes: new Uint8Array(Buffer.from(pdf.base64, 'base64')), numer: f.number }
