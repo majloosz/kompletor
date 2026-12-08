@@ -81,8 +81,8 @@ export function zrodloPdfZDokumentow(deps: { env?: Record<string, string | undef
     async pobierz(db, p) {
       const { program } = await ustawieniaDokumentowFirmy(db)
       if (program === 'brak') return { stan: 'BRAK', powod: 'firma nie wystawia dokumentów sprzedaży w Kompletorze (Ustawienia → Dokumenty i faktury → Dokumenty sprzedaży)' }
-      // wFirma i „KSeF bezpośrednio” (nasz generator; `docId` = id faktury KSeF) przez `pdfFakturyZamowienia`
-      if (program === 'wfirma' || program === 'ksef' || program === FAKTUROWNIA_KEY) return wfirma.pobierz(db, p)
+      // Wbudowana Fakturownia korzysta z programu zapisanego przy próbie. Jawna fabryka adaptera może ją zastąpić.
+      if (program === 'wfirma' || program === 'ksef' || (program === FAKTUROWNIA_KEY && !deps.dostawca)) return wfirma.pobierz(db, p)
       let d: DostawcaDokumentow | null
       try {
         d = await fabryka(db, program)

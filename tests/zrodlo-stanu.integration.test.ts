@@ -225,7 +225,7 @@ describe('ustawienia z panelu', () => {
   it('walidacja: zły NIP, nieznany program, paragon, seria bez {NR}, „przed wysyłką” bez programu', async () => {
     await expect(zapiszProfilFirmy(db, { nip: '1234567890' }, 'u1')).rejects.toBeInstanceOf(ProfilFirmyError)
     const lista = programyDoWyboru(defaultRegistry().list())
-    const zle: Record<string, string>[] = [{ program: 'fakturownia.v1' }, { program: 'KSEF' }, { rodzaj: 'paragon' }, { seriaWzor: 'FV/{MM}' }, { program: 'brak', przedWysylka: 'tak' }]
+    const zle: Record<string, string>[] = [{ program: 'nieznany.v1' }, { program: 'KSEF' }, { rodzaj: 'paragon' }, { seriaWzor: 'FV/{MM}' }, { program: 'brak', przedWysylka: 'tak' }]
     for (const over of zle)
       await expect(zapiszUstawieniaDokumentow(db, dokumentyZFormularza(form(over)), 'u1', lista)).rejects.toBeInstanceOf(UstawieniaDokumentowError)
     expect(await db.auditLog.count()).toBe(0)

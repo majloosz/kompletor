@@ -247,7 +247,7 @@ function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: s
   // nieopłaconemu zamówieniu (odczyt ustawień i tak zamienia go wtedy na „po spakowaniu”)
   if (input.wystawiajPrzy === 'OPLACONE' && !PROGRAMY_MOMENTU_OPLACENIA.includes(program)) throw new UstawieniaDokumentowError('„Po opłaceniu” działa dziś tylko z programem Faktury Kompletora + KSeF: wybierz inny moment wystawienia')
   if (!(RODZAJE_DOKUMENTU as readonly string[]).includes(input.rodzaj)) throw new UstawieniaDokumentowError('Wybierz rodzaj dokumentu')
-  if (input.rodzaj === 'paragon') throw new UstawieniaDokumentowError('Żaden podłączony program nie wystawia jeszcze paragonów: zostaw „faktura”')
+  if (input.rodzaj === 'paragon') throw new UstawieniaDokumentowError('Wybierz „faktura”. Jeżeli używasz Fakturowni, program wybiera fakturę lub paragon na podstawie zamówienia.')
   if (program === 'brak' && input.przedWysylka) throw new UstawieniaDokumentowError('„Dokument przed wysyłką” wymaga programu do faktur')
   if (input.wzBezFaktury && program !== 'wfirma') throw new UstawieniaDokumentowError('„WZ przy wysyłce bez faktury” działa tylko z programem wFirma')
   if (input.korektyWlaczone && program !== 'wfirma') throw new UstawieniaDokumentowError('„Korekty faktur przy zwrotach z Kompletora” działają dziś tylko z programem wFirma')

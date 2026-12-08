@@ -212,9 +212,9 @@ Każda zmiana w obu ekranach trafia do dziennika zmian firmy (kto, kiedy, warto�
 
 ## Czego te ekrany nie robią
 
-- Same nie wystawiają faktur: wystawia kolejka wFirmy albo wysyłka do KSeF po włączeniu „Wystawiaj faktury z Kompletora”. Listę faktur i korekt masz w Obsługa zamówień → Faktury; anulowania faktury w Kompletorze nie ma (w wFirmie anulujesz w wFirmie, w KSeF faktury się nie anuluje, tylko koryguje).
-- Nie wystawiają paragonów ani faktur w innych programach niż wFirma i KSeF.
-- Nie zmieniają stanu towarów. Stan poprawiasz korektą na karcie produktu (przy stanie prowadzonym przez Kompletor).
+- Same nie wystawiają dokumentów: robi to worker wybranego programu po włączeniu „Wystawiaj faktury z Kompletora”. Listę faktur i korekt masz w Obsługa zamówień → Faktury; anulowania faktury w Kompletorze nie ma (w wFirmie anulujesz w wFirmie, w KSeF faktury się nie anuluje, tylko koryguje).
+- Fakturownia może wystawić paragon bez fiskalizacji; Kompletor nie obsługuje fiskalizacji paragonów.
+- Zapis ustawień nie zmienia stanu towarów. Stan poprawiasz korektą na karcie produktu lub osobno włączasz synchronizację wybranych produktów z Fakturowni.
 - Logo wgrywasz w Ustawienia → Dokumenty i faktury → Dane firmy (sekcja „Logo”), nie na ekranie Dokumenty sprzedaży.
 - Nie przyjmują zwrotów: zwrot po anulowaniu przyjmujesz przyciskiem „Przyjmij zwrot na stan” na karcie zamówienia (opis wyżej).
 - Nie pokazują listy dokumentów WZ z wFirmy. Zamówienie rozliczone dokumentem WZ ma wpis w historii na karcie zamówienia, a niepołączone WZ widać w raporcie rozjazdów.
