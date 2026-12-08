@@ -77,12 +77,16 @@ describe('KlientFakturowni', () => {
     expect(await klient(a.fetchImpl).odczyt('/warehouse_documents/9.json')).toBeNull()
   })
 
-  it('strony do pustej albo niepełnej, powtórzenie = błąd', async () => {
-    const pelna = Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }))
-    const a = atrapa(json(pelna), json([{ id: 101 }]))
-    expect(await klient(a.fetchImpl).wszystkie('/products.json')).toHaveLength(101)
-    expect(a.zadania[0]!.url).toContain('page=1')
-    const b = atrapa(json(pelna), json(pelna))
+  it('KOMP-11: krótka strona magazynu nie oznacza zera dla towaru z następnej strony', async () => {
+    const bombki = { id: 101, code: 'BOMBKA-1', warehouse_quantity: '7' }
+    const szyszki = { id: 105, code: 'SZYSZKI-KG', warehouse_quantity: '2.5' }
+    const a = atrapa(json([bombki]), json([szyszki]), json([]))
+    expect(await klient(a.fetchImpl).wszystkie('/products.json', { warehouse_id: 30115 })).toEqual([bombki, szyszki])
+    expect(a.zadania.map(({ url }) => new URL(url).searchParams.get('page'))).toEqual(['1', '2', '3'])
+  })
+
+  it('powtarzająca się strona nie daje kompletnej listy', async () => {
+    const b = atrapa(json([{ id: 101, code: 'BOMBKA-1' }]))
     await expect(klient(b.fetchImpl).wszystkie('/products.json')).rejects.toThrow('strony się powtarzają')
   })
 })

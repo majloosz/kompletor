@@ -8,7 +8,7 @@ import { Karta, NaglowekStrony, PasekZapisu, ToastZAdresuZapisu } from '@/app/ui
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { ETYKIETA_MOMENTU, ETYKIETA_PROGRAMU, MOMENTY_WYSTAWIENIA } from '@/lib/dokumenty/ustawienia'
 import { programyDoWyboru, widokDokumentow } from '@/lib/dokumenty/zapis'
-import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
+import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
 import { produkcjaOtwarta } from '@/lib/ksef/api/bramka'
 import { ETYKIETA_SRODOWISKA, SRODOWISKA_FIRMY, parseKonfiguracjaKsef } from '@/lib/ksef/konfiguracja'
 import { OKRESY_RESETU } from '@/lib/ksef/numeracja'
@@ -34,6 +34,7 @@ export default async function DokumentySprzedazy() {
   const programy = programyDoWyboru(defaultRegistry().list())
   const u = v.ustawienia
   const ksef = u.program === 'ksef' || u.program === 'ksef.fa3.v1'
+  const fakturownia = u.program === FAKTUROWNIA_KEY
   // token KSeF tylko jako informacja „zapisany / brak” (wartości nie czytamy), produkcja z bramki serwera
   const maToken = (await ctx.db.integrationSecret.count({ where: { name: KSEF_TOKEN, channel: null, channelAccountId: null } })) > 0
   const settings = (await ctx.db.organization.findFirst({ select: { settings: true } }))?.settings ?? null
@@ -89,15 +90,15 @@ export default async function DokumentySprzedazy() {
 
         <Karta
           tytul="Wystawianie z Kompletora"
-          opis={u.fakturyWlaczone && u.fakturyWlaczoneOd ? `Włączone od ${new Date(u.fakturyWlaczoneOd).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}` : undefined}
+          opis={fakturownia ? FAKTUROWNIA_BRAK_NADANIA : u.fakturyWlaczone && u.fakturyWlaczoneOd ? `Włączone od ${new Date(u.fakturyWlaczoneOd).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}` : undefined}
         >
           <input type="hidden" name="fakturyWlaczonePole" value="tak" />
           <label className="checkrow">
-            <input type="checkbox" name="fakturyWlaczone" value="tak" defaultChecked={u.fakturyWlaczone} />
+            <input type="checkbox" name="fakturyWlaczone" value="tak" defaultChecked={u.fakturyWlaczone} disabled={fakturownia} />
             <span>
               Wystawiaj faktury z Kompletora
               <span className="sub">
-                Kompletor wystawia fakturę w wFirmie, w Fakturowni albo bezpośrednio w KSeF. Fakturownia wystawia fakturę lub paragon bez fiskalizacji zgodnie z danymi zamówienia. Numer i PDF pojawiają się przy zamówieniu. Zamówienia kont w trybie „Tylko podgląd” nie dostają dokumentu z Kompletora.
+                {fakturownia ? 'PDF wcześniej wystawionego dokumentu nadal otworzysz przy zamówieniu i na liście faktur.' : 'Kompletor wystawia fakturę w wFirmie albo bezpośrednio w KSeF. Numer i PDF pojawiają się przy zamówieniu. Zamówienia kont w trybie „Tylko podgląd” nie dostają dokumentu z Kompletora.'}
               </span>
             </span>
           </label>
@@ -112,8 +113,9 @@ export default async function DokumentySprzedazy() {
           <div className="grid g2">
             <div className="field">
               <label htmlFor="d-kiedy">Dokument powstaje</label>
-              <select className="input" id="d-kiedy" name="wystawiajPrzy" defaultValue={u.wystawiajPrzy}>
-                {MOMENTY_WYSTAWIENIA.map((m) =>
+              {fakturownia && <input type="hidden" name="wystawiajPrzy" value="WYSLANE" />}
+              <select className="input" id="d-kiedy" name="wystawiajPrzy" defaultValue={u.wystawiajPrzy} disabled={fakturownia}>
+                {fakturownia ? <option value="WYSLANE">Niedostępne — brak potwierdzenia nadania</option> : MOMENTY_WYSTAWIENIA.map((m) =>
                   // „po opłaceniu” tylko przy programie wbudowanym (zapis i odczyt i tak zamieniają je na „po spakowaniu” przy innym)
                   m === 'OPLACONE' && !ksef ? (
                     <option key={m} value={m} disabled>
@@ -130,23 +132,24 @@ export default async function DokumentySprzedazy() {
             </div>
             <div className="field">
               <label htmlFor="d-rodzaj">Rodzaj dokumentu</label>
-              <select className="input" id="d-rodzaj" name="rodzaj" defaultValue={u.rodzaj}>
+              {fakturownia && <input type="hidden" name="rodzaj" value="faktura" />}
+              <select className="input" id="d-rodzaj" name="rodzaj" defaultValue={fakturownia ? 'faktura' : u.rodzaj} disabled={fakturownia}>
                 <option value="faktura">faktura</option>
                 <option value="paragon" disabled>
-                  paragon (Fakturownia wybiera go automatycznie)
+                  paragon (wystawianie niedostępne)
                 </option>
               </select>
             </div>
           </div>
           <label className="checkrow">
-            <input type="checkbox" name="tylkoNaZadanie" value="tak" defaultChecked={u.tylkoNaZadanie} />
+            <input type="checkbox" name="tylkoNaZadanie" value="tak" defaultChecked={!fakturownia && u.tylkoNaZadanie} disabled={fakturownia} />
             <span>Tylko gdy klient prosi o fakturę (np. podał NIP)</span>
           </label>
           <label className="checkrow">
-            <input type="checkbox" name="przedWysylka" value="tak" defaultChecked={u.przedWysylka} />
+            <input type="checkbox" name="przedWysylka" value="tak" defaultChecked={u.przedWysylka} disabled={fakturownia} />
             <span>
               Dokument przed wysyłką
-              <span className="sub">Towar nie wyjdzie, dopóki dokument nie jest wystawiony. Wymaga programu do faktur. Przy stanie z wFirmy faktura jest zawsze przed wysyłką.</span>
+              <span className="sub">{fakturownia ? 'Wydanie z magazynu nie czeka na dokument Fakturowni.' : 'Towar nie wyjdzie, dopóki dokument nie jest wystawiony. Wymaga programu do faktur. Przy stanie z wFirmy faktura jest zawsze przed wysyłką.'}</span>
             </span>
           </label>
           <label className="checkrow">

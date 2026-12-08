@@ -8,6 +8,7 @@ import { obiekt } from '../pomocniki/json'
 /** Klucz adaptera Fakturowni w rejestrze i wartość `settings.faktury.program`. */
 export const FAKTUROWNIA_KEY = 'fakturownia.v1'
 export const FAKTUROWNIA_JOB = 'fakturownia'
+export const FAKTUROWNIA_BRAK_NADANIA = 'Wystawianie w Fakturowni jest zablokowane: Kompletor nie potwierdza jeszcze przekazania tej paczki przewoźnikowi.'
 
 export const SEKRET_DOMENA = 'FAKTUROWNIA_DOMENA'
 export const SEKRET_TOKEN = 'FAKTUROWNIA_TOKEN'
@@ -33,8 +34,8 @@ export interface UstawieniaFakturowni {
   rezerwacjeOd: string | null
 }
 
-/** Odstęp między przebiegami katalogu (stany i ceny); produkcja: 10 min. */
-export const ODSTEP_KATALOGU_MS = 10 * 60_000
+export const ODSTEP_STANOW_MS = 10 * 60_000
+export const ODSTEP_CEN_MS = 90 * 60_000
 
 export function identyfikatorFakturowni(v: unknown): number | null {
   const n = typeof v === 'string' && /^[1-9]\d*$/.test(v) ? Number(v) : v
@@ -64,8 +65,11 @@ export function parseUstawieniaFakturowni(settings: Prisma.JsonValue | null | un
   }
 }
 
-/** Czy katalog (stany albo ceny) ma przebieg: włączony i minął odstęp od ostatniego przebiegu w tym procesie. */
-export function katalogNalezny(u: UstawieniaFakturowni, ostatni: Date | undefined, now: Date): boolean {
-  if (!u.magazynId || !u.produkty.length || !(u.stany || (u.ceny && u.cennikId && u.cennikKlucz))) return false
-  return !ostatni || now.getTime() - ostatni.getTime() >= ODSTEP_KATALOGU_MS
+export function katalogNalezny(u: UstawieniaFakturowni, ostatni: { stany?: number; ceny?: number }, now: Date): { stany: boolean; ceny: boolean } {
+  const nalezny = (poprzedni: number | undefined, odstep: number) => poprzedni === undefined || now.getTime() - poprzedni >= odstep
+  const gotowy = !!u.magazynId && !!u.produkty.length
+  return {
+    stany: gotowy && u.stany && nalezny(ostatni.stany, ODSTEP_STANOW_MS),
+    ceny: gotowy && u.ceny && !!u.cennikId && !!u.cennikKlucz && nalezny(ostatni.ceny, ODSTEP_CEN_MS),
+  }
 }

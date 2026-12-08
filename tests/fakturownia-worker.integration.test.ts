@@ -6,6 +6,8 @@ import { fakturowniaZFormularza } from '@/lib/fakturownia/zapis'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
 import { FAKTUROWNIA_JOB, FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
 import { organizationIdOf } from '@/lib/db'
+import { readyForDispatch } from '@/lib/rdzen/przejscia'
+import { packOrder } from '@/lib/rdzen/rozchod'
 import { cancelOrder, ingestOrder } from '@/lib/rdzen/zamowienia'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { resolveSecrets } from '@/lib/sekrety'
@@ -40,11 +42,11 @@ async function zapisz(form: FormData, now = start) {
 }
 
 function uruchom(now: Date, fetch: (url: string, init?: RequestInit) => Promise<Response>) {
-  return przebiegFakturowni(db, { organizationId: organizationIdOf(db), secrets, now, fetch, minIntervalMs: 0, odbiorca: async () => null })
+  return przebiegFakturowni(db, { organizationId: organizationIdOf(db), secrets, now, fetch, minIntervalMs: 0 })
 }
 
 describe('Dokończenie integracji Fakturowni: ustawienia i okresowa synchronizacja workerem', () => {
-  it('suchy przebieg planuje bez zapisu; zapis zmienia tylko wybrane SKU i tylko co 10 min', async () => {
+  it('suchy przebieg planuje bez zapisu; zapis zmienia tylko wybrane SKU i stany co 10 min i ceny co 90 min', async () => {
     const harmonogram = harmonogramZEnv({})
     expect(harmonogram.find((z) => z.kind === FAKTUROWNIA_JOB)?.everyMs).toBe(120_000)
     expect(handlers[FAKTUROWNIA_JOB]).toBeTypeOf('function')
@@ -52,11 +54,15 @@ describe('Dokończenie integracji Fakturowni: ustawienia i okresowa synchronizac
     const dwa = await product(db, 'BOMBKA-2', 13)
     const poza = await product(db, 'SZYSZKI-KG', 1200, { unit: 'KG' })
     const cennik = await db.priceList.create({ data: { key: 'detal', name: 'Detal', source: 'KOMPLETOR', currency: 'PLN' } })
+    let odczytyCennika = 0
     const fetch = async (url: string, init?: RequestInit) => {
       const u = new URL(url)
       if (u.origin !== 'https://sklep-testowy.fakturownia.pl' || init?.method !== 'GET') throw new Error('Synchronizacja nie może zapisywać w Fakturowni')
-      if (u.pathname === '/products.json') return Response.json(u.searchParams.get('warehouse_id') === '30115' ? MAGAZYN : TOWARY)
-      if (u.pathname === '/price_lists/5407.json') return Response.json(CENNIK)
+      if (u.pathname === '/products.json') return Response.json(u.searchParams.get('page') === '1' ? u.searchParams.get('warehouse_id') === '30115' ? MAGAZYN : TOWARY : [])
+      if (u.pathname === '/price_lists/5407.json') {
+        odczytyCennika++
+        return Response.json(CENNIK)
+      }
       return Response.json({}, { status: 404 })
     }
     const pola = { 'fakturownia.stany': 'tak', 'fakturownia.ceny': 'tak', 'fakturownia.produkty': ' BOMBKA-1\nbombka-2 ', 'fakturownia.cennikId': '5407', 'fakturownia.cennikKlucz': 'detal' }
@@ -77,7 +83,17 @@ describe('Dokończenie integracji Fakturowni: ustawienia i okresowa synchronizac
     expect(await db.stockMovement.count({ where: { actorId: 'system:fakturownia', source: 'OWN_CORRECTION' } })).toBe(2)
     expect((await uruchom(krok(10), fetch)).katalog).toBeUndefined()
     expect((await uruchom(krok(11), fetch)).katalog?.zapisane).toEqual({ stany: 0, ceny: 0 })
+    expect((await uruchom(krok(90), fetch)).katalog?.zapisane).toEqual({ stany: 0, ceny: 0 })
+    expect(odczytyCennika).toBe(2)
+    expect((await uruchom(krok(91), fetch)).katalog?.zapisane).toEqual({ stany: 0, ceny: 0 })
+    expect(odczytyCennika).toBe(3)
     expect(await db.stockMovement.count({ where: { actorId: 'system:fakturownia', source: 'OWN_CORRECTION' } })).toBe(2)
+  })
+
+  it('nie można włączyć dokumentów Fakturowni ani blokady wydania przez formularz', async () => {
+    await expect(zapisz(ustawienia({ fakturyWlaczone: 'tak' }))).rejects.toThrow('nie potwierdza jeszcze przekazania')
+    await expect(zapisz(ustawienia({ przedWysylka: 'tak' }))).rejects.toThrow('nie potwierdza jeszcze przekazania')
+    expect(await db.integrationSecret.count()).toBe(0)
   })
 
   it('zmiana ustawień nie zapisuje sekretów w JSON ani audycie i nie włącza zaległych rezerwacji', async () => {
@@ -100,5 +116,44 @@ describe('Dokończenie integracji Fakturowni: ustawienia i okresowa synchronizac
     await cancelOrder(db, nowe, { now: krok(3) })
     expect((await uruchom(krok(4), atrapa.fetch.bind(atrapa))).zwolnienia).toEqual({ ZWOLNIONA: 1 })
     expect(atrapa.dokumenty).toHaveLength(0)
+  })
+
+  it.each(['WOO_SD', 'ALLEGRO'] as const)('KOMP-11: %s, powtórny import jednej rezerwacji i zwrot dostępności po anulowaniu', async (kanal) => {
+    const p = await product(db, 'BOMBKA-1', 10)
+    await db.channelConfig.updateMany({ where: ACC[kanal], data: { statusMode: 'PRACA' } })
+    await zapisz(ustawienia({ 'fakturownia.produkty': 'BOMBKA-1', 'fakturownia.rezerwacje': 'tak', 'fakturownia.tryb': 'zapis' }))
+    const wejscie = order([{ productId: p, qty: 2 }], { channel: kanal })
+    const id = (await ingestOrder(db, wejscie, { now: krok(1) })).orderId!
+    const api = new AtrapaFakturowni()
+    api.towary = TOWARY
+    const fetch = api.fetch.bind(api)
+    expect((await uruchom(krok(2), fetch)).rezerwacje).toEqual({ UTWORZONA: 1 })
+    expect((await ingestOrder(db, wejscie, { now: krok(3) })).outcome).toBe('DUPLIKAT')
+    expect(await db.order.count({ where: { ...ACC[kanal], externalId: wejscie.externalId } })).toBe(1)
+    expect((await uruchom(krok(4), fetch)).rezerwacje).toEqual({})
+    expect(await stockOf(db, p)).toMatchObject({ physical: 10, reserved: 2, available: 8 })
+    expect(api.zadania.filter((z) => z.metoda === 'POST')).toHaveLength(1)
+    await cancelOrder(db, id, { now: krok(5) })
+    expect((await uruchom(krok(6), fetch)).zwolnienia).toEqual({ ZWOLNIONA: 1 })
+    expect(await stockOf(db, p)).toMatchObject({ physical: 10, reserved: 0, available: 10 })
+    expect(api.dokumenty).toEqual([])
+  })
+
+  it('KOMP-11: odczyt 10 z Fakturowni nie przywraca wydanych 2 sztuk, gdy rezerwacja zewnętrzna nie jest rozliczona', async () => {
+    const p = await product(db, 'BOMBKA-1', 10)
+    await db.channelConfig.updateMany({ where: ACC.WOO_SD, data: { statusMode: 'PRACA' } })
+    await zapisz(ustawienia({ 'fakturownia.produkty': 'BOMBKA-1', 'fakturownia.rezerwacje': 'tak', 'fakturownia.stany': 'tak', 'fakturownia.tryb': 'zapis' }))
+    const id = (await ingestOrder(db, order([{ productId: p, qty: 2 }]), { now: krok(1) })).orderId!
+    const api = new AtrapaFakturowni()
+    api.towary = [{ id: 101, code: 'BOMBKA-1', warehouse_quantity: '10' }]
+    const fetch = api.fetch.bind(api)
+    expect((await uruchom(krok(2), fetch)).rezerwacje).toEqual({ UTWORZONA: 1 })
+    await packOrder(db, id, { now: krok(3) })
+    await readyForDispatch(db, id, { now: krok(4) })
+    expect((await uruchom(krok(12), fetch)).katalog).toMatchObject({ zapisane: { stany: 0 }, pominiete: 1 })
+    expect(await stockOf(db, p)).toMatchObject({ physical: 8, reserved: 0, available: 8 })
+    expect(api.dokumenty).toHaveLength(1)
+    expect(api.faktury).toEqual([])
+    expect(await db.stockMovement.count({ where: { orderId: id, source: 'OWN_DISPATCH' } })).toBe(1)
   })
 })

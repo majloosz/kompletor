@@ -21,6 +21,11 @@ describe('odczyt Fakturowni', () => {
     expect(c.get(102)).toBeNull() // dwie różne ceny
     expect(c.has(999)).toBe(false)
   })
+  it('KOMP-11: pozycja procentowa nie staje się ceną brutto w PLN', () => {
+    const pozycje = CENNIK.price_list_positions
+    const cena = cenyZCennika({ ...CENNIK, price_list_positions: [{ ...pozycje[0], use_percentage: true }] }, CENNIK.id)
+    expect(cena.has(101)).toBe(false)
+  })
   it('cennik w innej walucie albo inny id = błąd', () => {
     expect(() => cenyZCennika({ ...CENNIK, currency: 'EUR' }, 5407)).toThrow(BladCennika)
     expect(() => cenyZCennika(CENNIK, 1)).toThrow(BladCennika)

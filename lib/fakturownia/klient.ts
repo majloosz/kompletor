@@ -88,11 +88,12 @@ export class KlientFakturowni {
    * Jedno żądanie z ponowieniami. `brakJakoNull` = 404 zwraca null (odczyt dokumentu, który mógł zostać usunięty).
    * Zwraca surową odpowiedź (JSON albo PDF czyta wołający).
    */
-  async zadanie(metoda: 'GET' | 'POST' | 'PUT' | 'DELETE', sciezka: string, opcje: { parametry?: Parametry; json?: unknown; brakJakoNull?: boolean } = {}): Promise<Response | null> {
+  async zadanie(metoda: 'GET' | 'POST' | 'PUT' | 'DELETE', sciezka: string, opcje: { parametry?: Parametry; json?: unknown; brakJakoNull?: boolean; jednokrotnie?: boolean } = {}): Promise<Response | null> {
     const zapis = metoda !== 'GET'
+    const proby = opcje.jednokrotnie ? 1 : this.proby
     const url = this.url(sciezka, opcje.parametry)
     let ostatni: unknown
-    for (let i = 0; i < this.proby; i++) {
+    for (let i = 0; i < proby; i++) {
       await this.throttle.wait()
       let res: Response
       try {
@@ -110,7 +111,7 @@ export class KlientFakturowni {
       } catch {
         // sieć albo timeout: odczyt ponawiamy, zapis jest niejasny (mógł dojść)
         ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: błąd połączenia`, true)
-        if (zapis || i === this.proby - 1) throw ostatni
+        if (zapis || i === proby - 1) throw ostatni
         await sleep(this.przerwaMs * 2 ** i)
         continue
       }
@@ -121,13 +122,13 @@ export class KlientFakturowni {
       await res.body?.cancel().catch(() => undefined)
       ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: HTTP ${res.status}`, przejsciowy, res.status, czekaj)
       const ponow = res.status === 429 || (!zapis && res.status >= 500)
-      if (!ponow || i === this.proby - 1) throw ostatni
+      if (!ponow || i === proby - 1) throw ostatni
       await sleep(Math.max(czekaj ?? 0, this.przerwaMs * 2 ** i))
     }
     throw ostatni
   }
 
-  async json<T = unknown>(metoda: 'GET' | 'POST' | 'PUT' | 'DELETE', sciezka: string, opcje: { parametry?: Parametry; json?: unknown } = {}): Promise<T> {
+  async json<T = unknown>(metoda: 'GET' | 'POST' | 'PUT' | 'DELETE', sciezka: string, opcje: { parametry?: Parametry; json?: unknown; jednokrotnie?: boolean } = {}): Promise<T> {
     const res = (await this.zadanie(metoda, sciezka, opcje))!
     try {
       return (await res.json()) as T
@@ -161,7 +162,6 @@ export class KlientFakturowni {
       if (ids.some((id) => !id || widziane.has(id)) || new Set(ids).size !== ids.length) throw new BladFakturowni(`Fakturownia GET ${sciezka}: strony się powtarzają`, true)
       ids.forEach((id) => widziane.add(id))
       yield rows as Record<string, unknown>[]
-      if (rows.length < ROZMIAR_STRONY) return
     }
     throw new BladFakturowni(`Fakturownia GET ${sciezka}: przekroczony limit stron`, false)
   }

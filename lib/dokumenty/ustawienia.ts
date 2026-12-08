@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client'
 import { ADAPTER_KEY_RE } from '../adaptery'
 import { sufitRabatuProc } from '../rdzen/ceny'
 import { obiekt } from '../pomocniki/json'
+import { FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
 
 /** Wbudowane programy; inny program = klucz adaptera `invoicing` z rejestru (format jak ChannelConfig.adapterKey). */
 export const PROGRAMY_WBUDOWANE = ['brak', 'wfirma', 'ksef'] as const
@@ -91,14 +92,16 @@ export function parseUstawieniaDokumentow(settings: Prisma.JsonValue | null | un
   const moment: MomentWystawienia = zapisany === 'OPLACONE' && !PROGRAMY_MOMENTU_OPLACENIA.includes(program) ? 'SPAKOWANE' : zapisany
   const rodzaj = (RODZAJE_DOKUMENTU as readonly string[]).includes(f['rodzaj'] as string) ? (f['rodzaj'] as RodzajDokumentu) : 'faktura'
   const od = typeof f['fakturyWlaczoneOd'] === 'string' && !Number.isNaN(Date.parse(f['fakturyWlaczoneOd'])) ? f['fakturyWlaczoneOd'] : null
+  const fakturownia = program === FAKTUROWNIA_KEY
+  const fakturyWlaczone = !fakturownia && f['fakturyWlaczone'] === true
   return {
     program,
-    przedWysylka: f['przedWysylka'] === true,
-    wystawiajPrzy: moment,
+    przedWysylka: !fakturownia && f['przedWysylka'] === true,
+    wystawiajPrzy: fakturownia ? 'WYSLANE' : moment,
     tylkoNaZadanie: f['tylkoNaZadanie'] === true,
     rodzaj,
-    fakturyWlaczone: f['fakturyWlaczone'] === true,
-    fakturyWlaczoneOd: f['fakturyWlaczone'] === true ? od : null,
+    fakturyWlaczone,
+    fakturyWlaczoneOd: fakturyWlaczone ? od : null,
   }
 }
 

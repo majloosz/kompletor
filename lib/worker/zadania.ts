@@ -594,12 +594,8 @@ export const handlers: Record<string, Handler> = {
     if (r.wyslane + r.przyjete + r.bledy + r.porzucone + r.uzupelnione + r.ponowione + r.doRecznego || r.przerwany || r.logowanieNieudane) console.log(`[${KSEF_WYSYLKA_JOB}] firma ${ctx.organizationId}: ${JSON.stringify(r)}`)
   },
   [FAKTUROWNIA_JOB]: async (db, _payload, ctx) => {
-    const r = await przebiegFakturowni(db, {
-      ...ctx,
-      odbiorca: async (orderId) => (await odbiorcaDoCelu(db, orderId, 'FAKTURA', { modul: 'faktury', registry, secrets: ctx.secrets })).odbiorca,
-    })
+    const r = await przebiegFakturowni(db, ctx)
     if (!r.pominiety) console.log(`[${FAKTUROWNIA_JOB}] firma ${ctx.organizationId}: ${JSON.stringify(r)}`)
-    if (!r.suchy && r.dokumenty) await doWyslaniaPoFakturze(db)
   },
   'rdzen-noc': async (db) => {
     const now = new Date()

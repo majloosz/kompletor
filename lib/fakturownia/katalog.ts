@@ -16,7 +16,9 @@ import { organizationIdOf } from '../db'
 import { korektaStanu } from '../kanaly/korekta-stanu'
 import { DEFAULT_WAREHOUSE } from '../rdzen/stan'
 import type { KlientFakturowni } from './klient'
-import { normalizujSku, type UstawieniaFakturowni } from './ustawienia'
+import { FAKTUROWNIA_KEY, identyfikatorFakturowni, normalizujSku, type UstawieniaFakturowni } from './ustawienia'
+
+const flaga = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true' || v === 'yes'
 
 export type PowodPominiecia = 'BRAK_W_FAKTUROWNI' | 'DUBLET_KODU' | 'BRAK_PRODUKTU' | 'NIE_TOWAR' | 'REZERWACJA' | 'BRAK_CENY' | 'KONFLIKT_CENY' | 'ZLA_ILOSC'
 
@@ -35,15 +37,17 @@ export function indeksTowarow(rows: readonly Record<string, unknown>[]): { poKod
   const wszystkie = new Map<string, Set<number>>()
   for (const r of rows) {
     const kod = normalizujSku(r['code'])
-    const id = Number(r['id'])
-    if (!kod || !Number.isSafeInteger(id) || id <= 0) continue
+    const id = identyfikatorFakturowni(r['id'])
+    if (!kod || !id) continue
     wszystkie.set(kod, (wszystkie.get(kod) ?? new Set()).add(id))
   }
   const poKodzie = new Map<string, number>()
   const dublety = new Set<string>()
+  const nieTowary = new Set(rows.filter((r) => flaga(r['service']) || flaga(r['package'])).map((r) => identyfikatorFakturowni(r['id'])))
   for (const [kod, ids] of wszystkie) {
-    if (ids.size === 1) poKodzie.set(kod, [...ids][0]!)
-    else dublety.add(kod)
+    const [id] = ids
+    if (ids.size > 1) dublety.add(kod)
+    else if (id && !nieTowary.has(id)) poKodzie.set(kod, id)
   }
   return { poKodzie, dublety }
 }
@@ -52,10 +56,10 @@ export function indeksTowarow(rows: readonly Record<string, unknown>[]): { poKod
 export function stanyZMagazynu(rows: readonly Record<string, unknown>[]): Map<number, number> {
   const out = new Map<number, number>()
   for (const r of rows) {
-    const id = Number(r['id'])
+    const id = identyfikatorFakturowni(r['id'])
     const ilosc = r['warehouse_quantity']
-    const q = typeof ilosc === 'number' || (typeof ilosc === 'string' && ilosc.trim()) ? Number(ilosc) : NaN
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Fakturownia: pozycja magazynu bez identyfikatora towaru')
+    const q = typeof ilosc === 'number' || (typeof ilosc === 'string' && /^-?\d+(?:\.\d+)?$/.test(ilosc.trim())) ? Number(ilosc) : NaN
+    if (!id) throw new Error('Fakturownia: pozycja magazynu bez identyfikatora towaru')
     out.set(id, q)
   }
   return out
@@ -71,14 +75,20 @@ export function cenyZCennika(cennik: unknown, cennikId: number): Map<number, num
   const rows = c['price_list_positions']
   if (!Array.isArray(rows)) throw new BladCennika(`cennik ${cennikId}: brak pozycji`)
   const out = new Map<number, number | null>()
+  const procentowe = new Set<number>()
+  const widziane = new Set<number>()
   for (const r of rows as Record<string, unknown>[]) {
     if (!r || r['priceable_type'] !== 'Product') continue
-    const id = Number(r['priceable_id'])
-    const cena = Number(r['price_gross'])
-    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(cena) || cena <= 0) continue
-    const zaokr = Math.round(cena * 100) / 100
-    out.set(id, out.has(id) && out.get(id) !== zaokr ? null : zaokr)
+    const id = identyfikatorFakturowni(r['priceable_id'])
+    if (!id) continue
+    if (flaga(r['use_percentage'])) procentowe.add(id)
+    const brutto = r['price_gross']
+    const cena = typeof brutto === 'number' || (typeof brutto === 'string' && /^\d+(?:\.\d+)?$/.test(brutto.trim())) ? Number(brutto) : NaN
+    if (widziane.has(id)) out.set(id, null)
+    else if (Number.isFinite(cena) && cena > 0) out.set(id, Math.round(cena * 100) / 100)
+    widziane.add(id)
   }
+  for (const id of procentowe) out.delete(id)
   return out
 }
 
@@ -103,8 +113,10 @@ export interface PlanKatalogu {
 
 /** Ilość Fakturowni → jednostka bazowa Kompletora (gramy przy KG). null = nie da się zapisać (ułamek sztuki, ujemna). */
 export function naJednostkeBazowa(ilosc: number, unit: 'SZT' | 'KG'): number | null {
-  const v = unit === 'KG' ? Math.round(ilosc * 1000) : ilosc
-  return Number.isInteger(v) && v >= 0 && v <= 10_000_000 ? v : null
+  if (!Number.isFinite(ilosc) || ilosc < 0) return null
+  const v = unit === 'KG' ? ilosc * 1000 : ilosc
+  const bazowa = Math.round(v)
+  return Math.abs(v - bazowa) < 1e-8 && bazowa <= 10_000_000 ? bazowa : null
 }
 
 /** Plan zapisu (czysty): które stany i ceny się zmieniają, co pominięte i dlaczego. */
@@ -173,20 +185,30 @@ export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, 
   if (zCenami && !cennik) throw new Error(`Fakturownia: nie ma cennika Kompletora o kluczu „${u.cennikKlucz}”`)
   if (cennik && cennik.currency !== 'PLN') throw new Error(`Fakturownia: cennik „${u.cennikKlucz}” nie jest w PLN`)
 
-  const indeks = indeksTowarow(await api.wszystkie('/products.json'))
-  const stany = u.stany ? stanyZMagazynu(await api.wszystkie('/products.json', { warehouse_id: u.magazynId })) : null
-  const ceny = cennik ? cenyZCennika(await api.odczyt(`/price_lists/${u.cennikId}.json`), u.cennikId!) : null
-
   const rows = await db.product.findMany({ select: { id: true, sku: true, kind: true, unit: true } })
   const wPodzbiorze = rows.filter((p) => u.produkty.includes(normalizujSku(p.sku)))
   const ids = wPodzbiorze.map((p) => p.id)
-  const [stock, zajete, wpisy] = await Promise.all([
-    db.stock.findMany({ where: { productId: { in: ids }, warehouseId: wh }, select: { productId: true, physical: true, pendingDelta: true } }),
-    db.reservation.findMany({ where: { productId: { in: ids }, warehouseId: wh, state: { in: ['ACTIVE', 'CONSUMING'] } }, select: { productId: true }, distinct: ['productId'] }),
-    cennik ? db.priceListEntry.findMany({ where: { priceListId: cennik.id, productId: { in: ids } }, select: { productId: true, priceGross: true } }) : Promise.resolve([]),
+  const zajeteId = async () => (await db.reservation.findMany({
+    where: { productId: { in: ids }, warehouseId: wh, OR: [
+      { state: { in: ['ACTIVE', 'CONSUMING'] } },
+      { order: { fakturowniaRezerwacje: { some: { OR: [
+        { stan: { not: 'ZWOLNIONA' } },
+        { stan: 'ZWOLNIONA', order: { status: { not: 'ANULOWANE' } } },
+      ] } } } },
+      { order: { invoices: { some: { program: FAKTUROWNIA_KEY, state: { in: ['SENDING', 'UNKNOWN'] } } } } },
+    ] },
+    select: { productId: true }, distinct: ['productId'],
+  })).map((r) => r.productId)
+  const [stock, zajetePrzed, wpisy] = await Promise.all([
+    u.stany ? db.stock.findMany({ where: { productId: { in: ids }, warehouseId: wh }, select: { productId: true, physical: true, pendingDelta: true, version: true } }) : [],
+    u.stany ? zajeteId() : [],
+    cennik ? db.priceListEntry.findMany({ where: { priceListId: cennik.id, productId: { in: ids } }, select: { productId: true, priceGross: true } }) : [],
   ])
+  const indeks = indeksTowarow(await api.wszystkie('/products.json'))
+  const stany = u.stany ? stanyZMagazynu(await api.wszystkie('/products.json', { warehouse_id: u.magazynId })) : null
+  const ceny = cennik ? cenyZCennika(await api.odczyt(`/price_lists/${u.cennikId}.json`), u.cennikId!) : null
   const stanOf = new Map(stock.map((s) => [s.productId, s]))
-  const zajety = new Set(zajete.map((r) => r.productId))
+  const zajety = new Set([...zajetePrzed, ...(u.stany ? await zajeteId() : [])])
   const cenaOf = new Map(wpisy.map((e) => [e.productId, Number(e.priceGross)]))
   const produkty: ProduktKatalogu[] = wPodzbiorze.map((p) => {
     const s = stanOf.get(p.id)
@@ -198,7 +220,7 @@ export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, 
 
   for (const s of plan.stany) {
     opts.signal?.throwIfAborted()
-    const r = await korektaStanu(db, { productId: s.productId, physicalAfter: s.na, reason: 'stan z magazynu Fakturowni' }, { actorId: 'system:fakturownia', now, warehouseId: wh, wolnyStanPrzed: s.z })
+    const r = await korektaStanu(db, { productId: s.productId, physicalAfter: s.na, reason: 'stan z magazynu Fakturowni' }, { actorId: 'system:fakturownia', now, warehouseId: wh, wolnyStanPrzed: s.z, wersjaStanuPrzed: stanOf.get(s.productId)?.version ?? 0 })
     if (r.delta) wynik.zapisane.stany++
   }
   if (cennik && plan.ceny.length) {
