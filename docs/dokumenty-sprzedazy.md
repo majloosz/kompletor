@@ -28,18 +28,19 @@ Przy stanie prowadzonym przez Kompletor ponowne kliknięcie „Do wysyłki” ni
 |---|---|
 | Bez programu do faktur | Kompletor nie wystawia dokumentów. Zamówienie zamyka się po wysyłce bez faktury, bez alertu „wydane bez dokumentu” i bez wpisu do ręcznego zamknięcia. E-book kończy się przyciskiem „Odebrane”. Fakturę, jeśli klient o nią prosi, wystawiasz poza systemem. |
 | wFirma | Kompletor wystawia faktury w wFirmie, gdy włączysz „Wystawiaj faktury z Kompletora” (opis niżej). Bez tego czyta z wFirmy stany i faktury, a faktury wystawia BaseLinker albo biuro. |
+| [Fakturownia](integracje/fakturownia.md) | Kompletor synchronizuje wybrane stany i ceny oraz obsługuje rezerwacje. Udostępnia PDF istniejącego dokumentu przy zamówieniu. Nowe dokumenty są zablokowane. Każda funkcja jest domyślnie wyłączona, a tryb suchy nie zapisuje zmian. |
 | Faktury Kompletora + KSeF (dawniej „KSeF bezpośrednio”) | Kompletor nadaje numer z serii, wysyła fakturę FA(3) firm do KSeF i zapisuje numer KSeF i UPO, a osobom prywatnym wystawia fakturę imienną poza KSeF, gdy włączysz „Wystawiaj faktury z Kompletora”. PDF z naszego generatora, mail „Faktura” z PDF. Domyślnie środowisko testowe KSeF. Opis niżej („Faktury Kompletora + KSeF”) i w [KSeF bez wFirmy](integracje/ksef.md). |
 
 Nowa firma z kreatora dostaje „Bez programu do faktur”, a nie wFirmę. Firma założona wcześniej, która nie wybrała programu, ma wFirmę, jeśli jej magazyn jest połączony z wFirmą, a w przeciwnym razie „Bez programu”.
 
-Kolejne programy (np. Fakturownia, inFakt, iFirma) dochodzą jako integracje. Jak dopisać taki program: [Integracje](integracje/README.md), sekcja „Jak dopisać program do faktur”.
+Kolejne programy (np. inFakt i iFirma) dochodzą jako integracje. Jak dopisać taki program: [Integracje](integracje/README.md), sekcja „Jak dopisać program do faktur”.
 
 ## Kiedy wystawiać
 
 - **Dokument powstaje**: po spakowaniu, przy „Do wysyłki / Do odbioru” albo po nadaniu. Z programem „Faktury Kompletora + KSeF” także **„po opłaceniu (od razu)”**: faktura powstaje zaraz po zaksięgowaniu płatności (przedsprzedaż, produkty cyfrowe), bez pobrania i bez zamówień nieopłaconych, a mail „Faktura” wychodzi do klienta zaraz po jej wystawieniu, bez czekania na wysyłkę. Po wystawieniu faktury pozycji zamówienia nie zmienisz i zamówienia nie podzielisz na paczki (faktura obejmuje całość). Gdy przy pakowaniu wyjdzie brak rozliczony zwrotem pieniędzy albo mniejszym pobraniem, albo zamówienie zostanie anulowane, faktura dostaje znacznik **„Do korekty”** na liście faktur i na karcie zamówienia, a w Alertach pojawia się „Faktura do korekty”: korektę wystawiasz ręcznie.
 - **Tylko gdy klient prosi o fakturę**: dokument tylko dla zamówień z prośbą o fakturę (np. z NIP).
 - **Dokument przed wysyłką**: towar nie wyjdzie z magazynu, dopóki dokument nie jest wystawiony. Wymaga programu do faktur. Przy stanie z wFirmy faktura jest zawsze przed wysyłką, bo to ona zdejmuje towar.
-- **Rodzaj dokumentu**: faktura. Paragonu nie wystawia jeszcze żaden podłączony program.
+- **Rodzaj dokumentu**: faktura. Automatyczny wybór faktury lub paragonu w Fakturowni nie jest dostępny bez potwierdzenia nadania.
 - **Korekty faktur przy zwrotach z Kompletora** (tylko z programem wFirma i przy włączonym „Wystawiaj faktury z Kompletora”, domyślnie wyłączone): przycisk „Zleć korektę faktury” na karcie zwrotu wystawia korektę w wFirmie. Wyłączone = korektę wystawiasz w wFirmie sam i kończysz zwrot przyciskiem „Korekta wystawiona poza Kompletorem” ([Zwroty i reklamacje](zwroty-i-reklamacje.md)).
 - **WZ przy wysyłce bez faktury** (tylko z programem wFirma i przy włączonym „Wystawiaj faktury z Kompletora”): wyjście awaryjne, gdy faktura z Kompletora nie wychodzi i zamówienie wysyłasz przyciskiem „Wyślij bez faktury”. Kompletor zakłada wtedy w wFirmie dokument WZ (najwyżej 10 wysyłek na przebieg, co 2 minuty), zamiast zostawiać pozycję „Wydane bez dokumentu” do ręcznego zamknięcia. Po założeniu WZ pozycja zamyka się sama, a stan potwierdza odczyt z wFirmy. Jeśli wFirma odmówi (np. towar bez powiązania z wFirmą), pozycja zostaje do ręcznego zamknięcia i pojawia się alert „WZ nie wystawione”; Kompletor nie wysyła tego WZ ponownie. Jeśli połączenie z wFirmą się przerwie i nie wiadomo, czy WZ powstało, pojawia się alert „Nie wiadomo, czy dokument WZ powstał w wFirmie”: Kompletor szuka dokumentu przy każdym przebiegu, ale drugiego nie wystawi. Sprawdź wtedy w wFirmie, czy WZ jest; jeśli nie ma, wystaw go ręcznie. W obu przypadkach zamknij pozycję przyciskiem „Dokument wystawiony”: Zamówienia → numer zamówienia → sekcja „Dokument sprzedaży” → przycisk „Dokument wystawiony” (osoby z uprawnieniem „Faktura na karcie zamówienia”, m.in. właściciel i biuro). Ten sam przycisk zamyka każdą pozycję „Wydane bez dokumentu” (także bez włączonego WZ), razem z alertami o niej. WZ dostają tylko wysyłki od chwili włączenia tej opcji (i wystawiania faktur z Kompletora): wcześniejsze wysyłki bez faktury Kompletor zostawia biuru, bo zwykle mają już dokument wystawiony ręcznie. Firma, która fakturuje poza Kompletorem (BaseLinker, ręcznie w wFirmie), tej opcji dziś nie użyje: wymaga ona włączonego wystawiania faktur z Kompletora.
 
@@ -59,7 +60,7 @@ Kolejność: najpierw popraw dokumenty w wFirmie (faktura z WZ, WZ do faktury, R
 
 **Czego ta lista nie robi:** nie wystawia dokumentów w wFirmie i nie poprawia stanu w wFirmie (to robi biuro w wFirmie); nie cofa „nie ma na półce” (to przycisk „Jednak jest na półce” na karcie zamówienia); zamknięcia „wydane bez dokumentu” całego zamówienia naraz służy przycisk „Dokument wystawiony” (Zamówienia → numer zamówienia → sekcja „Dokument sprzedaży”).
 
-Te zasady stosuje dziś wystawianie w wFirmie przy stanie prowadzonym przez Kompletor. Przy stanie z wFirmy faktura zdejmuje towar, więc powstaje zawsze po spakowaniu, dla każdego zamówienia (ekran to pisze przy „Kiedy wystawiać”). KSeF i kolejne programy dostaną wystawianie razem ze swoją integracją.
+Te zasady stosuje dziś wystawianie w wFirmie przy stanie prowadzonym przez Kompletor. Przy stanie z wFirmy faktura zdejmuje towar, więc powstaje zawsze po spakowaniu, dla każdego zamówienia (ekran to pisze przy „Kiedy wystawiać”). Faktury Kompletora + KSeF także mogą wystawiać dokumenty przy stanie prowadzonym przez Kompletor. Fakturownia nie wymaga dokumentu przed wydaniem.
 
 ## Wystawianie faktur w wFirmie
 
@@ -211,9 +212,9 @@ Każda zmiana w obu ekranach trafia do dziennika zmian firmy (kto, kiedy, warto�
 
 ## Czego te ekrany nie robią
 
-- Same nie wystawiają faktur: wystawia kolejka wFirmy albo wysyłka do KSeF po włączeniu „Wystawiaj faktury z Kompletora”. Listę faktur i korekt masz w Obsługa zamówień → Faktury; anulowania faktury w Kompletorze nie ma (w wFirmie anulujesz w wFirmie, w KSeF faktury się nie anuluje, tylko koryguje).
-- Nie wystawiają paragonów ani faktur w innych programach niż wFirma i KSeF.
-- Nie zmieniają stanu towarów. Stan poprawiasz korektą na karcie produktu (przy stanie prowadzonym przez Kompletor).
+- Same nie wystawiają dokumentów: robi to worker wybranego programu po włączeniu „Wystawiaj faktury z Kompletora”. Listę faktur i korekt masz w Obsługa zamówień → Faktury; anulowania faktury w Kompletorze nie ma (w wFirmie anulujesz w wFirmie, w KSeF faktury się nie anuluje, tylko koryguje).
+- Kompletor nie wystawia paragonów w Fakturowni ani nie obsługuje fiskalizacji paragonów.
+- Zapis ustawień nie zmienia stanu towarów. Stan poprawiasz korektą na karcie produktu lub osobno włączasz synchronizację wybranych produktów z Fakturowni.
 - Logo wgrywasz w Ustawienia → Dokumenty i faktury → Dane firmy (sekcja „Logo”), nie na ekranie Dokumenty sprzedaży.
 - Nie przyjmują zwrotów: zwrot po anulowaniu przyjmujesz przyciskiem „Przyjmij zwrot na stan” na karcie zamówienia (opis wyżej).
 - Nie pokazują listy dokumentów WZ z wFirmy. Zamówienie rozliczone dokumentem WZ ma wpis w historii na karcie zamówienia, a niepołączone WZ widać w raporcie rozjazdów.

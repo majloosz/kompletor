@@ -10,7 +10,7 @@
 // na inny towar niż w paczce byłyby gorsze niż ręczna robota.
 //
 // Dane kontrahenta żyją tylko w pamięci tego wywołania (`odbiorca`): nie trafiają do logu, alertu ani komunikatu błędu.
-import type { PrismaClient } from '@prisma/client'
+import type { Order, PrismaClient } from '@prisma/client'
 import type { OrderRecipient } from '../adaptery/kontrakt'
 import { kontrahentDoWystawienia } from '../odbiorca/przejscia'
 import { type FakturyWfirma, type InvoiceLine, type IssueResult, validateFound, WfirmaLimitError } from '../rdzen/rozchod'
@@ -131,16 +131,34 @@ const ODCZYT_KONTROLNY = { attempts: 1, timeoutMs: 15_000 } as const
 const czyLimit = (e: unknown): boolean => e instanceof SourceError && !e.retryable && /limit/i.test(e.message)
 
 /**
- * Treść faktury zamówienia do wFirmy z danych w bazie: zamówienie (z paczką główną przy podziale), oferty, produkty
- * z zestawami, nabywca, konfiguracja firmy. Jedna droga dla wystawienia (`FakturyWfirmaZapis.issue`) i faktury roboczej
- * (lib/wfirma/faktura-robocza.ts), więc robocza ma dokładnie tę treść, którą dostałaby prawdziwa faktura. Tylko odczyt
- * bazy; dane nabywcy żyją w pamięci wyniku.
+ * Dane dokumentu sprzedaży zamówienia niezależne od programu: pozycje (z brakami po spakowaniu), kontrahent, kwoty.
+ * Z tego składa treść wFirma (`zlozFaktureZamowienia`) i Fakturownia (lib/fakturownia/faktury.ts). Tylko odczyt bazy;
+ * dane nabywcy żyją w pamięci wyniku.
  */
-export async function zlozFaktureZamowienia(
+export async function daneDokumentuZamowienia(
   db: PrismaClient,
   orderId: string,
-  opcje: { idExternal: string; odbiorca: ZaleznosciZapisu['odbiorca']; produktyDodatkowe?: string[]; towarBezPowiazania?: boolean; now?: Date },
-): Promise<WynikZlozenia> {
+  opcje: { odbiorca: ZaleznosciZapisu['odbiorca']; produktyDodatkowe?: string[]; program?: string },
+): Promise<
+  | {
+      kind: 'OK'
+      o: Pick<Order, 'id' | 'parentOrderId' | 'paymentMethod' | 'paymentState' | 'wantInvoiceNip'>
+      cfg: ReturnType<typeof parseKonfiguracjaFaktur>
+      pozycje: ReturnType<typeof pozycjeZamowienia>
+      /** Kontrahent w kształcie wFirmy (`name`, `nip`, `street`, `zip`, `city`, `country`). */
+      kontrahent: Record<string, unknown>
+      chceFakture: boolean
+      totalGross: number
+      kosztWysylki: number | null
+      paczkiDodatkowe: boolean
+      rabatMatki: boolean
+      zaplaconoGr: ReturnType<typeof zaplaconoDoFaktury>
+      waluta: string
+      skuProduktu: Map<string, string>
+    }
+  | { kind: 'ERROR'; message: string }
+> {
+  const program = opcje.program ?? 'wFirmy'
   // braki po spakowaniu tej paczki (zwrot, mniejsze pobranie): faktura obejmuje to, co wyszło w paczce
   const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { lines: true, payments: { select: { kind: true, amount: true } }, shortages: WYBOR_BRAKOW_POZA_DOKUMENTEM } })
   // waluta z kopii kanału (paczka dodatkowa dziedziczy walutę zamówienia głównego). Obca tylko przy włączonym
@@ -148,7 +166,7 @@ export async function zlozFaktureZamowienia(
   const waluta = await walutaZamowienia(db, o)
   if (obcaWaluta(waluta)) {
     if (!(await fakturyWWalucie(db))) return { kind: 'ERROR', message: powodFakturyRecznej(waluta) }
-    if (!KOD_WALUTY.test(waluta)) return { kind: 'ERROR', message: `Nieczytelny kod waluty zamówienia („${waluta.slice(0, 12)}”): faktura nie została wysłana do wFirmy. Wystaw ją ręcznie.` }
+    if (!KOD_WALUTY.test(waluta)) return { kind: 'ERROR', message: `Nieczytelny kod waluty zamówienia („${waluta.slice(0, 12)}”): faktura nie została wysłana do ${program}. Wystaw ją ręcznie.` }
   }
   const org = await db.organization.findFirst({ select: { settings: true } })
   const cfg = parseKonfiguracjaFaktur(org?.settings)
@@ -168,15 +186,46 @@ export async function zlozFaktureZamowienia(
   // druga paczka (podział, „dośle później”) nie ma własnego rekordu klienta ani prośby
   // o fakturę — nabywca i prośba z zamówienia głównego
   const odbiorca = await opcje.odbiorca(glowne?.id ?? o.id)
-  if (!odbiorca) return { kind: 'ERROR', message: 'Brak danych nabywcy (dane klienta niedostępne): faktura nie została wysłana do wFirmy' }
-  const k = kontrahentDoWystawienia(odbiorca, o.wantInvoiceNip || !!glowne?.wantInvoiceNip)
+  if (!odbiorca) return { kind: 'ERROR', message: `Brak danych nabywcy (dane klienta niedostępne): faktura nie została wysłana do ${program}` }
+  const chceFakture = o.wantInvoiceNip || !!glowne?.wantInvoiceNip
+  const k = kontrahentDoWystawienia(odbiorca, chceFakture)
   if (!k.ok) return { kind: 'ERROR', message: `Brak danych nabywcy do faktury: ${k.braki.join(', ')}` }
 
   const pozycje = pozycjeZamowienia(o, products, offers, o.shortages)
   const rabatMatki = !!glowne && rabatLiczonyNaDokumencie({ totalGross: Number(glowne.totalGross), kosztWysylki: kosztWysylkiZamowienia(glowne), pozycje: pozycjeZamowienia(glowne, products, offers), rabatMaksProcent: cfg.rabatMaksProcent })
-  const z = zlozFakture({ idExternal: opcje.idExternal, totalGross: o.parentOrderId ? kwotaPaczkiDodatkowej(pozycje) : Number(o.totalGross), paymentMethod: o.paymentMethod, paymentState: o.paymentState, pozycje, konfiguracja: cfg, kosztWysylki: kosztWysylkiZamowienia(o), ...(paczkiDodatkowe ? { paczkiDodatkowe: true } : {}), ...(rabatMatki ? { rabatMatkiNaDokumencie: true } : {}), kontrahent: k.wartosc, ...(opcje.towarBezPowiazania ? { towarBezPowiazania: true } : {}), zaplacono: zaplaconoDoFaktury(o, o.payments), dataWystawienia: dzienWystawienia(opcje.now ?? new Date()), ...(obcaWaluta(waluta) ? { waluta } : {}) })
+  return {
+    kind: 'OK',
+    o,
+    cfg,
+    pozycje,
+    kontrahent: k.wartosc,
+    chceFakture,
+    totalGross: o.parentOrderId ? kwotaPaczkiDodatkowej(pozycje) : Number(o.totalGross),
+    kosztWysylki: kosztWysylkiZamowienia(o),
+    paczkiDodatkowe: paczkiDodatkowe > 0,
+    rabatMatki,
+    zaplaconoGr: zaplaconoDoFaktury(o, o.payments),
+    waluta,
+    skuProduktu: new Map([...products.values()].map((p) => [p.id, p.sku])),
+  }
+}
+
+/**
+ * Treść faktury wFirmy dla zamówienia: pozycje z zestawami, nabywca, konfiguracja firmy (`daneDokumentuZamowienia`).
+ * Jedna droga dla wystawienia (`FakturyWfirmaZapis.issue`) i faktury roboczej (lib/wfirma/faktura-robocza.ts), więc
+ * robocza ma dokładnie tę treść, którą dostałaby prawdziwa faktura.
+ */
+export async function zlozFaktureZamowienia(
+  db: PrismaClient,
+  orderId: string,
+  opcje: { idExternal: string; odbiorca: ZaleznosciZapisu['odbiorca']; produktyDodatkowe?: string[]; towarBezPowiazania?: boolean; now?: Date },
+): Promise<WynikZlozenia> {
+  const d = await daneDokumentuZamowienia(db, orderId, { odbiorca: opcje.odbiorca, ...(opcje.produktyDodatkowe ? { produktyDodatkowe: opcje.produktyDodatkowe } : {}) })
+  if (d.kind === 'ERROR') return d
+  const { o, cfg, pozycje, waluta } = d
+  const z = zlozFakture({ idExternal: opcje.idExternal, totalGross: d.totalGross, paymentMethod: o.paymentMethod, paymentState: o.paymentState, pozycje, konfiguracja: cfg, kosztWysylki: d.kosztWysylki, ...(d.paczkiDodatkowe ? { paczkiDodatkowe: true } : {}), ...(d.rabatMatki ? { rabatMatkiNaDokumencie: true } : {}), kontrahent: d.kontrahent, ...(opcje.towarBezPowiazania ? { towarBezPowiazania: true } : {}), zaplacono: d.zaplaconoGr, dataWystawienia: dzienWystawienia(opcje.now ?? new Date()), ...(obcaWaluta(waluta) ? { waluta } : {}) })
   if (!z.tresc) return { kind: 'ERROR', message: komunikatDokumentu(z.problemy) ?? `Faktura nie dała się złożyć: ${[...new Set(z.problemy.map((p) => (p.sku ? `${p.kod} (${p.sku})` : p.kod)))].join(', ')}`.slice(0, 900) }
-  return { kind: 'OK', z: { ...z, tresc: z.tresc }, skuProduktu: new Map([...products.values()].map((p) => [p.id, p.sku])), waluta }
+  return { kind: 'OK', z: { ...z, tresc: z.tresc }, skuProduktu: d.skuProduktu, waluta }
 }
 
 export class FakturyWfirmaZapis extends FakturyPodglad implements FakturyWfirma {

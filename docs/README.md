@@ -26,6 +26,7 @@ Zacznij od [Pierwszych kroków](pierwsze-kroki.md) i listy tego, czego system je
 | [Orlen Paczka bezpośrednio](integracje/orlenpaczka.md) | Paczki do punktów i automatów Orlen Paczki: rozmiar S/M/L, etykieta, anulowanie, nadawanie za wyłącznikiem, bez pobrania. |
 | [GLS bezpośrednio (ADE)](integracje/gls.md) | Przesyłki GLS kurierem i do punktów: pobranie, etykieta PDF albo ZPL (także wielopaczkowa), nadawanie za wyłącznikiem, bez anulowania. |
 | [Poczta Polska (eNadawca)](integracje/pocztapolska.md) | Pocztex Kurier pod adres: format S…2XL, partia dnia w buforze eNadawcy, etykieta PDF, usunięcie z partii, wysłanie partii, śledzenie; nadawanie za wyłącznikiem, bez pobrania. |
+| [Fakturownia](integracje/fakturownia.md) | Stany i ceny wybranych produktów, rezerwacje, faktury i paragony, tryb suchy. |
 | [KSeF bez wFirmy](integracje/ksef.md) | Faktura FA(3) składana i sprawdzana w Kompletorze, bez wysyłki do KSeF. |
 | [Źródła zmian w API integracji](integracje/zrodla-zmian.md) | Skąd wiemy o zmianach u dostawców (Allegro, przewoźnicy, KSeF i inni) i jak je sprawdzamy, zanim dotkną działających połączeń. |
 | [Produkty: dodawanie, karta produktu, zdjęcia i zestawy](produkty.md) | Dodaj produkt bez wFirmy i BaseLinkera (albo pobierz dane z wFirmy, sklepu, BL), edycja karty, zdjęcia, zestawy, produkty bez stanu. |

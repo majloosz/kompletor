@@ -1,8 +1,10 @@
 // PDF wystawionej faktury zamówienia: przycisk „PDF” na karcie zamówienia i punkt zaczepienia dla maila
 // „Faktura” / „Wysłane” z załącznikiem (poczta woła `pdfFakturyZamowienia` zamiast własnego pobierania).
 // Plik przychodzi z programu do faktur na żądanie i nie jest zapisywany w bazie ani na dysku (to dane klienta).
-// Program wFirma (`invoices/download`) i „KSeF bezpośrednio” (nasz generator: faktura przyjęta w KSeF albo wystawiona
+// Program wFirma (`invoices/download`), Fakturownia (`invoices/<id>.pdf`) i „KSeF bezpośrednio” (nasz generator: faktura przyjęta w KSeF albo wystawiona
 // poza KSeF dla osoby prywatnej); inny program dopisze się tu przez zdolność `pdf` dostawcy.
+import { FakturowniaAdapter } from '../adaptery/fakturownia'
+import { FAKTUROWNIA_KEY, SEKRETY_FAKTUROWNI } from '../fakturownia/ustawienia'
 import type { PrismaClient } from '@prisma/client'
 import { PODGLAD_AUDIT } from '../klienci/odczyt'
 import { WFIRMA_KEYS } from '../konfiguracja'
@@ -31,11 +33,14 @@ export interface PdfFaktury {
 }
 
 /** Ostatnia wystawiona faktura bieżącej paczki (albo wskazanej `packageNo`, albo dokładnie dokumentu `docId`). */
-export async function wystawionaFaktura(db: PrismaClient, orderId: string, packageNo?: number, docId?: string) {
+export async function wystawionaFaktura(db: PrismaClient, orderId: string, packageNo?: number, docId?: string, attemptId?: string) {
   const o = await db.order.findUnique({ where: { id: orderId }, select: { id: true, packageNo: true } })
   if (!o) return null
-  const gdzie = docId ? { wfirmaDocId: docId } : { packageNo: packageNo ?? o.packageNo, wfirmaDocId: { not: null } }
-  return db.invoiceAttempt.findFirst({ where: { orderId, state: 'ISSUED', ...gdzie }, orderBy: { attemptNo: 'desc' }, select: { wfirmaDocId: true, number: true, idExternal: true } })
+  const gdzie = attemptId ? { id: attemptId, wfirmaDocId: { not: null } } : docId ? { wfirmaDocId: docId } : { packageNo: packageNo ?? o.packageNo, wfirmaDocId: { not: null } }
+  const proby = await db.invoiceAttempt.findMany({ where: { orderId, state: 'ISSUED', ...gdzie }, orderBy: { attemptNo: 'desc' }, take: docId && !attemptId ? 2 : 1, select: { wfirmaDocId: true, number: true, idExternal: true, program: true } })
+  // Starszy plan poczty wskazuje tylko identyfikator z programu; nie zgadujemy przy kolizji.
+  if (proby.length > 1) return null
+  return proby[0] ?? null
 }
 
 /**
@@ -65,22 +70,31 @@ export const CEL_PDF_FAKTURY = 'FAKTURA_PDF'
  * `actorId`: kto pobiera plik (osoba z panelu albo `system:poczta` przy załączniku maila). PDF niesie pełne dane
  * nabywcy, więc każde udane pobranie zostawia wpis w dzienniku podglądów (Ustawienia → Dane klientów), jak wydruk.
  */
-export async function pdfFakturyZamowienia(db: PrismaClient, orderId: string, deps: { secrets: SecretSource; actorId: string; fetch?: FetchLike; packageNo?: number; docId?: string }): Promise<PdfFaktury> {
+export async function pdfFakturyZamowienia(db: PrismaClient, orderId: string, deps: { secrets: SecretSource; actorId: string; fetch?: FetchLike; packageNo?: number; docId?: string; attemptId?: string }): Promise<PdfFaktury> {
   if (!deps.actorId.trim()) throw new Error('pdfFakturyZamowienia: brak actorId')
   const u = await ustawieniaDokumentowFirmy(db)
-  // program „KSeF bezpośrednio”: PDF z naszego generatora (faktura przyjęta w KSeF albo wystawiona poza KSeF)
-  if (u.program === 'ksef') return pdfFakturyKsef(db, orderId, deps)
-  const f = await wystawionaFaktura(db, orderId, deps.packageNo, deps.docId)
+  const f = await wystawionaFaktura(db, orderId, deps.packageNo, deps.docId, deps.attemptId)
+  if (!f && !deps.attemptId && u.program === 'ksef') return pdfFakturyKsef(db, orderId, deps)
   if (!f?.wfirmaDocId) throw new BladPdfFaktury('To zamówienie nie ma jeszcze wystawionej faktury', 404)
-  if (u.program !== 'wfirma') throw new BladPdfFaktury('PDF faktury jest dostępny z programu wFirma albo Faktury Kompletora + KSeF', 409)
-  const k = await resolveSecrets(db, WFIRMA_KEYS, deps.secrets)
-  if (!WFIRMA_KEYS.every((n) => k[n])) throw new BladPdfFaktury('Brak kluczy wFirmy w konfiguracji firmy', 409)
-  const zapis = new WfirmaZapis({ accessKey: k['WFIRMA_ACCESS_KEY']!, secretKey: k['WFIRMA_SECRET_KEY']!, appKey: k['WFIRMA_APP_KEY']!, companyId: k['WFIRMA_COMPANY_ID']! }, deps.fetch ?? fetch, 0, 60_000)
   let pdf: { contentType: string; base64: string }
-  try {
-    pdf = await zapis.pobierzPdf(f.wfirmaDocId)
-  } catch (e) {
-    throw new BladPdfFaktury(`Nie udało się pobrać PDF z wFirmy: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+  if (f.program === FAKTUROWNIA_KEY) {
+    const k = await resolveSecrets(db, SEKRETY_FAKTUROWNI, { ...deps.secrets, envFallback: false })
+    if (!SEKRETY_FAKTUROWNI.every((n) => k[n])) throw new BladPdfFaktury('Brak subdomeny albo tokenu Fakturowni w konfiguracji firmy', 409)
+    try {
+      pdf = await new FakturowniaAdapter({ secrets: k, fetch: deps.fetch ?? fetch }).getInvoicePdf(f.wfirmaDocId)
+    } catch (e) {
+      throw new BladPdfFaktury(`Nie udało się pobrać PDF z Fakturowni: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+    }
+  } else {
+    if (f.program !== 'wfirma') throw new BladPdfFaktury('PDF faktury jest dostępny z programu wFirma, Fakturownia albo Faktury Kompletora + KSeF', 409)
+    const k = await resolveSecrets(db, WFIRMA_KEYS, deps.secrets)
+    if (!WFIRMA_KEYS.every((n) => k[n])) throw new BladPdfFaktury('Brak kluczy wFirmy w konfiguracji firmy', 409)
+    const zapis = new WfirmaZapis({ accessKey: k['WFIRMA_ACCESS_KEY']!, secretKey: k['WFIRMA_SECRET_KEY']!, appKey: k['WFIRMA_APP_KEY']!, companyId: k['WFIRMA_COMPANY_ID']! }, deps.fetch ?? fetch, 0, 60_000)
+    try {
+      pdf = await zapis.pobierzPdf(f.wfirmaDocId)
+    } catch (e) {
+      throw new BladPdfFaktury(`Nie udało się pobrać PDF z wFirmy: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
+    }
   }
   await db.auditLog.create({ data: { entity: PODGLAD_AUDIT, entityId: orderId, actorId: deps.actorId, after: { cel: CEL_PDF_FAKTURY, zakres: 'PELNY', docId: f.wfirmaDocId } } })
   return { nazwaPliku: nazwa(f.number, f.wfirmaDocId), contentType: pdf.contentType, bytes: new Uint8Array(Buffer.from(pdf.base64, 'base64')), numer: f.number }

@@ -7,6 +7,7 @@
 // i poza KSeF) za okres daty wystawienia z filtra (/api/faktury/csv). Filtr „Stan” rozdziela faktury wysłane do KSeF
 // i wystawione poza KSeF (osoby prywatne). Widzi osoba z uprawnieniem „Faktura na karcie zamówienia”; PDF i CSV
 // dodatkowo wymagają dostępu do danych klientów (niosą dane nabywców).
+import { FAKTUROWNIA_KEY } from '@/lib/fakturownia/ustawienia'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Baner, NaglowekStrony, Odznaka, PasekFiltrow, PrzyciskLink, PustyStan, Tabela, Zakladki, type KolumnaTabeli, type WierszTabeli } from '@/app/ui'
@@ -120,7 +121,7 @@ export default async function Faktury({ searchParams }: Props) {
             <span className="small muted">
               <br />
               {/* dokument poza KSeF powstaje w Kompletorze: „KSeF” obok „poza KSeF” myliłoby */}
-              {w.program === 'wfirma' ? 'wFirma' : /poza KSeF/i.test(w.stanTekst) ? 'Kompletor' : 'KSeF'}
+              {w.program === FAKTUROWNIA_KEY ? 'Fakturownia' : w.program === 'wfirma' ? 'wFirma' : /poza KSeF/i.test(w.stanTekst) ? 'Kompletor' : 'KSeF'}
             </span>
             {w.doKorekty && (
               <>

@@ -18,7 +18,7 @@ export interface Korekta {
   reason: string
 }
 
-export async function korektaStanu(db: PrismaClient, k: Korekta, opts: { actorId: string; now?: Date; warehouseId?: string }): Promise<{ delta: number }> {
+export async function korektaStanu(db: PrismaClient, k: Korekta, opts: { actorId: string; now?: Date; warehouseId?: string; wolnyStanPrzed?: number; wersjaStanuPrzed?: number }): Promise<{ delta: number }> {
   const wh = opts.warehouseId ?? DEFAULT_WAREHOUSE
   const now = opts.now ?? new Date()
   if (await firmaMaWfirme(db, wh)) throw new KontoError('Firma z wFirmą koryguje stan dokumentem w wFirmie: tu stan to lustro wFirmy')
@@ -38,6 +38,9 @@ export async function korektaStanu(db: PrismaClient, k: Korekta, opts: { actorId
     })
     const book = await StockBook.lock(tx, wh, [p.id])
     const row = book.get(p.id)!
+    // Odczyt zewnętrzny nie widzi jednoczesnego wydania ani rezerwacji Kompletora.
+    if (opts.wolnyStanPrzed !== undefined && (row.reserved !== 0 || row.pendingDelta !== 0 || row.physical !== opts.wolnyStanPrzed)) return { delta: 0 }
+    if (opts.wersjaStanuPrzed !== undefined && row.version !== opts.wersjaStanuPrzed) return { delta: 0 }
     const delta = k.physicalAfter - row.physical
     if (delta === 0) return { delta }
     book.change(p.id, { physical: delta })
@@ -55,6 +58,7 @@ export async function korektaStanu(db: PrismaClient, k: Korekta, opts: { actorId
   // po korekcie oferty produktu (i zestawów z nim) idą do kanałów bez pomijania „bez zmian”. Poza transakcją
   // błąd rejestru w transakcji wycofałby korektę; tu ląduje tylko w logu (przy delcie ≠ 0 i tak zmienia
   // się wysyłana ilość, czyli skrót, więc kasowanie ma znaczenie tylko dla korekty bez zmiany ilości)
+  if (opts.wolnyStanPrzed !== undefined && !wynik.delta) return wynik
   await uniewaznijProdukty(db, [p.id]).catch((e) => console.warn(`[rejestr-synchronizacji] produkt ${p.id}: kasowanie skrótów po korekcie stanu nieudane (${e instanceof Error ? e.message : String(e)})`))
   return wynik
 }

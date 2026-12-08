@@ -13,7 +13,8 @@ import { alert, advisoryLock, type Db, DEFAULT_WAREHOUSE, orderLockKey, outbox, 
 import { zrodloStanu } from './zrodlo-stanu'
 import { zamknijAlertySciezki } from './sciezka-alerty'
 import { blokadaPakowaniaFakturaBl, brakiJakoWydanePoFakturzeBlInTx, fakturaZBl, kontoWPodgladzie, odmowaPakowaniaFakturaBl, oznaczPominietaFaktureBl, PRZED_SPAKOWANIEM, zglosDwieFaktury, zglosFaktureBlPoSpakowaniu, zglosFaktureBlWKolejce, zglosTowarPoFakturzeBl } from './faktura-bl'
-import { chwilaAutomatuWz } from '../dokumenty/ustawienia'
+import { chwilaAutomatuWz, programFaktur } from '../dokumenty/ustawienia'
+import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
 import { zwolnijKoszykPoStatusie } from '../koszyki/zwolnienie'
 import { blokadaFakturyWaluta, FAKTURA_OBCA_WALUTA, FAKTURA_WALUTA_PONOWIONA, walutaCzekaNaPonowienie } from './waluta'
 import type { Ctx } from './zamowienia'
@@ -106,6 +107,7 @@ export interface FoundInvoice {
 }
 
 export interface FakturyWfirma {
+  readonly program?: string
   /**
    * Kontrakt: błąd jednoznaczny (wFirma odrzuciła dokument: walidacja, VAT, kontrahent) adapter zwraca jako
    * `{ kind: 'ERROR' }`. Wyjątek rdzeń traktuje jak timeout (błąd transportu: nie wiadomo, czy dokument powstał).
@@ -652,7 +654,8 @@ type Started = { outcome: 'START'; attemptId: string; idExternal: string; lines:
  * to osobny tor przy statusie z „wystawiaj przy”. Pozycje jak faktura z rozchodem: zarezerwowany albo wydany towar
  * (rezerwacje ACTIVE i CONSUMED) plus usługi. Ten sam `InvoiceAttempt`, `id_external` i rozstrzyganie timeoutów przez find.
  */
-export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { statusy: readonly OrderStatus[] }): Promise<Started> {
+export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { statusy: readonly OrderStatus[]; program?: string }): Promise<Started> {
+  if (ctx.program === FAKTUROWNIA_KEY) return { outcome: 'POZA_MOMENTEM' }
   const wh = ctx.warehouseId ?? DEFAULT_WAREHOUSE
   return runTx(db, async (tx) => {
     const o = await lockOrder(tx, orderId)
@@ -675,14 +678,14 @@ export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { status
     if (!lines.length) return { outcome: 'NIC_DO_FAKTURY' as const }
     const attemptNo = Math.max(0, ...attempts.map((a) => a.attemptNo)) + 1
     const idExternal = `${o.parentOrderId ?? orderId}/${n}/${attemptNo}`
-    const attempt = await tx.invoiceAttempt.create({ data: { orderId, packageNo: n, attemptNo, idExternal, state: 'SENDING', documentOnly: true, payload: lines as unknown as Prisma.InputJsonValue } })
+    const attempt = await tx.invoiceAttempt.create({ data: { orderId, packageNo: n, attemptNo, idExternal, state: 'SENDING', documentOnly: true, program: ctx.program ?? 'wfirma', payload: lines as unknown as Prisma.InputJsonValue } })
     return { outcome: 'START' as const, attemptId: attempt.id, idExternal, lines, paymentMethod: o.paymentState === 'COD' ? 'cod' : 'transfer' }
   })
 }
 
 export async function issueDocument(db: Db, orderId: string, wf: FakturyWfirma, ctx: QueueCtx & { statusy: readonly OrderStatus[] }): Promise<InvoiceOutcome> {
   const now = ctx.now ?? new Date()
-  return issueStarted(db, await beginDocument(db, orderId, { ...ctx, now }), wf, ctx)
+  return issueStarted(db, await beginDocument(db, orderId, { ...ctx, now, program: wf.program ?? 'wfirma' }), wf, ctx)
 }
 
 /**
@@ -697,6 +700,8 @@ export async function ponowFaktureRecznie(db: Db, orderId: string, ctx: Ctx = {}
     const attempts = await tx.invoiceAttempt.findMany({ where: { orderId, packageNo: o.packageNo } })
     if (attempts.some((a) => a.state === 'ISSUED')) throw new PackError('Faktura jest już wystawiona')
     if (attempts.some((a) => a.state === 'SENDING' || a.state === 'UNKNOWN')) throw new PackError('Faktura jest w toku: poczekaj na wynik (system sprawdza ją w programie do faktur)')
+    const org = await tx.organization.findFirst({ select: { settings: true } })
+    if (programFaktur(org?.settings) === FAKTUROWNIA_KEY) throw new PackError(FAKTUROWNIA_BRAK_NADANIA)
     // zamówienie z fakturą z BaseLinkera: kolejka i tak nie wystawi drugiej, więc odmowa z powodem zamiast ciszy
     const bl = await fakturaZBl(tx, o)
     if (bl !== null) throw new PackError(`Zamówienie ma już fakturę z BaseLinkera (${bl}): Kompletor nie wystawi drugiej. Gdy tej faktury w BaseLinkerze nie ma, wystaw fakturę ręcznie w programie do faktur.`)
@@ -763,10 +768,10 @@ async function issueStarted(db: Db, b: Started, wf: FakturyWfirma, ctx: QueueCtx
  * Założenie: cały `issue` adaptera (zapis z limitem 60 s w `WfirmaZapis` plus odczyt WZ) trwa
  * krócej niż to okno. Dłuższy limit zapisu = najpierw wydłużyć okno, inaczej żywa próba stanie się niewiadomą.
  */
-export async function reapStaleInvoices(db: Db, ctx: { now?: Date } = {}): Promise<number> {
+export async function reapStaleInvoices(db: Db, ctx: { now?: Date; program?: string } = {}): Promise<number> {
   const now = ctx.now ?? new Date()
   const r = await db.invoiceAttempt.updateMany({
-    where: { state: 'SENDING', createdAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+    where: { program: ctx.program ?? 'wfirma', state: 'SENDING', createdAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
     data: { state: 'UNKNOWN', nextFindAt: now, lastError: 'porzucona (worker)' },
   })
   return r.count
@@ -774,26 +779,31 @@ export async function reapStaleInvoices(db: Db, ctx: { now?: Date } = {}): Promi
 
 /**
  * Rozstrzyganie faktur po timeoucie: `invoices/find` po prefiksie `<orderId>/<n>/` po 30 s, 2 min i 5 min.
- * Znaleziona → APPLIED; nieznaleziona po ostatniej próbie → CANCELLED i nowa próba z kolejnym numerem.
- * Więcej niż jedna faktura na `<orderId>/<n>` → alert „dublet” (raport dla biura).
+ * wFirma może ponowić po ostatnim pustym odczycie. Dla Fakturowni pusta lista nie jest dowodem braku zapisu;
+ * rozbieżność lub duplikat też zostawia UNKNOWN i blokuje nową próbę.
  */
 export async function resolveUnknownInvoices(db: Db, wf: FakturyWfirma, ctx: QueueCtx = {}): Promise<{ found: number; retried: number; waiting: number; errors: number }> {
   const now = ctx.now ?? new Date()
   const { budget } = ctx
-  await reapStaleInvoices(db, { now })
-  const due = await db.invoiceAttempt.findMany({ where: { state: 'UNKNOWN', nextFindAt: { lte: now } }, orderBy: { nextFindAt: 'asc' }, ...(budget ? { take: Math.max(0, budget.left) } : {}) })
+  const program = wf.program ?? 'wfirma'
+  const bezPonowieniaZapisu = program === FAKTUROWNIA_KEY
+  await reapStaleInvoices(db, { now, program })
+  const due = await db.invoiceAttempt.findMany({ where: { program, state: 'UNKNOWN', nextFindAt: { lte: now } }, orderBy: { nextFindAt: 'asc' }, ...(budget ? { take: Math.max(0, budget.left) } : {}) })
   const stats = { found: 0, retried: 0, waiting: 0, errors: 0 }
   for (const a of due) {
     // ostatnia próba `find` może pociągnąć ponowienie faktury (2 wywołania). Bez budżetu na oba próba czeka na
     // następny przebieg: inaczej `failInvoice` bez ponowienia zostawiłby zamówienie z flagą błędu
     const last = a.findTries + 1 >= FIND_SCHEDULE_MS.length
-    if (budget && budget.left < (last ? 2 : 1)) break
+    if (budget && budget.left < (last && !bezPonowieniaZapisu ? 2 : 1)) break
     budget?.take()
     try {
       const prefix = a.idExternal.slice(0, a.idExternal.lastIndexOf('/') + 1) // <orderId>/<n>/
       const found = validateFound(prefix, await wf.findByPrefix(prefix))
-      if (found.length > 1)
-        await alert(db, 'DUBLET_FAKTURY', a.orderId, `Więcej niż jedna faktura dla ${prefix}: ${found.map((f) => f.docId).join(', ')} — korekta przez biuro`, `dublet:${prefix}`)
+      if (found.length > 1) {
+        await alert(db, 'DUBLET_FAKTURY', a.orderId, `Więcej niż jedna faktura dla ${prefix}: ${found.map((f) => f.docId).join(', ')} — rozstrzygnięcie przez biuro`, `dublet:${prefix}`)
+        if (bezPonowieniaZapisu) throw new FindValidationError('Fakturownia: kilka dokumentów dla tej paczki')
+      }
+      if (bezPonowieniaZapisu && found.some((f) => f.idExternal !== a.idExternal)) throw new FindValidationError('Fakturownia: dokument pod referencją innej próby tej paczki')
       if (found.length) {
         // effectiveAt = start przebiegu: faktura istniała już przed find, więc ta chwila jest bezpiecznie po jej wystawieniu
         await completeInvoice(db, a.id, found[0]!.docId, found[0]!.wz, { ...ctx, now, number: found[0]!.number ?? null })
@@ -802,6 +812,13 @@ export async function resolveUnknownInvoices(db: Db, wf: FakturyWfirma, ctx: Que
       }
       const tries = a.findTries + 1
       if (tries >= FIND_SCHEDULE_MS.length) {
+        if (bezPonowieniaZapisu) {
+          const lastError = 'Fakturownia: brak potwierdzenia dokumentu; pusty wynik nie pozwala ponowić zapisu'
+          await alert(db, 'FAKTURA_BLAD', a.orderId, lastError, `fakturownia-brak-potwierdzenia:${a.idExternal}`)
+          await db.invoiceAttempt.updateMany({ where: { id: a.id, state: 'UNKNOWN' }, data: { lastError, nextFindAt: new Date(now.getTime() + FIND_SCHEDULE_MS.at(-1)!) } })
+          stats.waiting++
+          continue
+        }
         await failInvoice(db, a.id, INVOICE_NOT_FOUND, { ...ctx, now, definite: false })
         const o = await db.order.findUniqueOrThrow({ where: { id: a.orderId } })
         if (!a.documentOnly && o.status !== 'SPAKOWANE') continue // w międzyczasie anulowane (tor „przed fakturą”)
@@ -821,8 +838,11 @@ export async function resolveUnknownInvoices(db: Db, wf: FakturyWfirma, ctx: Que
     } catch (e) {
       if (e instanceof WfirmaLimitError) throw e // kolejka wstrzymuje całą firmę; próba zostaje UNKNOWN
       stats.errors++
-      await db.invoiceAttempt.update({ where: { id: a.id }, data: { lastError: (e as Error).message.slice(0, 1000) } }).catch(() => {})
-      if (e instanceof FindValidationError) await alert(db, 'WFIRMA_FIND_FILTR', a.orderId, e.message, `find-filtr:${a.idExternal}`)
+      await db.invoiceAttempt.updateMany({ where: { id: a.id, state: 'UNKNOWN' }, data: {
+        lastError: (e as Error).message.slice(0, 1000),
+        ...(bezPonowieniaZapisu ? { nextFindAt: new Date(now.getTime() + FIND_SCHEDULE_MS.at(-1)!) } : {}),
+      } })
+      if (e instanceof FindValidationError) await alert(db, bezPonowieniaZapisu ? 'FAKTURA_BLAD' : 'WFIRMA_FIND_FILTR', a.orderId, e.message, `find-filtr:${a.idExternal}`)
     }
   }
   return stats

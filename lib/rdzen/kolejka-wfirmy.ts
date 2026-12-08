@@ -215,19 +215,18 @@ export async function runWfirmaQueue(db: Db, api: WfirmaApi, ctx: { now?: Date; 
     }
     // 1a. Dokumenty bez rozchodu: rozstrzyganie timeoutów, potem nowe dokumenty zamówień po momencie.
     if (dokumenty && tor) {
-      stats.documents = 0
-      if (await db.invoiceAttempt.count({ where: { documentOnly: true, state: { in: ['UNKNOWN', 'SENDING'] } } })) {
-        const c = await ensureFindCheck(db, state, 'FV', (p) => dokumenty.findByPrefix(p), () => knownInvoice(db), stats, now, budget)
-        state = c.state
-        if (c.ok) await resolveUnknownInvoices(db, dokumenty, { ...ctxNow, budget, dokumentStatusy: tor.statusy })
-      }
-      for (const orderId of await pendingDocuments(db, tor, 100, konta)) {
-        if (!budget.take()) break
-        let retryAfterMs: number | undefined
-        const r = await issueDocument(db, orderId, dokumenty, { ...ctxNow, statusy: tor.statusy, onLimit: (ms) => (retryAfterMs = ms) })
-        if (r === 'LIMIT') throw new WfirmaLimitError('limit wFirmy przy wystawianiu faktury', retryAfterMs)
-        if (r === 'WYSTAWIONA' || r === 'TIMEOUT' || r === 'BLAD') stats.documents++
-      }
+      const r = await przebiegDokumentow(db, dokumenty, tor, {
+        ...ctxNow,
+        budget,
+        konta,
+        sprawdzFiltr: async () => {
+          const c = await ensureFindCheck(db, state, 'FV', (p) => dokumenty.findByPrefix(p), () => knownInvoice(db), stats, now, budget)
+          state = c.state
+          return c.ok
+        },
+      })
+      stats.documents = r.wystawione
+      if (r.limit) throw new WfirmaLimitError('limit wFirmy przy wystawianiu faktury', r.limit.retryAfterMs)
     }
     // 1b. Korekty (zwroty, anulowanie po fakturze, brakujące pozycje).
     if (korekty) {
@@ -349,17 +348,20 @@ async function chwilaWlaczeniaFaktur(db: Db): Promise<Date | null> {
   return u.fakturyWlaczone && u.fakturyWlaczoneOd ? new Date(u.fakturyWlaczoneOd) : null
 }
 
-interface TorDokumentow {
+export interface TorDokumentow {
   statusy: OrderStatus[]
   tylkoNaZadanie: boolean
   od: Date
 }
 
-/** Ustawienia toru dokumentów bez rozchodu albo null (program inny niż wFirma, wystawianie wyłączone, brak chwili włączenia). */
-async function torDokumentow(db: Db): Promise<TorDokumentow | null> {
+/**
+ * Ustawienia toru dokumentów bez rozchodu dla programu (`wfirma` albo klucz adaptera, np. `fakturownia.v1`) albo null
+ * (firma ma inny program, wystawianie wyłączone, brak chwili włączenia).
+ */
+export async function torDokumentow(db: Db, program = 'wfirma'): Promise<TorDokumentow | null> {
   const org = await db.organization.findFirst({ select: { settings: true } })
   const u = parseUstawieniaDokumentow(org?.settings ?? null, { maWfirme: false })
-  if (u.program !== 'wfirma' || !u.fakturyWlaczone || !u.fakturyWlaczoneOd) return null
+  if (u.program !== program || !u.fakturyWlaczone || !u.fakturyWlaczoneOd) return null
   return { statusy: statusyMomentu(u.wystawiajPrzy), tylkoNaZadanie: u.tylkoNaZadanie, od: new Date(u.fakturyWlaczoneOd) }
 }
 
@@ -368,7 +370,7 @@ async function torDokumentow(db: Db): Promise<TorDokumentow | null> {
  * wystawiania (zdarzenie statusu po `od`, bez zaległości sprzed włączenia), bez dokumentu w toku ani wystawionego, bez
  * flagi błędu (po błędzie decyduje obsługa: „Ponów fakturę”). „Tylko na żądanie” = zamówienia z prośbą o fakturę.
  */
-async function pendingDocuments(db: Db, t: TorDokumentow, take: number, konta: { channel: Channel; channelAccountId: string }[] | null): Promise<string[]> {
+export async function pendingDocuments(db: Db, t: TorDokumentow, take: number, konta: { channel: Channel; channelAccountId: string }[] | null): Promise<string[]> {
   if (konta && !konta.length) return []
   const rows = await db.order.findMany({
     where: {
@@ -393,6 +395,32 @@ async function pendingDocuments(db: Db, t: TorDokumentow, take: number, konta: {
     .filter((r) => !flagsOf(r).fakturaBlad && (!t.tylkoNaZadanie || r.wantInvoiceNip || (r.parentOrderId !== null && chca.has(r.parentOrderId))))
     .slice(0, take)
     .map((r) => r.id)
+}
+
+/**
+ * Tor dokumentów bez rozchodu, wspólny dla programów (kolejka wFirmy, zadanie Fakturowni): najpierw rozstrzyganie
+ * prób o niejasnym wyniku po referencji (gdy `sprawdzFiltr` potwierdzi, że wyszukiwanie programu działa), potem nowe
+ * dokumenty zamówień po momencie wystawienia. Limit programu przerywa przebieg (`limit`), wołający wstrzymuje pracę.
+ */
+export async function przebiegDokumentow(
+  db: Db,
+  dokumenty: FakturyWfirma,
+  tor: TorDokumentow,
+  ctx: { now: Date; clock: () => Date; budget: CallBudget & { take(): boolean }; konta: { channel: Channel; channelAccountId: string }[] | null; sprawdzFiltr: () => Promise<boolean> },
+): Promise<{ wystawione: number; limit: { retryAfterMs?: number } | null }> {
+  const ctxNow = { now: ctx.now, clock: ctx.clock }
+  let wystawione = 0
+  if (await db.invoiceAttempt.count({ where: { program: dokumenty.program ?? 'wfirma', documentOnly: true, state: { in: ['UNKNOWN', 'SENDING'] } } })) {
+    if (await ctx.sprawdzFiltr()) await resolveUnknownInvoices(db, dokumenty, { ...ctxNow, budget: ctx.budget, dokumentStatusy: tor.statusy })
+  }
+  for (const orderId of await pendingDocuments(db, tor, 100, ctx.konta)) {
+    if (!ctx.budget.take()) break
+    let retryAfterMs: number | undefined
+    const r = await issueDocument(db, orderId, dokumenty, { ...ctxNow, statusy: tor.statusy, onLimit: (ms) => (retryAfterMs = ms) })
+    if (r === 'LIMIT') return { wystawione, limit: retryAfterMs === undefined ? {} : { retryAfterMs } }
+    if (r === 'WYSTAWIONA' || r === 'TIMEOUT' || r === 'BLAD') wystawione++
+  }
+  return { wystawione, limit: null }
 }
 
 /**
@@ -551,7 +579,7 @@ function checkTimes(s: WfirmaQueueState, kind: FindKind): { ok: Date | null; fai
 
 /** Sonda pozytywna faktur: ostatnia wystawiona faktura musi się znaleźć po swoim prefiksie `<orderId>/<n>/`. */
 async function knownInvoice(db: Db): Promise<{ prefix: string; docId: string } | null> {
-  const a = await db.invoiceAttempt.findFirst({ where: { state: 'ISSUED', wfirmaDocId: { not: null } }, orderBy: { createdAt: 'desc' }, select: { idExternal: true, wfirmaDocId: true } })
+  const a = await db.invoiceAttempt.findFirst({ where: { program: 'wfirma', state: 'ISSUED', wfirmaDocId: { not: null } }, orderBy: { createdAt: 'desc' }, select: { idExternal: true, wfirmaDocId: true } })
   return a ? { prefix: a.idExternal.slice(0, a.idExternal.lastIndexOf('/') + 1), docId: a.wfirmaDocId! } : null
 }
 

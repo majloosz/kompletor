@@ -59,7 +59,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     if (rodzaj === 'w') {
       const a = await ctx.db.invoiceAttempt.findUnique({ where: { id }, select: { orderId: true, wfirmaDocId: true, state: true } })
       if (!a?.wfirmaDocId || a.state !== 'ISSUED') throw new BladPdfFaktury('Faktura nie jest wystawiona', 404)
-      return pdfFakturyZamowienia(ctx.db, a.orderId, { secrets, actorId: ctx.user.id, docId: a.wfirmaDocId })
+      return pdfFakturyZamowienia(ctx.db, a.orderId, { secrets, actorId: ctx.user.id, attemptId: id })
     }
     throw new BladPdfFaktury('Nie ma takiego dokumentu', 400)
   }

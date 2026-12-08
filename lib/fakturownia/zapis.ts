@@ -1,0 +1,99 @@
+import type { Prisma } from '@prisma/client'
+import type { Env } from '../konfiguracja'
+import { zaszyfrujSekret, zapiszSekretTx } from '../sekrety'
+import { normalizujSubdomene } from './klient'
+import { identyfikatorFakturowni, normalizujSku, parseUstawieniaFakturowni, FAKTUROWNIA_KEY, SEKRET_DOMENA, SEKRET_TOKEN, type UstawieniaFakturowni } from './ustawienia'
+
+export class UstawieniaFakturowniError extends Error {}
+
+export interface FormularzFakturowni {
+  magazynId: string
+  cennikId: string
+  cennikKlucz: string
+  klientRezerwacjiId: string
+  produkty: string
+  subdomena: string
+  token: string
+  stany: boolean
+  ceny: boolean
+  rezerwacje: boolean
+  suchyPrzebieg: boolean
+}
+
+export function fakturowniaZFormularza(form: FormData): FormularzFakturowni | undefined {
+  if (!form.has('fakturowniaPole')) return undefined
+  const s = (key: string) => String(form.get(`fakturownia.${key}`) ?? '').trim()
+  const b = (key: string) => s(key) === 'tak'
+  return {
+    magazynId: s('magazynId'), cennikId: s('cennikId'), cennikKlucz: s('cennikKlucz'), klientRezerwacjiId: s('klientRezerwacjiId'),
+    produkty: s('produkty'), subdomena: s('subdomena'), token: s('token'), stany: b('stany'), ceny: b('ceny'), rezerwacje: b('rezerwacje'),
+    suchyPrzebieg: s('tryb') !== 'zapis',
+  }
+}
+
+const aktywneRezerwacje = (tx: Prisma.TransactionClient) => tx.fakturowniaRezerwacja.count({
+  where: { OR: [
+    { stan: { in: ['TWORZENIE', 'AKTYWNA', 'ZWALNIANIE'] } },
+    { stan: 'BLAD', OR: [{ docId: { not: null } }, { pozycje: { not: {} } }] },
+  ] },
+})
+
+export async function sprawdzZmianeProgramuFakturowni(tx: Prisma.TransactionClient, odchodzimy: boolean): Promise<void> {
+  if (await tx.invoiceAttempt.count({ where: { state: { in: ['SENDING', 'UNKNOWN'] } } })) {
+    throw new UstawieniaFakturowniError('Rozlicz dokumenty w toku, zanim zmienisz program na Fakturownię albo z Fakturowni.')
+  }
+  if (odchodzimy && await aktywneRezerwacje(tx)) throw new UstawieniaFakturowniError('Rozlicz otwarte rezerwacje Fakturowni, zanim zmienisz program.')
+}
+
+export async function zapiszFakturownieTx(
+  tx: Prisma.TransactionClient,
+  input: FormularzFakturowni,
+  ctx: { organizationId: string; actorId: string; env: Env; teraz(): Promise<Date>; dotychczasowe: Prisma.JsonValue; tenSamProgram: boolean },
+): Promise<{ ustawienia: UstawieniaFakturowni; zmiana: boolean }> {
+  const id = (v: string, pole: string) => {
+    const n = identyfikatorFakturowni(v)
+    if (v && n === null) throw new UstawieniaFakturowniError(`${pole}: wpisz dodatni numer.`)
+    return n
+  }
+  const przed = parseUstawieniaFakturowni(ctx.dotychczasowe)
+  const magazynId = id(input.magazynId, 'Magazyn Fakturowni')
+  const cennikId = id(input.cennikId, 'Cennik Fakturowni')
+  const klientRezerwacjiId = id(input.klientRezerwacjiId, 'Klient rezerwacji')
+  const produkty = [...new Set(input.produkty.split(/[,\n]+/).map(normalizujSku).filter(Boolean))]
+  if (produkty.length > 2000 || produkty.some((sku) => sku.length > 100)) throw new UstawieniaFakturowniError('Wpisz do 2000 kodów SKU, po najwyżej 100 znaków.')
+  if ((input.stany || input.ceny || input.rezerwacje) && !produkty.length) throw new UstawieniaFakturowniError('Podaj kody SKU produktów do synchronizacji lub rezerwacji.')
+  if ((input.stany || input.ceny || input.rezerwacje) && !magazynId) throw new UstawieniaFakturowniError('Podaj numer magazynu Fakturowni, zanim włączysz synchronizację lub rezerwacje.')
+  const cennikKlucz = input.cennikKlucz || null
+  if (input.ceny && (!cennikId || !cennikKlucz || !(await tx.priceList.count({ where: { key: cennikKlucz, source: 'KOMPLETOR', currency: 'PLN' } })))) {
+    throw new UstawieniaFakturowniError('Synchronizacja cen wymaga numeru cennika Fakturowni i cennika Kompletora w PLN.')
+  }
+  const zmianaRezerwacji = magazynId !== przed.magazynId || (przed.rezerwacje && !input.rezerwacje) || przed.produkty.some((sku) => !produkty.includes(sku))
+  if (zmianaRezerwacji && await aktywneRezerwacje(tx)) throw new UstawieniaFakturowniError('Rozlicz otwarte rezerwacje, zanim zmienisz magazyn, usuniesz ich kody SKU lub wyłączysz rezerwacje Fakturowni.')
+
+  const subdomena = input.subdomena ? normalizujSubdomene(input.subdomena) : null
+  if (input.subdomena && !subdomena) throw new UstawieniaFakturowniError('Podaj subdomenę konta Fakturowni, np. „moj-sklep”.')
+  if (input.token.length > 8192 || /\s/.test(input.token)) throw new UstawieniaFakturowniError('Wklej sam token Fakturowni, bez spacji i nowych linii.')
+  const zapisane = await tx.integrationSecret.findMany({ where: { channel: null, channelAccountId: null, name: { in: [SEKRET_DOMENA, SEKRET_TOKEN] } }, select: { name: true } })
+  const ma = (name: string) => zapisane.some((s) => s.name === name)
+  if (subdomena && ma(SEKRET_DOMENA) && (await tx.invoiceAttempt.count({ where: { program: FAKTUROWNIA_KEY } }) || await aktywneRezerwacje(tx))) {
+    throw new UstawieniaFakturowniError('Nie można podmienić konta Fakturowni z historią dokumentów lub otwartymi rezerwacjami. Token tego samego konta można wymienić.')
+  }
+  if ((input.stany || input.ceny || input.rezerwacje) && (!(subdomena || ma(SEKRET_DOMENA)) || !(input.token || ma(SEKRET_TOKEN)))) {
+    throw new UstawieniaFakturowniError('Zapisz subdomenę i token Fakturowni, zanim włączysz jej funkcje.')
+  }
+  for (const [name, value] of [[SEKRET_DOMENA, subdomena], [SEKRET_TOKEN, input.token]] as const) {
+    if (!value) continue
+    await zapiszSekretTx(tx, ctx.organizationId, name, null, zaszyfrujSekret(ctx.env, ctx.organizationId, name, null, value))
+    await tx.auditLog.create({ data: { entity: 'IntegrationSecret', entityId: name, actorId: ctx.actorId, after: { zmiana: 'zapisano' } } })
+  }
+  const rezerwacjeOd = input.rezerwacje
+    ? (ctx.tenSamProgram && przed.rezerwacje && przed.suchyPrzebieg === input.suchyPrzebieg && przed.rezerwacjeOd) || (await ctx.teraz()).toISOString()
+    : null
+  const ustawienia: UstawieniaFakturowni = {
+    magazynId, cennikId, cennikKlucz, klientRezerwacjiId, produkty,
+    stany: input.stany, ceny: input.ceny, rezerwacje: input.rezerwacje, dokumenty: false, suchyPrzebieg: input.suchyPrzebieg, rezerwacjeOd,
+  }
+  const zmiana = JSON.stringify(przed) !== JSON.stringify(ustawienia)
+  if (zmiana) await tx.auditLog.create({ data: { entity: 'Organization.fakturownia', entityId: ctx.organizationId, actorId: ctx.actorId, before: { ...przed }, after: { ...ustawienia } } })
+  return { ustawienia, zmiana: zmiana || !!subdomena || !!input.token }
+}

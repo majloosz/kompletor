@@ -61,6 +61,8 @@ import { BaseLinkerReadOnly, BaseLinkerStatusZapis } from '../zrodla/baselinker'
 import { przebiegStatusuBl, STATUS_BL_JOB, statusBlFirmy } from '../kanaly/status-bl'
 import { cienOdczytZEnv, KSEF_WYSYLKA_JOB, LUSTRO_WFIRMY_JOB, lustroWfirmyZEnv, ZWROTY_KANALOW_JOB } from './harmonogram'
 import { przebiegKsefZLimitem } from '../ksef/wysylka'
+import { FAKTUROWNIA_JOB, FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
+import { przebiegFakturowni } from '../fakturownia/zadanie'
 import { zadaniePlanuAkcji } from '../akcje/silnik'
 import { przetworzCzas, przetworzZdarzenia, ZADANIE_AUTOMATOW, ZADANIE_AUTOMATOW_CZAS } from '../automaty/silnik'
 import { sprzatajDruk } from '../druk/zlecenia'
@@ -529,6 +531,7 @@ export const handlers: Record<string, Handler> = {
   [LUSTRO_WFIRMY_JOB]: async (db, _payload, ctx) => {
     if (lustroWylaczone(ctx.secrets.env)) return
     const dok = await ustawieniaDokumentowFirmy(db)
+    if (dok.program === FAKTUROWNIA_KEY) return
     const fakturyWlaczone = dok.program === 'wfirma' && dok.fakturyWlaczone
     const wf = await resolveSecrets(db, WFIRMA_KEYS, ctx.secrets)
     if (!WFIRMA_KEYS.every((k) => wf[k])) {
@@ -589,6 +592,10 @@ export const handlers: Record<string, Handler> = {
     // twardy limit czasu tylko tego zadania: KSeF „w toku” bez końca nie zawiesza workera
     const r = await przebiegKsefZLimitem(db, { secrets: ctx.secrets, env: ctx.secrets.env })
     if (r.wyslane + r.przyjete + r.bledy + r.porzucone + r.uzupelnione + r.ponowione + r.doRecznego || r.przerwany || r.logowanieNieudane) console.log(`[${KSEF_WYSYLKA_JOB}] firma ${ctx.organizationId}: ${JSON.stringify(r)}`)
+  },
+  [FAKTUROWNIA_JOB]: async (db, _payload, ctx) => {
+    const r = await przebiegFakturowni(db, ctx)
+    if (!r.pominiety) console.log(`[${FAKTUROWNIA_JOB}] firma ${ctx.organizationId}: ${JSON.stringify(r)}`)
   },
   'rdzen-noc': async (db) => {
     const now = new Date()

@@ -5,6 +5,7 @@
 // Nabywca: lista nie odszyfrowuje danych klientów (masowy odczyt danych osobowych bez potrzeby); kolumna mówi „firma”
 // albo „osoba prywatna”, a filtr „nabywca” szuka po e-mailu, telefonie albo NIP-ie skrótem (jak wyszukiwarka zamówień,
 // lib/klienci/odczyt.ts), nazwisk nie przeszukujemy. Pełne dane nabywcy są na karcie zamówienia i w PDF.
+import { FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
 import { type InvoiceAttempt, type KsefInvoiceDraft, type PrismaClient, type Return } from '@prisma/client'
 import { fakturyDoKorekty, opisDoKorekty } from '../ksef/do-korekty'
 import type { Ton } from '../panel/statusy'
@@ -34,7 +35,7 @@ export interface WierszFaktury {
   /** Klucz akcji: `w:<próba>` (wFirma), `k:<wiersz KSeF>`, `z:<zwrot>` (korekta wFirmy). */
   klucz: string
   rodzaj: 'faktura' | 'korekta'
-  program: 'wfirma' | 'ksef'
+  program: 'wfirma' | 'ksef' | typeof FAKTUROWNIA_KEY
   /** Numer z programu do faktur (wFirma) albo z naszej serii (KSeF); null = jeszcze bez numeru. */
   numer: string | null
   /** Nasz identyfikator dokumentu (pod numerem z programu). */
@@ -240,7 +241,7 @@ export async function listaFaktur(db: PrismaClient, f: FiltryFaktur): Promise<{ 
     (doKorygowanych.length ? await db.ksefInvoiceDraft.findMany({ where: { id: { in: doKorygowanych } }, select: { id: true, numer: true } }) : []).map((k) => [k.id, k.numer]),
   )
   const wg = new Map<string, WierszFaktury>()
-  for (const p of proby) wg.set(`w:${p.id}`, wierszWfirmy(p))
+  for (const p of proby) wg.set(`w:${p.id}`, wierszZProgramu(p))
   for (const r of zwroty) wg.set(`z:${r.id}`, wierszKorektyWfirmy(r))
   for (const k of ksef) wg.set(`k:${k.id}`, wierszKsef(k, korygowane))
   const wiersze = strona.flatMap((r) => wg.get(`${r.src}:${r.id}`) ?? [])
@@ -262,12 +263,12 @@ export async function listaFaktur(db: PrismaClient, f: FiltryFaktur): Promise<{ 
   return { wiersze, razem }
 }
 
-function wierszWfirmy(p: InvoiceAttempt): WierszFaktury {
+function wierszZProgramu(p: InvoiceAttempt): WierszFaktury {
   const s = stanWfirmy(p.state)
   return {
     klucz: `w:${p.id}`,
     rodzaj: 'faktura',
-    program: 'wfirma',
+    program: p.program === FAKTUROWNIA_KEY ? FAKTUROWNIA_KEY : 'wfirma',
     numer: p.number,
     nasz: p.idExternal,
     orderId: p.orderId,

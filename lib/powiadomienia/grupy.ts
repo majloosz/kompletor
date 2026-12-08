@@ -29,6 +29,7 @@ const KIND_GROUP: Readonly<Record<string, AlertGroup>> = {
   KOREKTA_NIEZGODNA: 'FAKTURY', // korekta w wFirmie z innymi ilościami niż zwrot
   KOREKTA_NIESPRAWDZONA: 'FAKTURY', // odczyt kontrolny korekty nieudany
   KOREKTA_NIEWIADOMA: 'FAKTURY', // korekta bez odpowiedzi wFirmy, nieznaleziona po 3 próbach
+  FAKTUROWNIA_REZERWACJA: 'MAGAZYN',
   BRAK_NA_POLCE: 'MAGAZYN',
   NADMIAR_REZERWACJI: 'MAGAZYN',
   PRZEDSPRZEDAZ_ZAKONCZONA: 'MAGAZYN',
@@ -138,6 +139,7 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   WFIRMA_BRAK_MAGAZYNU: 'wFirma: brak magazynu',
   WFIRMA_KONFIGURACJA: 'Faktury: ustawienia do poprawy',
   WFIRMA_FIND_FILTR: 'wFirma: filtr wyszukiwania',
+  FAKTUROWNIA_REZERWACJA: 'Rezerwacja w Fakturowni wymaga sprawdzenia',
   KOREKTA_BLAD: 'Błąd wystawienia korekty',
   KOREKTA_BEZ_PZ: 'Korekta bez PZ',
   DUBLET_KOREKTY: 'Podwójna korekta',

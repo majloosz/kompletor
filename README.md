@@ -199,6 +199,7 @@ Test `tests/stan-integracji-readme.test.ts` pilnuje, że tabela wymienia każdy 
 | Orlen Paczka | `orlenpaczka.v1`, `orlenpaczka.zapis.v1` | – | całość |
 | GLS | `gls.ade.v1`, `gls.ade.zapis.v1` | – | całość |
 | Poczta Polska (eNadawca) | `pocztapolska.enadawca.v1`, `pocztapolska.enadawca.zapis.v1` | – | całość |
+| [Fakturownia](docs/integracje/fakturownia.md) | `fakturownia.v1` | – | stany i ceny wybranych produktów, rezerwacje, faktury i paragony, PDF |
 | KSeF bezpośrednio | `ksef.fa3.v1` | – | całość (domyślnie środowisko testowe KSeF) |
 <!-- stan-integracji:end -->
 
