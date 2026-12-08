@@ -410,7 +410,7 @@ export async function przebiegDokumentow(
 ): Promise<{ wystawione: number; limit: { retryAfterMs?: number } | null }> {
   const ctxNow = { now: ctx.now, clock: ctx.clock }
   let wystawione = 0
-  if (await db.invoiceAttempt.count({ where: { documentOnly: true, state: { in: ['UNKNOWN', 'SENDING'] } } })) {
+  if (await db.invoiceAttempt.count({ where: { program: dokumenty.program ?? 'wfirma', documentOnly: true, state: { in: ['UNKNOWN', 'SENDING'] } } })) {
     if (await ctx.sprawdzFiltr()) await resolveUnknownInvoices(db, dokumenty, { ...ctxNow, budget: ctx.budget, dokumentStatusy: tor.statusy })
   }
   for (const orderId of await pendingDocuments(db, tor, 100, ctx.konta)) {
@@ -579,7 +579,7 @@ function checkTimes(s: WfirmaQueueState, kind: FindKind): { ok: Date | null; fai
 
 /** Sonda pozytywna faktur: ostatnia wystawiona faktura musi się znaleźć po swoim prefiksie `<orderId>/<n>/`. */
 async function knownInvoice(db: Db): Promise<{ prefix: string; docId: string } | null> {
-  const a = await db.invoiceAttempt.findFirst({ where: { state: 'ISSUED', wfirmaDocId: { not: null } }, orderBy: { createdAt: 'desc' }, select: { idExternal: true, wfirmaDocId: true } })
+  const a = await db.invoiceAttempt.findFirst({ where: { program: 'wfirma', state: 'ISSUED', wfirmaDocId: { not: null } }, orderBy: { createdAt: 'desc' }, select: { idExternal: true, wfirmaDocId: true } })
   return a ? { prefix: a.idExternal.slice(0, a.idExternal.lastIndexOf('/') + 1), docId: a.wfirmaDocId! } : null
 }
 

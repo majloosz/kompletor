@@ -2,6 +2,8 @@
 
 Kompletor pamięta, jaki stan każdej oferty sklep dostał przy ostatnim udanym zapisie. Gdy stan oferty się nie zmienił, nie wysyła go drugi raz. Oszczędza to limity zapytań sklepów (Allegro, Empik) i skraca kolejkę w szczycie sezonu. Dotyczy kont w trybie pracy z włączonym „Zapis do sklepu”; w podglądzie nic nie wychodzi i nic nie jest zapamiętywane.
 
+Ten opis dotyczy wysyłania stanów do sklepów. Odczyt stanów wybranych produktów z Fakturowni opisuje [integracja Fakturowni](integracje/fakturownia.md).
+
 ## Gdzie to widać
 
 Ustawienia → Sprzedaż i kanały → Kanały sprzedaży → konto sklepu → sekcja „Zapis do sklepu” → część „Stany”:

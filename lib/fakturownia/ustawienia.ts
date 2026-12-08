@@ -7,6 +7,7 @@ import { obiekt } from '../pomocniki/json'
 
 /** Klucz adaptera Fakturowni w rejestrze i wartość `settings.faktury.program`. */
 export const FAKTUROWNIA_KEY = 'fakturownia.v1'
+export const FAKTUROWNIA_JOB = 'fakturownia'
 
 export const SEKRET_DOMENA = 'FAKTUROWNIA_DOMENA'
 export const SEKRET_TOKEN = 'FAKTUROWNIA_TOKEN'
@@ -28,14 +29,17 @@ export interface UstawieniaFakturowni {
   rezerwacje: boolean
   dokumenty: boolean
   suchyPrzebieg: boolean
-  /** Chwila ostatniego przebiegu katalogu (ISO), żeby zadanie co 2 min czytało katalog rzadziej. */
-  ostatniKatalog: string | null
+  /** Chwila włączenia rezerwacji (ISO): rezerwację dostają tylko zamówienia przyjęte po niej, bez zaległości. */
+  rezerwacjeOd: string | null
 }
 
 /** Odstęp między przebiegami katalogu (stany i ceny); produkcja: 10 min. */
 export const ODSTEP_KATALOGU_MS = 10 * 60_000
 
-const id = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : typeof v === 'string' && /^[1-9]\d{0,15}$/.test(v) ? Number(v) : null)
+export function identyfikatorFakturowni(v: unknown): number | null {
+  const n = typeof v === 'string' && /^[1-9]\d*$/.test(v) ? Number(v) : v
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null
+}
 
 /** SKU w postaci porównania (jak produkcja: bez spacji na brzegach, bez wielkości liter). */
 export const normalizujSku = (v: unknown): string => (typeof v === 'string' ? v.trim().toLocaleLowerCase('pl') : '')
@@ -44,24 +48,24 @@ export function parseUstawieniaFakturowni(settings: Prisma.JsonValue | null | un
   const f = obiekt(obiekt(settings)['fakturownia'])
   const produkty = Array.isArray(f['produkty']) ? [...new Set(f['produkty'].map(normalizujSku).filter(Boolean))] : []
   const klucz = typeof f['cennikKlucz'] === 'string' && f['cennikKlucz'].trim() ? f['cennikKlucz'].trim() : null
-  const ostatni = typeof f['ostatniKatalog'] === 'string' && !Number.isNaN(Date.parse(f['ostatniKatalog'])) ? f['ostatniKatalog'] : null
+  const od = typeof f['rezerwacjeOd'] === 'string' && !Number.isNaN(Date.parse(f['rezerwacjeOd'])) ? f['rezerwacjeOd'] : null
   return {
-    magazynId: id(f['magazynId']),
-    cennikId: id(f['cennikId']),
+    magazynId: identyfikatorFakturowni(f['magazynId']),
+    cennikId: identyfikatorFakturowni(f['cennikId']),
     cennikKlucz: klucz,
-    klientRezerwacjiId: id(f['klientRezerwacjiId']),
+    klientRezerwacjiId: identyfikatorFakturowni(f['klientRezerwacjiId']),
     produkty,
     stany: f['stany'] === true,
     ceny: f['ceny'] === true,
     rezerwacje: f['rezerwacje'] === true,
     dokumenty: f['dokumenty'] === true,
     suchyPrzebieg: f['suchyPrzebieg'] !== false,
-    ostatniKatalog: ostatni,
+    rezerwacjeOd: f['rezerwacje'] === true ? od : null,
   }
 }
 
-/** Czy katalog (stany albo ceny) ma dziś przebieg: włączony i minął odstęp od ostatniego. */
-export function katalogNalezny(u: UstawieniaFakturowni, now: Date): boolean {
-  if (!u.magazynId || !(u.stany || (u.ceny && u.cennikId && u.cennikKlucz))) return false
-  return !u.ostatniKatalog || now.getTime() - Date.parse(u.ostatniKatalog) >= ODSTEP_KATALOGU_MS
+/** Czy katalog (stany albo ceny) ma przebieg: włączony i minął odstęp od ostatniego przebiegu w tym procesie. */
+export function katalogNalezny(u: UstawieniaFakturowni, ostatni: Date | undefined, now: Date): boolean {
+  if (!u.magazynId || !u.produkty.length || !(u.stany || (u.ceny && u.cennikId && u.cennikKlucz))) return false
+  return !ostatni || now.getTime() - ostatni.getTime() >= ODSTEP_KATALOGU_MS
 }

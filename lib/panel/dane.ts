@@ -254,7 +254,7 @@ export async function orderDetail(db: Db, id: string) {
       lines: { orderBy: { createdAt: 'asc' } },
       reservations: { where: { state: { in: ['ACTIVE', 'CONSUMING', 'CONSUMED'] } } },
       shortages: { orderBy: { createdAt: 'asc' } },
-      invoices: { orderBy: [{ packageNo: 'asc' }, { attemptNo: 'asc' }], select: { id: true, packageNo: true, attemptNo: true, state: true, wfirmaDocId: true, number: true, lastError: true, createdAt: true, documentOnly: true } },
+      invoices: { orderBy: [{ packageNo: 'asc' }, { attemptNo: 'asc' }], select: { id: true, packageNo: true, attemptNo: true, state: true, wfirmaDocId: true, number: true, lastError: true, createdAt: true, documentOnly: true, program: true } },
       events: { orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, kind: true, actorId: true, createdAt: true } },
     },
   })

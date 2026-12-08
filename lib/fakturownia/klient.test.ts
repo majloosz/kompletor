@@ -23,7 +23,7 @@ describe('normalizujSubdomene', () => {
     ['https://Firma.fakturownia.pl/', 'firma'],
     ['moja-firma.fakturownia.pl', 'moja-firma'],
   ])('%s → %s', (w, o) => expect(normalizujSubdomene(w)).toBe(o))
-  it.each(['', 'evil.com/x', 'a_b', '-x', 'x.y'])('odrzuca %s', (w) => expect(normalizujSubdomene(w)).toBeNull())
+  it.each(['', 'evil.com/x', 'https://firma/inne', 'http://firma.fakturownia.pl', 'a_b', '-x', 'x.y'])('odrzuca %s', (w) => expect(normalizujSubdomene(w)).toBeNull())
 })
 
 describe('retryAfterMs', () => {
@@ -59,11 +59,17 @@ describe('KlientFakturowni', () => {
   })
 
   it('4xx bez ponowienia, komunikat bez tokenu', async () => {
-    const a = atrapa(json({ message: 'zła treść' }, 422))
+    const a = atrapa(json({ message: 'zła treść, tajny' }, 422))
     const e = await klient(a.fetchImpl).json('POST', '/invoices.json', { json: {} }).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(BladFakturowni)
     expect((e as BladFakturowni).retryable).toBe(false)
     expect(String((e as Error).message)).not.toContain('tajny')
+  })
+
+  it('zachowuje token na skonfigurowanym koncie, nawet przy adresie zamiast ścieżki', async () => {
+    const a = atrapa(json({ id: 1 }))
+    await expect(klient(a.fetchImpl).odczyt('https://inne.fakturownia.pl/products/1.json')).rejects.toThrow('adres spoza konta')
+    expect(a.zadania).toHaveLength(0)
   })
 
   it('404 jako null przy odczycie', async () => {

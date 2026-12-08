@@ -8,6 +8,7 @@ import { Karta, NaglowekStrony, PasekZapisu, ToastZAdresuZapisu } from '@/app/ui
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { ETYKIETA_MOMENTU, ETYKIETA_PROGRAMU, MOMENTY_WYSTAWIENIA } from '@/lib/dokumenty/ustawienia'
 import { programyDoWyboru, widokDokumentow } from '@/lib/dokumenty/zapis'
+import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
 import { produkcjaOtwarta } from '@/lib/ksef/api/bramka'
 import { ETYKIETA_SRODOWISKA, SRODOWISKA_FIRMY, parseKonfiguracjaKsef } from '@/lib/ksef/konfiguracja'
 import { OKRESY_RESETU } from '@/lib/ksef/numeracja'
@@ -15,6 +16,7 @@ import { KSEF_TOKEN } from '@/lib/ksef/wysylka'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { ETYKIETA_ZRODLA, ZRODLA_STANU } from '@/lib/rdzen/zrodlo-stanu'
 import { zapiszDokumenty } from './akcje'
+import { PolaFakturowni } from './fakturownia'
 
 export const metadata = { title: 'Dokumenty sprzedaży' }
 
@@ -34,7 +36,10 @@ export default async function DokumentySprzedazy() {
   const ksef = u.program === 'ksef' || u.program === 'ksef.fa3.v1'
   // token KSeF tylko jako informacja „zapisany / brak” (wartości nie czytamy), produkcja z bramki serwera
   const maToken = (await ctx.db.integrationSecret.count({ where: { name: KSEF_TOKEN, channel: null, channelAccountId: null } })) > 0
-  const nip = parseKonfiguracjaKsef((await ctx.db.organization.findFirst({ select: { settings: true } }))?.settings ?? null).sprzedawca?.nip ?? null
+  const settings = (await ctx.db.organization.findFirst({ select: { settings: true } }))?.settings ?? null
+  const zapisane = await ctx.db.integrationSecret.findMany({ where: { channel: null, channelAccountId: null, name: { in: [...SEKRETY_FAKTUROWNI] } }, select: { name: true } })
+  const cenniki = await ctx.db.priceList.findMany({ where: { currency: 'PLN', source: 'KOMPLETOR' }, orderBy: { name: 'asc' }, select: { key: true, name: true } })
+  const nip = parseKonfiguracjaKsef(settings).sprzedawca?.nip ?? null
   const prod = produkcjaOtwarta(nip)
   return (
     <>
@@ -79,6 +84,9 @@ export default async function DokumentySprzedazy() {
           </fieldset>
         </Karta>
 
+        <PolaFakturowni u={parseUstawieniaFakturowni(settings)} wybrana={u.program === FAKTUROWNIA_KEY} cenniki={cenniki}
+          subdomena={zapisane.some((s) => s.name === SEKRET_DOMENA)} token={zapisane.some((s) => s.name === SEKRET_TOKEN)} />
+
         <Karta
           tytul="Wystawianie z Kompletora"
           opis={u.fakturyWlaczone && u.fakturyWlaczoneOd ? `Włączone od ${new Date(u.fakturyWlaczoneOd).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}` : undefined}
@@ -89,7 +97,7 @@ export default async function DokumentySprzedazy() {
             <span>
               Wystawiaj faktury z Kompletora
               <span className="sub">
-                Kompletor sam wystawia fakturę w wFirmie albo wysyła ją do KSeF (numer i PDF zobaczysz na karcie zamówienia i na liście Faktury). Wyłączone = faktury wystawiasz jak dotąd, np. w BaseLinkerze albo ręcznie. Działa z programem wFirma (klucze wFirmy w konfiguracji firmy) albo Faktury Kompletora + KSeF (seria numeracji niżej; token KSeF tylko do faktur wysyłanych do KSeF); zamówienia sklepów w trybie „Tylko podgląd” zostają poza tym (ich faktury wystawia BaseLinker). Pierwszą fakturę po włączeniu sprawdź w programie albo w KSeF.
+                Kompletor wystawia fakturę w wFirmie, w Fakturowni albo bezpośrednio w KSeF. Fakturownia wystawia fakturę lub paragon bez fiskalizacji zgodnie z danymi zamówienia. Numer i PDF pojawiają się przy zamówieniu. Zamówienia kont w trybie „Tylko podgląd” nie dostają dokumentu z Kompletora.
               </span>
             </span>
           </label>
@@ -125,7 +133,7 @@ export default async function DokumentySprzedazy() {
               <select className="input" id="d-rodzaj" name="rodzaj" defaultValue={u.rodzaj}>
                 <option value="faktura">faktura</option>
                 <option value="paragon" disabled>
-                  paragon (żaden podłączony program go nie wystawia)
+                  paragon (Fakturownia wybiera go automatycznie)
                 </option>
               </select>
             </div>

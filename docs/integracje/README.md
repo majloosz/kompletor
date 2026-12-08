@@ -20,6 +20,7 @@ Kompletor łączy się tylko z systemami, które sam skonfigurujesz. Domyślnie 
 | Orlen Paczka bezpośrednio | Liczy przesyłkę do punktu albo automatu (rozmiar S/M/L, do 20 kg), sprawdza połączenie. Z modułem „nadawanie za wyłącznikiem” nadaje paczkę, pobiera etykietę i anuluje: [opis](orlenpaczka.md). | Bez pobrania (Orlen Paczka je wycofała) i bez zamawiania kuriera. Bez włączonego nadawania i trybu „praca” niczego nie wysyła. Sprawdzone tylko na atrapie, nie na koncie testowym Orlen Paczki. |
 | GLS bezpośrednio (ADE) | Liczy przesyłkę kurierem albo do punktu GLS (waga, pobranie), sprawdza połączenie. Z modułem „nadawanie za wyłącznikiem” nadaje przesyłkę i pobiera etykietę: [opis](gls.md). | Bez anulowania (ADE nie usuwa przesyłki po potwierdzeniu nadania), zamawiania kuriera i usług dodatkowych. Bez włączonego nadawania i trybu „praca” niczego nie wysyła. Sprawdzone tylko na atrapie, nie na koncie testowym ADE. |
 | Poczta Polska (eNadawca) | Liczy przesyłkę Pocztex Kurier (format S…2XL z wymiarów), sprawdza połączenie i urząd nadania. Z modułem „nadawanie za wyłącznikiem” dodaje przesyłkę do partii dnia, pobiera etykietę PDF, usuwa przesyłkę z partii, wysyła partię i śledzi: [opis](pocztapolska.md). | Bez pobrania, ubezpieczenia i wysyłek za granicę; przycisku „Wyślij partię” na liście jeszcze nie ma. Sprawdzone tylko na atrapie, nie na koncie testowym eNadawcy. |
+| Fakturownia | Czyta stany i ceny wybranych produktów. W trybie zapisu może zakładać i zwalniać rezerwacje, wystawiać faktury i paragony bez fiskalizacji oraz udostępnia PDF: [opis](fakturownia.md). | Zapis jest domyślnie wyłączony. Sprawdzone tylko na atrapie. Korekty wystawiasz w Fakturowni. |
 | KSeF (firma bez wFirmy) | Składa fakturę FA(3), sprawdza ją ze schematem i odkłada jako szkic. Opis: [KSeF bez wFirmy](ksef.md). | Niczego nie wysyła do KSeF. |
 
 Ścieżki w panelach innych firm opisujemy według ich dokumentacji. Miejsca oznaczone `[do potwierdzenia]` sprawdź u siebie, bo nazwy menu się zmieniają.
@@ -127,7 +128,7 @@ Magazyn wFirmy, z którego Kompletor bierze stany, wskazujesz w konfiguracji fir
 
 ## Jak dopisać program do faktur
 
-Program do faktur (Fakturownia, inFakt, iFirma i inne) to integracja rodzaju `invoicing`. Dopisujesz go jednym plikiem adaptera w `lib/adaptery/` i wpisem w rejestrze (`lib/adaptery/domyslne.ts`), bez zmian w rdzeniu:
+Program do faktur (np. inFakt lub iFirma) to integracja rodzaju `invoicing`. Dopisujesz go jednym plikiem adaptera w `lib/adaptery/` i wpisem w rejestrze (`lib/adaptery/domyslne.ts`), bez zmian w rdzeniu:
 
 1. Manifest: `kind: 'invoicing'`, klucz w formacie `<dostawca>.v<wersja>` (np. `fakturownia.v1`), pola konfiguracji i sekrety (klucz API programu).
 2. Zdolności, które program umie, każda opcjonalna: `invoice.prepare` (treść bez wystawiania), `invoice.issue` (wystawienie), `invoice.find` (odszukanie po referencji Kompletora, obowiązkowe przy `invoice.issue`), `invoice.correct` (korekta), `invoice.pdf` (PDF). Do każdej zdolności metoda z `lib/adaptery/kontrakt.ts` (`issueInvoice`, `findInvoices`, `correctInvoice`, `getInvoicePdf`).

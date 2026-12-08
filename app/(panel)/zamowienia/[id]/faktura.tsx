@@ -2,6 +2,7 @@
 // („W kolejce”, „Wystawiona”, „Błąd: …”), numer z programu do faktur (tylko tu), PDF do pobrania i „Ponów fakturę” po
 // błędzie, faktura na firmę i w środku podgląd KSeF dla firm bez wFirmy. Wystawia kolejka wFirmy (worker),
 // nie ten ekran — i tylko przy włączonym „Wystawiaj faktury z Kompletora” (Ustawienia → Dokumenty sprzedaży).
+import { FAKTUROWNIA_KEY } from '@/lib/fakturownia/ustawienia'
 import Link from 'next/link'
 import { BEZ_KOMPLETU_PO_FAKTURZE } from '@/lib/rdzen/komplet-po-fakturze'
 import { Baner, ListaOpisowa, Odznaka, PrzyciskLink, Sekcja } from '@/app/ui'
@@ -72,7 +73,7 @@ export async function Faktura({ d, ctx }: { d: DaneKarty; ctx: PanelContext }) {
   const blad = s.blad ? ostatniBlad(d) : null
   const wylacznik = opisWylacznika(u)
   const mozeFaktury = ctx.permissions.has('zamowienia.faktury')
-  const pdf = s.wystawiona && u.program === 'wfirma' && ost?.wfirmaDocId
+  const pdf = s.wystawiona && ost?.wfirmaDocId
   // wysłane bez dokumentu (lustro wFirmy) — biuro potwierdza ręcznie wystawiony dokument; „Wyszedł komplet” po fakturze
   // ma własną drogę (dofakturowanie i „Poprawione w wFirmie”), więc tu go nie ma
   const ruchyBez = await ctx.db.pendingMovement.findMany({ where: { orderId: d.o.id, type: 'ISSUED_WITHOUT_DOCUMENT', state: 'MANUAL', ...BEZ_KOMPLETU_PO_FAKTURZE }, select: { sentAt: true, idempotencyKey: true } })
@@ -88,7 +89,7 @@ export async function Faktura({ d, ctx }: { d: DaneKarty; ctx: PanelContext }) {
       {pdf ? (
         mozeFaktury && ctx.permissions.has('klienci.dane') ? (
           <PrzyciskLink href={`/api/wydruki/faktura?z=${d.o.id}`} wariant="drugorzedny" rozmiar="sm" target="_blank" rel="noopener" prefetch={false}>
-            PDF faktury
+            {ost?.program === FAKTUROWNIA_KEY ? 'PDF dokumentu' : 'PDF faktury'}
           </PrzyciskLink>
         ) : (
           <span className="muted small">PDF: brak uprawnienia do faktur i danych klienta</span>

@@ -17,7 +17,7 @@ import { daneDokumentuZamowienia } from '../wfirma/adapter-zapis'
 import { BladFakturowni, type KlientFakturowni } from './klient'
 import { BladTresci, BladVies, type KontrahentDokumentu, numerVies, viesAktywny, zlozDokumentFakturowni } from './dokument'
 import { BladRezerwacji, zwolnij } from './rezerwacje'
-import type { UstawieniaFakturowni } from './ustawienia'
+import { FAKTUROWNIA_KEY, type UstawieniaFakturowni } from './ustawienia'
 
 export interface ZaleznosciFaktur {
   /** Odbiorca przycięty do faktury (lib/klienci/wejscia.ts `odbiorcaDoCelu`, cel FAKTURA); null = brak danych. */
@@ -35,6 +35,8 @@ export function kontrahentZWfirmy(k: Record<string, unknown>): KontrahentDokumen
 }
 
 export class FakturyFakturowni implements FakturyWfirma {
+  readonly program = FAKTUROWNIA_KEY
+
   constructor(
     private readonly db: PrismaClient,
     private readonly api: KlientFakturowni,
@@ -44,21 +46,26 @@ export class FakturyFakturowni implements FakturyWfirma {
 
   /** Dokumenty sprzedaży o `oid` z prób zaczynających się prefiksem (filtr `oid` jest dokładny, nie po prefiksie). */
   async findByPrefix(prefix: string): Promise<FoundInvoice[]> {
-    const proby = await this.db.invoiceAttempt.findMany({ where: { idExternal: { startsWith: prefix } }, select: { idExternal: true } })
+    const proby = await this.db.invoiceAttempt.findMany({ where: { program: this.program, idExternal: { startsWith: prefix } }, select: { idExternal: true } })
     const out: FoundInvoice[] = []
     for (const { idExternal } of proby) {
       const rows = await this.api.wszystkie('/invoices.json', { oid: idExternal, period: 'all' })
       if (rows.some((r) => r['oid'] !== idExternal)) throw new FindValidationError(`Fakturownia: filtr oid=${idExternal} nie zadziałał`)
-      for (const r of rows) if (r['kind'] === 'vat' || r['kind'] === 'receipt') out.push({ docId: String(r['id']), idExternal, wz: {}, number: typeof r['number'] === 'string' ? r['number'] : null })
+      for (const r of rows) {
+        if (r['kind'] !== 'vat' && r['kind'] !== 'receipt') continue
+        const docId = String(r['id'])
+        if (!/^[1-9]\d*$/.test(docId)) throw new FindValidationError('Fakturownia: brak poprawnego identyfikatora dokumentu')
+        out.push({ docId, idExternal, wz: {}, number: typeof r['number'] === 'string' ? r['number'] : null })
+      }
     }
     return out
   }
 
   async issue(req: { idExternal: string; lines: InvoiceLine[]; paymentMethod: string }): Promise<IssueResult> {
     const db = this.db
-    const attempt = await db.invoiceAttempt.findFirst({ where: { idExternal: req.idExternal }, select: { orderId: true } })
+    const attempt = await db.invoiceAttempt.findFirst({ where: { program: this.program, idExternal: req.idExternal }, select: { orderId: true } })
     if (!attempt) return { kind: 'ERROR', message: 'próba faktury nie istnieje w bazie' }
-    if (!this.u.magazynId) return { kind: 'ERROR', message: 'Fakturownia: brak magazynu w ustawieniach (Ustawienia → Dokumenty sprzedaży)' }
+    if (!this.u.magazynId) return { kind: 'ERROR', message: 'Fakturownia: brak magazynu w ustawieniach (Ustawienia → Dokumenty i faktury → Dokumenty sprzedaży)' }
 
     const prefix = req.idExternal.slice(0, req.idExternal.lastIndexOf('/') + 1)
     const juz = await this.findByPrefix(prefix)
@@ -122,7 +129,9 @@ export class FakturyFakturowni implements FakturyWfirma {
 
     try {
       const f = await this.api.json<Record<string, unknown>>('POST', '/invoices.json', { json: tresc.body })
-      return { kind: 'OK', docId: String(f['id']), wz: {}, number: typeof f['number'] === 'string' ? f['number'] : null }
+      const docId = String(f['id'])
+      if (!/^[1-9]\d*$/.test(docId)) throw new FindValidationError('Fakturownia: brak poprawnego identyfikatora po zapisie')
+      return { kind: 'OK', docId, wz: {}, number: typeof f['number'] === 'string' ? f['number'] : null }
     } catch (e) {
       if (!(e instanceof BladFakturowni) || !e.httpStatus) throw e
       if (e.httpStatus === 429) return { kind: 'LIMIT', message: e.message, ...(e.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}) }

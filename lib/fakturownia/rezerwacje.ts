@@ -69,12 +69,12 @@ const takieSame = (a: PozycjeRezerwacji, b: PozycjeRezerwacji) => {
 export async function pozycjeDoRezerwacji(db: PrismaClient, orderId: string, u: UstawieniaFakturowni, poKodzie: Map<string, number>): Promise<PozycjeRezerwacji> {
   const res = await db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { productId: true, qtyBase: true } })
   if (!res.length) return {}
-  const produkty = await db.product.findMany({ where: { id: { in: [...new Set(res.map((r) => r.productId))] } }, select: { id: true, sku: true, unit: true } })
+  const produkty = await db.product.findMany({ where: { id: { in: [...new Set(res.map((r) => r.productId))] } }, select: { id: true, sku: true, unit: true, kind: true } })
   const byId = new Map(produkty.map((p) => [p.id, p]))
   const out: PozycjeRezerwacji = {}
   for (const r of res) {
     const p = byId.get(r.productId)
-    if (!p || !u.produkty.includes(normalizujSku(p.sku))) continue
+    if (!p || p.kind !== 'STOCKED' || !u.produkty.includes(normalizujSku(p.sku))) continue
     const towar = poKodzie.get(normalizujSku(p.sku))
     if (!towar) throw new BladRezerwacji(`Produkt ${p.sku} z listy Fakturowni nie ma jednoznacznego towaru w Fakturowni (kod)`, true)
     const q = p.unit === 'KG' ? r.qtyBase / 1000 : r.qtyBase
@@ -202,6 +202,11 @@ export async function zwolnij(db: PrismaClient, api: KlientFakturowni, orderId: 
 /** Błąd trwały rezerwacji: stan BLAD, ślad i alert dla obsługi (raz na zamówienie). */
 export async function oznaczBladRezerwacji(db: PrismaClient, orderId: string, e: BladRezerwacji): Promise<void> {
   const organizationId = await orgId(db)
-  await db.fakturowniaRezerwacja.updateMany({ where: { organizationId, orderId }, data: { stan: 'BLAD', lastError: e.message.slice(0, 1000) } })
+  const lastError = e.message.slice(0, 1000)
+  await db.fakturowniaRezerwacja.upsert({
+    where: { organizationId_orderId: { organizationId, orderId } },
+    create: { orderId, numer: numerRezerwacji(orderId), pozycje: {}, stan: 'BLAD', lastError },
+    update: { stan: 'BLAD', lastError },
+  })
   await alert(db, 'FAKTUROWNIA_REZERWACJA', orderId, `Rezerwacja w Fakturowni: ${e.message}`.slice(0, 1000), `fakturownia-rezerwacja:${orderId}`)
 }

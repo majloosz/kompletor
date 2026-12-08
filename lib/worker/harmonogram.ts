@@ -6,6 +6,7 @@ import { powiadomieniaZEnv } from '../powiadomienia/adres'
 import { zapisKlientaZEnv } from '../klienci/kolejka'
 import { EMPIK_AKCEPTACJA_JOB } from '../empik/nazwy'
 import { FEED_JOB } from '../produkty/zdjecia-feed'
+import { FAKTUROWNIA_JOB } from '../fakturownia/ustawienia'
 import { KURIER_AUTOMAT_JOB } from '../wysylka/kurier-regula'
 import { czyDlugie } from './kolejka'
 import type { PrismaClient } from '@prisma/client'
@@ -56,6 +57,7 @@ export const HARMONOGRAM_RDZENIA: ScheduleEntry[] = [
   // lustro stanów wFirmy w cieniu — kolejka wywołań wFirmy tylko z odczytem (odczyty celowane po fakturach
   // BL, pełny odczyt stronami). Wyłącznik CIEN_LUSTRO_WFIRMY (`lustroWfirmyZEnv`), egzekwowany też w handlerze.
   { kind: LUSTRO_WFIRMY_JOB, everyMs: 2 * 60_000 },
+  { kind: FAKTUROWNIA_JOB, everyMs: 2 * 60_000 },
   // cień zamówień — planowanie odczytów kont (każde konto ma własny odstęp) i porównanie z BL
   { kind: 'cien-zamowienia-planuj', everyMs: 15_000 },
   // porównanie z BL to funkcja migracji z BL: firma bez tokena i inventory BL nie dostaje zadania

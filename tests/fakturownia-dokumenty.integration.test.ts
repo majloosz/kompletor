@@ -3,7 +3,9 @@
 // zapisie) rozstrzygnięty po oid bez drugiego dokumentu, błąd jednoznaczny = flaga i alert, PDF. Dane fikcyjne.
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { OrderRecipient } from '@/lib/adaptery/kontrakt'
-import { FakturowniaAdapter } from '@/lib/adaptery/fakturownia'
+import { listaFaktur } from '@/lib/dokumenty/lista'
+import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
+import { setSecret } from '@/lib/sekrety'
 import { FakturyFakturowni } from '@/lib/fakturownia/faktury'
 import { zarezerwuj } from '@/lib/fakturownia/rezerwacje'
 import { parseUstawieniaFakturowni } from '@/lib/fakturownia/ustawienia'
@@ -69,14 +71,21 @@ describe('Fakturownia: dokument sprzedaży torem dokumentów', () => {
     expect(api.faktury).toHaveLength(1)
   })
 
-  it('faktura z polskim NIP-em idzie do KSeF; PDF z adaptera', async () => {
+  it('faktura z polskim NIP-em idzie do KSeF i PDF zachowuje dostawcę po zmianie programu', async () => {
     const id = await spakowane({ wantInvoiceNip: true })
     await packOrder(db, id, { now: T0 })
     await przebieg(api, firma)
     expect(api.faktury[0]).toMatchObject({ kind: 'vat', buyer_tax_no: '1234567890', gov_save_and_send: true })
     const a = await db.invoiceAttempt.findFirstOrThrow({ where: { orderId: id } })
-    const pdf = await new FakturowniaAdapter({ secrets: { FAKTUROWNIA_DOMENA: 'test', FAKTUROWNIA_TOKEN: 't' }, fetch: (x, i) => api.fetch(x, i), http: { minIntervalMs: 0 } }).getInvoicePdf(a.wfirmaDocId!)
-    expect(Buffer.from(pdf.base64, 'base64').toString().startsWith('%PDF-')).toBe(true)
+    expect(a.program).toBe('fakturownia.v1')
+    const env = { APP_ENCRYPTION_KEY: 'aa'.repeat(32) }
+    await setSecret(db, 'FAKTUROWNIA_DOMENA', 'test', env)
+    await setSecret(db, 'FAKTUROWNIA_TOKEN', 't', env)
+    await testSystemDb().organization.update({ where: { id: 'test_a' }, data: { settings: { faktury: { program: 'wfirma' } } } })
+    const pdf = await pdfFakturyZamowienia(db, id, { secrets: { env, envFallback: false }, actorId: 'operator-testowy', fetch: api.fetch.bind(api), attemptId: a.id })
+    expect(Buffer.from(pdf.bytes).toString()).toBe(`%PDF-1.4 faktura ${a.number}`)
+    expect(api.zadania.at(-1)).toMatchObject({ metoda: 'GET', sciezka: `/invoices/${a.wfirmaDocId}.pdf` })
+    expect((await listaFaktur(db, { zakladka: 'faktury' })).wiersze[0]).toMatchObject({ program: 'fakturownia.v1', numer: a.number })
   })
 
   it('500 po zapisie: próba niejasna, rozstrzygnięcie po oid daje ten sam dokument, bez drugiego', async () => {

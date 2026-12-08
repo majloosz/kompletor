@@ -53,8 +53,10 @@ export function stanyZMagazynu(rows: readonly Record<string, unknown>[]): Map<nu
   const out = new Map<number, number>()
   for (const r of rows) {
     const id = Number(r['id'])
-    const q = Number(r['warehouse_quantity'] ?? 0)
-    if (Number.isSafeInteger(id) && id > 0 && Number.isFinite(q)) out.set(id, q)
+    const ilosc = r['warehouse_quantity']
+    const q = typeof ilosc === 'number' || (typeof ilosc === 'string' && ilosc.trim()) ? Number(ilosc) : NaN
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Fakturownia: pozycja magazynu bez identyfikatora towaru')
+    out.set(id, q)
   }
   return out
 }
@@ -102,7 +104,7 @@ export interface PlanKatalogu {
 /** Ilość Fakturowni → jednostka bazowa Kompletora (gramy przy KG). null = nie da się zapisać (ułamek sztuki, ujemna). */
 export function naJednostkeBazowa(ilosc: number, unit: 'SZT' | 'KG'): number | null {
   const v = unit === 'KG' ? Math.round(ilosc * 1000) : ilosc
-  return Number.isInteger(v) && v >= 0 ? v : null
+  return Number.isInteger(v) && v >= 0 && v <= 10_000_000 ? v : null
 }
 
 /** Plan zapisu (czysty): które stany i ceny się zmieniają, co pominięte i dlaczego. */
@@ -114,14 +116,18 @@ export function planKatalogu(w: {
   ceny: Map<number, number | null> | null
 }): PlanKatalogu {
   const plan: PlanKatalogu = { stany: [], ceny: [], pominiete: [] }
-  const poSku = new Map(w.produkty.map((p) => [normalizujSku(p.sku), p]))
+  const poSku = new Map<string, ProduktKatalogu | null>()
+  for (const p of w.produkty) {
+    const sku = normalizujSku(p.sku)
+    poSku.set(sku, poSku.has(sku) ? null : p)
+  }
   for (const sku of w.podzbior) {
     const p = poSku.get(sku)
-    if (!p) {
+    if (p === undefined) {
       plan.pominiete.push({ sku, powod: 'BRAK_PRODUKTU' })
       continue
     }
-    if (w.indeks.dublety.has(sku)) {
+    if (p === null || w.indeks.dublety.has(sku)) {
       plan.pominiete.push({ sku, powod: 'DUBLET_KODU' })
       continue
     }
@@ -158,12 +164,12 @@ export interface WynikKatalogu extends PlanKatalogu {
  * Przebieg katalogu: odczyt Fakturowni, plan, zapis (poza suchym przebiegiem). Klient firmy (RLS). Cennik Kompletora
  * o kluczu `cennikKlucz` musi istnieć (zakłada go człowiek w Ustawieniach → Cenniki); brak = ceny pominięte z błędem.
  */
-export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, u: UstawieniaFakturowni, opts: { now?: Date; warehouseId?: string } = {}): Promise<WynikKatalogu> {
+export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, u: UstawieniaFakturowni, opts: { now?: Date; warehouseId?: string; signal?: AbortSignal } = {}): Promise<WynikKatalogu> {
   const now = opts.now ?? new Date()
   const wh = opts.warehouseId ?? DEFAULT_WAREHOUSE
   if (!u.magazynId) throw new Error('Fakturownia: brak magazynu w ustawieniach')
   const zCenami = u.ceny && !!u.cennikId && !!u.cennikKlucz
-  const cennik = zCenami ? await db.priceList.findFirst({ where: { key: u.cennikKlucz! }, select: { id: true, currency: true } }) : null
+  const cennik = zCenami ? await db.priceList.findFirst({ where: { key: u.cennikKlucz!, source: 'KOMPLETOR' }, select: { id: true, currency: true } }) : null
   if (zCenami && !cennik) throw new Error(`Fakturownia: nie ma cennika Kompletora o kluczu „${u.cennikKlucz}”`)
   if (cennik && cennik.currency !== 'PLN') throw new Error(`Fakturownia: cennik „${u.cennikKlucz}” nie jest w PLN`)
 
@@ -191,12 +197,14 @@ export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, 
   if (u.suchyPrzebieg) return wynik
 
   for (const s of plan.stany) {
-    const r = await korektaStanu(db, { productId: s.productId, physicalAfter: s.na, reason: 'stan z magazynu Fakturowni' }, { actorId: 'system:fakturownia', now, warehouseId: wh })
+    opts.signal?.throwIfAborted()
+    const r = await korektaStanu(db, { productId: s.productId, physicalAfter: s.na, reason: 'stan z magazynu Fakturowni' }, { actorId: 'system:fakturownia', now, warehouseId: wh, wolnyStanPrzed: s.z })
     if (r.delta) wynik.zapisane.stany++
   }
   if (cennik && plan.ceny.length) {
     const organizationId = organizationIdOf(db)
     for (const c of plan.ceny) {
+      opts.signal?.throwIfAborted()
       const kwota = c.na.toFixed(2)
       await db.priceListEntry.upsert({
         where: { organizationId_priceListId_productId: { organizationId, priceListId: cennik.id, productId: c.productId } },

@@ -4,6 +4,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import type { AdapterManifest } from '../adaptery/kontrakt'
 import { organizationIdOf } from '../db'
+import type { Env } from '../konfiguracja'
+import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from '../fakturownia/ustawienia'
+import { sprawdzZmianeProgramuFakturowni, zapiszFakturownieTx, type FormularzFakturowni } from '../fakturownia/zapis'
 import { parseKonfiguracjaKsef, SRODOWISKA_FIRMY, type SrodowiskoFirmy, WZOR_FAKTUR, WZOR_KOREKT } from '../ksef/konfiguracja'
 import { normalizujWzor, OKRESY_RESETU, type OkresResetu, problemySerii } from '../ksef/numeracja'
 import { requestFullReadInTx } from '../rdzen/kolejka-wfirmy'
@@ -57,6 +60,10 @@ export function programyDoWyboru(manifesty: readonly AdapterManifest[]): Program
   ]
   for (const m of manifesty) {
     if (m.kind !== 'invoicing' || programZWartosci(m.adapterKey) === 'ksef') continue
+    if (m.adapterKey === FAKTUROWNIA_KEY) {
+      out.push({ program: m.adapterKey, nazwa: m.displayName, opis: 'Faktury i paragony bez fiskalizacji oraz synchronizacja wybranych produktów. Wymaga ustawień Fakturowni poniżej.' })
+      continue
+    }
     const umie = [m.capabilities.includes('invoice.issue') && 'wystawia', m.capabilities.includes('invoice.correct') && 'koryguje', m.capabilities.includes('invoice.pdf') && 'daje PDF'].filter(Boolean)
     out.push({ program: m.adapterKey, nazwa: m.displayName, opis: umie.length ? `Program: ${umie.join(', ')}.` : 'Program podłączony, bez wystawiania z Kompletora.' })
   }
@@ -231,7 +238,7 @@ type TxKlient = Prisma.TransactionClient
  * Walidacja formularza „Dokumenty sprzedaży” (rzuca UstawieniaDokumentowError) i zapis do wykonania w transakcji
  * wołającego (razem ze źródłem stanu jednym zapisem). Zapis zwraca `true`, gdy coś się zmieniło.
  */
-function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: string, programy: readonly ProgramDoWyboru[], ctx: { now?: Date }): (tx: TxKlient) => Promise<boolean> {
+function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: string, programy: readonly ProgramDoWyboru[], ctx: { now?: Date; fakturownia?: FormularzFakturowni; env?: Env }): (tx: TxKlient) => Promise<boolean> {
   const organizationId = organizationIdOf(db)
   const program = programZWartosci(input.program)
   if (!program || !programy.some((p) => p.program === program)) throw new UstawieniaDokumentowError('Wybierz program do faktur z listy')
@@ -246,9 +253,7 @@ function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: s
   if (input.korektyWlaczone && program !== 'wfirma') throw new UstawieniaDokumentowError('„Korekty faktur przy zwrotach z Kompletora” działają dziś tylko z programem wFirma')
   if (input.walutaZamowienia && program !== 'wfirma') throw new UstawieniaDokumentowError('„Faktury w walucie zamówienia” działają dziś tylko z programem wFirma (Faktury Kompletora + KSeF wystawia tylko w PLN)')
   if (input.wzBezFaktury && !ZAPIS_WZ_DOSTEPNY) throw new UstawieniaDokumentowError(`„WZ przy wysyłce bez faktury”: ${POWOD_WZ_NIEDOSTEPNE}`)
-  // wystawianie z Kompletora działa dziś z wFirmą; inne programy dostaną je razem z adapterem zapisu
-  // także z programem KSeF bezpośrednio (wysyłka do KSeF z numerem z serii)
-  if (input.fakturyWlaczone && program !== 'wfirma' && program !== 'ksef') throw new UstawieniaDokumentowError('„Wystawiaj faktury z Kompletora” działa dziś z programem wFirma albo Faktury Kompletora + KSeF')
+  if (input.fakturyWlaczone && program !== 'wfirma' && program !== 'ksef' && program !== FAKTUROWNIA_KEY) throw new UstawieniaDokumentowError('Wybierz wFirmę, Fakturownię albo Faktury Kompletora + KSeF, aby wystawiać dokumenty z Kompletora.')
   const seriaKod = tekst(input.seriaKod)
   const seriaWzor = tekst(input.seriaWzor) ?? WZOR_FAKTUR
   const seriaReset = (OKRESY_RESETU as readonly string[]).includes(input.seriaReset) ? (input.seriaReset as OkresResetu) : 'ROK'
@@ -294,7 +299,18 @@ function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: s
     if (input.walutaZamowienia && !wlaczone) throw new UstawieniaDokumentowError('„Faktury w walucie zamówienia” wymagają włączonego „Wystawiaj faktury z Kompletora”')
     // chwila z zegara bazy — bramka porównuje ją z `OrderEvent.createdAt` (`now()` bazy)
     const teraz = async () => ctx.now ?? (await tx.$queryRaw<{ n: Date }[]>`SELECT now() AS n`)[0]!.n
-    const wlaczoneOd = wlaczone ? (f['fakturyWlaczone'] === true && typeof f['fakturyWlaczoneOd'] === 'string' ? f['fakturyWlaczoneOd'] : (await teraz()).toISOString()) : null
+    const poprzedniProgram = programZWartosci(f['program'])
+    const zmianaFakturowni = poprzedniProgram !== program && (program === FAKTUROWNIA_KEY || poprzedniProgram === FAKTUROWNIA_KEY)
+    if (zmianaFakturowni) await sprawdzZmianeProgramuFakturowni(tx, poprzedniProgram === FAKTUROWNIA_KEY)
+    const fw = program === FAKTUROWNIA_KEY && ctx.fakturownia
+      ? await zapiszFakturownieTx(tx, ctx.fakturownia, { organizationId, actorId, env: ctx.env ?? process.env, teraz, dotychczasowe: rows[0].settings, tenSamProgram: !zmianaFakturowni, dokumenty: wlaczone })
+      : null
+    if (program === FAKTUROWNIA_KEY && input.przedWysylka && (!wlaczone || (fw?.ustawienia ?? parseUstawieniaFakturowni(rows[0].settings)).suchyPrzebieg)) {
+      throw new UstawieniaDokumentowError('Fakturownia: dokument przed wysyłką wymaga włączonego wystawiania i trybu zapisu.')
+    }
+    const zmianaTrybu = !!fw && fw.ustawienia.suchyPrzebieg !== parseUstawieniaFakturowni(rows[0].settings).suchyPrzebieg
+    const zachowajDate = !zmianaFakturowni && !zmianaTrybu && f['fakturyWlaczone'] === true && typeof f['fakturyWlaczoneOd'] === 'string'
+    const wlaczoneOd = wlaczone ? (zachowajDate ? f['fakturyWlaczoneOd'] as string : (await teraz()).toISOString()) : null
     const { fakturyWlaczoneOd: _od, ...fBezOd } = f
     void _od
     const faktury: Json = {
@@ -340,9 +356,10 @@ function planDokumentow(db: PrismaClient, input: FormularzDokumentow, actorId: s
     if (srodowisko) ksef['srodowisko'] = srodowisko
     const przed = { faktury: f, ksef: k }
     const po = { faktury, ksef }
-    if (JSON.stringify(przed) === JSON.stringify(po)) return false
-    await tx.organization.update({ where: { id: organizationId }, data: { settings: { ...settings, faktury, ksef } as Prisma.InputJsonValue } })
-    await tx.auditLog.create({ data: { entity: 'Organization.faktury', entityId: organizationId, actorId, before: przed as Prisma.InputJsonValue, after: po as Prisma.InputJsonValue } })
+    const zmianaDokumentow = JSON.stringify(przed) !== JSON.stringify(po)
+    if (!zmianaDokumentow && !fw?.zmiana) return false
+    await tx.organization.update({ where: { id: organizationId }, data: { settings: { ...settings, faktury, ksef, ...(fw ? { fakturownia: { ...fw.ustawienia } } : {}) } as Prisma.InputJsonValue } })
+    if (zmianaDokumentow) await tx.auditLog.create({ data: { entity: 'Organization.faktury', entityId: organizationId, actorId, before: przed as Prisma.InputJsonValue, after: po as Prisma.InputJsonValue } })
     return true
   }
 }
@@ -418,7 +435,7 @@ export async function zapiszDokumentySprzedazy(
   dane: { zrodlo: string | null; dokumenty: FormularzDokumentow },
   actorId: string,
   programy: readonly ProgramDoWyboru[],
-  ctx: { now?: Date } = {},
+  ctx: { now?: Date; fakturownia?: FormularzFakturowni; env?: Env } = {},
 ): Promise<{ zrodlo: boolean; dokumenty: boolean }> {
   const pD = planDokumentow(db, dane.dokumenty, actorId, programy, ctx)
   const pZ = dane.zrodlo ? planZrodla(db, dane.zrodlo, actorId, DEFAULT_WAREHOUSE, { tylkoZmiana: true }) : null

@@ -698,6 +698,7 @@ model Order {
   shortages         Shortage[]
   events            OrderEvent[]
   invoices          InvoiceAttempt[]
+  fakturowniaRezerwacje FakturowniaRezerwacja[]
   cardPrints        OrderCardPrint[]
   packDrills        PackDrill[]
   shortageDecisions ShortageDecision[]
@@ -850,6 +851,8 @@ model InvoiceAttempt {
   idExternal     String // <orderId>/<n>/<próba>
   state          InvoiceState @default(SENDING)
   wfirmaDocId    String?
+  /// Program, w którym powstała próba; identyfikatory dokumentów nie są wspólne dla programów.
+  program        String       @default("wfirma")
   /// Numer dokumentu z programu (np. „SD 15/5/11/26”); null = nieznany (rozstrzygnięty przez find albo wiersz sprzed dodania tego pola)
   number         String?
   /// dokument bez rozchodu (źródło stanu Kompletor) — wystawiany przy „wystawiaj przy” firmy, bez ruchu stanu
@@ -1964,6 +1967,7 @@ model FakturowniaRezerwacja {
   organizationId String                    @default(dbgenerated("current_setting('app.org_id'::text)"))
   organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   orderId        String
+  order          Order                     @relation(fields: [orderId], references: [id], onDelete: Restrict)
   docId          String?
   numer          String
   stan           FakturowniaRezerwacjaStan @default(TWORZENIE)
@@ -3263,7 +3267,7 @@ model PriceListEntry {
   product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
   priceGross     Decimal      @db.Decimal(12, 2)
   priceNet       Decimal?     @db.Decimal(12, 2)
-  source         String // WFIRMA | RECZNE
+  source         String // WFIRMA | RECZNE | FAKTUROWNIA
   readAt         DateTime // ostatni odczyt ze źródła (albo zapis ręczny)
   changedAt      DateTime // ostatnia zmiana kwoty
   changedBy      String?

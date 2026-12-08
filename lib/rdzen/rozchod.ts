@@ -106,6 +106,7 @@ export interface FoundInvoice {
 }
 
 export interface FakturyWfirma {
+  readonly program?: string
   /**
    * Kontrakt: błąd jednoznaczny (wFirma odrzuciła dokument: walidacja, VAT, kontrahent) adapter zwraca jako
    * `{ kind: 'ERROR' }`. Wyjątek rdzeń traktuje jak timeout (błąd transportu: nie wiadomo, czy dokument powstał).
@@ -652,7 +653,7 @@ type Started = { outcome: 'START'; attemptId: string; idExternal: string; lines:
  * to osobny tor przy statusie z „wystawiaj przy”. Pozycje jak faktura z rozchodem: zarezerwowany albo wydany towar
  * (rezerwacje ACTIVE i CONSUMED) plus usługi. Ten sam `InvoiceAttempt`, `id_external` i rozstrzyganie timeoutów przez find.
  */
-export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { statusy: readonly OrderStatus[] }): Promise<Started> {
+export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { statusy: readonly OrderStatus[]; program?: string }): Promise<Started> {
   const wh = ctx.warehouseId ?? DEFAULT_WAREHOUSE
   return runTx(db, async (tx) => {
     const o = await lockOrder(tx, orderId)
@@ -675,14 +676,14 @@ export async function beginDocument(db: Db, orderId: string, ctx: Ctx & { status
     if (!lines.length) return { outcome: 'NIC_DO_FAKTURY' as const }
     const attemptNo = Math.max(0, ...attempts.map((a) => a.attemptNo)) + 1
     const idExternal = `${o.parentOrderId ?? orderId}/${n}/${attemptNo}`
-    const attempt = await tx.invoiceAttempt.create({ data: { orderId, packageNo: n, attemptNo, idExternal, state: 'SENDING', documentOnly: true, payload: lines as unknown as Prisma.InputJsonValue } })
+    const attempt = await tx.invoiceAttempt.create({ data: { orderId, packageNo: n, attemptNo, idExternal, state: 'SENDING', documentOnly: true, program: ctx.program ?? 'wfirma', payload: lines as unknown as Prisma.InputJsonValue } })
     return { outcome: 'START' as const, attemptId: attempt.id, idExternal, lines, paymentMethod: o.paymentState === 'COD' ? 'cod' : 'transfer' }
   })
 }
 
 export async function issueDocument(db: Db, orderId: string, wf: FakturyWfirma, ctx: QueueCtx & { statusy: readonly OrderStatus[] }): Promise<InvoiceOutcome> {
   const now = ctx.now ?? new Date()
-  return issueStarted(db, await beginDocument(db, orderId, { ...ctx, now }), wf, ctx)
+  return issueStarted(db, await beginDocument(db, orderId, { ...ctx, now, program: wf.program ?? 'wfirma' }), wf, ctx)
 }
 
 /**
@@ -763,10 +764,10 @@ async function issueStarted(db: Db, b: Started, wf: FakturyWfirma, ctx: QueueCtx
  * Założenie: cały `issue` adaptera (zapis z limitem 60 s w `WfirmaZapis` plus odczyt WZ) trwa
  * krócej niż to okno. Dłuższy limit zapisu = najpierw wydłużyć okno, inaczej żywa próba stanie się niewiadomą.
  */
-export async function reapStaleInvoices(db: Db, ctx: { now?: Date } = {}): Promise<number> {
+export async function reapStaleInvoices(db: Db, ctx: { now?: Date; program?: string } = {}): Promise<number> {
   const now = ctx.now ?? new Date()
   const r = await db.invoiceAttempt.updateMany({
-    where: { state: 'SENDING', createdAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+    where: { program: ctx.program ?? 'wfirma', state: 'SENDING', createdAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
     data: { state: 'UNKNOWN', nextFindAt: now, lastError: 'porzucona (worker)' },
   })
   return r.count
@@ -780,8 +781,9 @@ export async function reapStaleInvoices(db: Db, ctx: { now?: Date } = {}): Promi
 export async function resolveUnknownInvoices(db: Db, wf: FakturyWfirma, ctx: QueueCtx = {}): Promise<{ found: number; retried: number; waiting: number; errors: number }> {
   const now = ctx.now ?? new Date()
   const { budget } = ctx
-  await reapStaleInvoices(db, { now })
-  const due = await db.invoiceAttempt.findMany({ where: { state: 'UNKNOWN', nextFindAt: { lte: now } }, orderBy: { nextFindAt: 'asc' }, ...(budget ? { take: Math.max(0, budget.left) } : {}) })
+  const program = wf.program ?? 'wfirma'
+  await reapStaleInvoices(db, { now, program })
+  const due = await db.invoiceAttempt.findMany({ where: { program, state: 'UNKNOWN', nextFindAt: { lte: now } }, orderBy: { nextFindAt: 'asc' }, ...(budget ? { take: Math.max(0, budget.left) } : {}) })
   const stats = { found: 0, retried: 0, waiting: 0, errors: 0 }
   for (const a of due) {
     // ostatnia próba `find` może pociągnąć ponowienie faktury (2 wywołania). Bez budżetu na oba próba czeka na

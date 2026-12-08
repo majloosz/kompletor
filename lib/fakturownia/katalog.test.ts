@@ -54,6 +54,12 @@ describe('planKatalogu', () => {
     ])
   })
 
+  it('nie synchronizuje żadnego z dwóch produktów Kompletora pasujących do tego samego SKU', () => {
+    const produkty = [produkt('BOMBKA-1', { stan: 3 }), produkt('bombka-1', { stan: 5 })]
+    const p = planKatalogu({ produkty, podzbior: ['bombka-1'], indeks, stany, ceny })
+    expect(p).toEqual({ stany: [], ceny: [], pominiete: [{ sku: 'bombka-1', powod: 'DUBLET_KODU' }] })
+  })
+
   it('idempotentne: te same wartości = pusty plan', () => {
     const produkty = [produkt('BOMBKA-1', { stan: 7, cena: 12.99 })]
     const p = planKatalogu({ produkty, podzbior: ['bombka-1'], indeks, stany, ceny })

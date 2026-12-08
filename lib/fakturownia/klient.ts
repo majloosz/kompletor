@@ -11,13 +11,9 @@ export const SUBDOMENA_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 
 /** Subdomena z wpisu użytkownika: przyjmuje też pełny adres `https://firma.fakturownia.pl/`. null = niepoprawna. */
 export function normalizujSubdomene(wpis: string): string | null {
-  const s = wpis
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '')
-    .replace(/\.fakturownia\.pl$/, '')
-  return SUBDOMENA_RE.test(s) ? s : null
+  const s = wpis.trim().toLowerCase()
+  const nazwa = /^(?:https:\/\/)?([a-z0-9-]+)\.fakturownia\.pl\/?$/.exec(s)?.[1] ?? s
+  return SUBDOMENA_RE.test(nazwa) ? nazwa : null
 }
 
 export class BladFakturowni extends SourceError {
@@ -83,6 +79,7 @@ export class KlientFakturowni {
 
   private url(sciezka: string, p?: Parametry): string {
     const u = new URL(sciezka, this.origin)
+    if (u.origin !== this.origin) throw new BladFakturowni('Fakturownia: adres spoza konta', false)
     for (const [k, v] of Object.entries(p ?? {})) if (v !== undefined) u.searchParams.set(k, String(v))
     return u.toString()
   }
@@ -93,6 +90,7 @@ export class KlientFakturowni {
    */
   async zadanie(metoda: 'GET' | 'POST' | 'PUT' | 'DELETE', sciezka: string, opcje: { parametry?: Parametry; json?: unknown; brakJakoNull?: boolean } = {}): Promise<Response | null> {
     const zapis = metoda !== 'GET'
+    const url = this.url(sciezka, opcje.parametry)
     let ostatni: unknown
     for (let i = 0; i < this.proby; i++) {
       await this.throttle.wait()
@@ -100,7 +98,7 @@ export class KlientFakturowni {
       try {
         res = await fetchWithTimeout(
           this.fetchImpl,
-          this.url(sciezka, opcje.parametry),
+          url,
           {
             method: metoda,
             redirect: 'error',
@@ -109,9 +107,9 @@ export class KlientFakturowni {
           },
           this.timeoutMs,
         )
-      } catch (e) {
+      } catch {
         // sieć albo timeout: odczyt ponawiamy, zapis jest niejasny (mógł dojść)
-        ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: ${e instanceof Error ? e.message : String(e)}`, true)
+        ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: błąd połączenia`, true)
         if (zapis || i === this.proby - 1) throw ostatni
         await sleep(this.przerwaMs * 2 ** i)
         continue
@@ -120,8 +118,8 @@ export class KlientFakturowni {
       if (res.ok) return res
       const czekaj = retryAfterMs(res.headers.get('retry-after'))
       const przejsciowy = res.status === 429 || res.status >= 500
-      const tresc = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)
-      ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: HTTP ${res.status}${tresc ? ` ${tresc}` : ''}`, przejsciowy, res.status, czekaj)
+      await res.body?.cancel().catch(() => undefined)
+      ostatni = new BladFakturowni(`Fakturownia ${metoda} ${sciezka}: HTTP ${res.status}`, przejsciowy, res.status, czekaj)
       const ponow = res.status === 429 || (!zapis && res.status >= 500)
       if (!ponow || i === this.proby - 1) throw ostatni
       await sleep(Math.max(czekaj ?? 0, this.przerwaMs * 2 ** i))
