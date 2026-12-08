@@ -6,7 +6,7 @@ import type { RawSources } from '@/lib/import/katalog'
 import { PulaZadan } from '@/lib/worker/pula'
 import { OrgClients } from '@/lib/worker/petla'
 import type { Handler } from '@/lib/worker/zadania'
-import { ORG_A, testDb, testSystemDb, truncateAll } from './db'
+import { ORG_A, testDb, testDbNow, testSystemDb, truncateAll } from './db'
 import { testAppDbUrl } from './global-setup'
 
 /** Bramka: obietnica, którą test zwalnia ręcznie. */
@@ -64,7 +64,6 @@ const a = testDb()
 const sys = testSystemDb()
 const orgs = new OrgClients({ appConnectionString: testAppDbUrl() })
 const lista = [{ id: ORG_A, slug: 'test-a', name: 'A' }]
-const minus = (ms: number) => new Date(Date.now() - ms)
 
 beforeEach(async () => {
   await truncateAll()
@@ -86,6 +85,13 @@ async function czekajNa(warunek: () => Promise<boolean>, ms = 15_000): Promise<v
 const status = async (id: string) => (await sys.job.findUniqueOrThrow({ where: { id } })).status
 
 describe('import katalogu nie zatrzymuje kolejki firmy', () => {
+  let terazBazy: number
+  beforeEach(async () => {
+    terazBazy = (await testDbNow(sys)).getTime()
+  })
+  // claimNext i reapStale porównują czasy z zegarem bazy, nie z zegarem procesu.
+  const minus = (ms: number) => new Date(terazBazy - ms)
+
   it('w trakcie długiego pobierania krótkie zadania firmy są brane i kończone; drugi import i tło firmy czekają; zapis czeka na krótkie i idzie na wyłączność', async () => {
     const pobieranie = bramka()
     stan.pobieranie = pobieranie
@@ -202,8 +208,8 @@ describe('import katalogu nie zatrzymuje kolejki firmy', () => {
   })
 
   it('proces zginął w trakcie zapisu: znacznik zamyka kolejka jak porzucone zadanie i firma znów dostaje zadania', async () => {
-    const imp = (await enqueue(a, 'import-katalogu', null, { maxAttempts: 2 }))!
-    expect((await claimNext(sys, 'martwy-host:1#abcd1234'))!.id).toBe(imp)
+    const imp = (await enqueue(a, 'import-katalogu', null, { runAfter: minus(0), maxAttempts: 2 }))!
+    expect(await claimNext(sys, 'martwy-host:1#abcd1234')).toMatchObject({ id: imp })
     const zapis = bramka()
     const p = zapisNaWylacznosc(a, { id: imp }, async () => {
       await zapis.otwarta
@@ -218,7 +224,7 @@ describe('import katalogu nie zatrzymuje kolejki firmy', () => {
     await sys.job.updateMany({ where: { id: { in: [imp, znacznik.id] } }, data: { lockedAt: minus(6 * 60_000) } })
     expect(await reapStale(sys, 5 * 60_000)).toBe(2)
     expect(await sys.job.findUniqueOrThrow({ where: { id: znacznik.id } })).toMatchObject({ status: 'FAILED', dedupeKey: null })
-    expect((await claimNext(sys, 'w#1'))!.id).toBe(f)
+    expect(await claimNext(sys, 'w#1')).toMatchObject({ id: f })
     zapis.otworz()
     expect(await p).toBe('zapisane')
     expect(await sys.job.count({ where: { kind: ZAPIS_IMPORTU_JOB } })).toBe(0)
@@ -226,6 +232,7 @@ describe('import katalogu nie zatrzymuje kolejki firmy', () => {
 })
 
 describe('import katalogu po restarcie workera', () => {
+  const minus = (ms: number) => new Date(Date.now() - ms)
   const GODZINA = 3600_000
   const deps = { system: sys, orgs, handlers: {}, env: {}, workerId: 'test' }
   const plan = [{ kind: 'import-katalogu', everyMs: 24 * GODZINA, payload: { salesDays: 0 }, ostatniUdany: ostatniUdanyImport }]
