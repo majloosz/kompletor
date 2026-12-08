@@ -1225,6 +1225,7 @@ model Organization {
   storedFiles            StoredFile[]
   blInvoiceSnaps         BlInvoiceSnapshot[]
   wfirmaWzSnaps          WfirmaWzSnapshot[]
+  fakturowniaRezerwacje  FakturowniaRezerwacja[]
   shadowJobStates        ShadowJobState[]
   wzAttempts             WzAttempt[]
   invoiceDryRuns         InvoiceDryRun[]
@@ -1947,6 +1948,34 @@ model BlInvoiceSnapshot {
 // dokumenty WZ z wFirmy (tylko odczyt) i ich powiązanie z zamówieniem. WZ zdejmuje stan w wFirmie; gdy
 // rdzeń nie rozliczył faktury (faktura sprzed cienia, zamówienie bez pary z BL), rozliczenie idzie po WZ, a raport
 // rozjazdów widzi spadek stanu jako ruch z dokumentem. Bez danych nabywcy: numery, daty, towary wFirmy i ilości.
+// Rezerwacja towaru w Fakturowni (dokument `res` „REZ/<id zamówienia>”, lib/fakturownia/rezerwacje.ts): jedna na
+// zamówienie. Wiersz powstaje PRZED utworzeniem dokumentu (TWORZENIE), więc po awarii worker szuka dokumentu po
+// numerze zamiast zakładać drugi. Zwolnienie: ZWALNIANIE przed usunięciem, ZWOLNIONA po potwierdzeniu (odczyt 404).
+// Bez danych nabywcy: id i numer dokumentu, pozycje Fakturowni (id towaru → ilość w jednostce Fakturowni).
+enum FakturowniaRezerwacjaStan {
+  TWORZENIE
+  AKTYWNA
+  ZWALNIANIE
+  ZWOLNIONA
+  BLAD
+}
+
+model FakturowniaRezerwacja {
+  organizationId String                    @default(dbgenerated("current_setting('app.org_id'::text)"))
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  orderId        String
+  docId          String?
+  numer          String
+  stan           FakturowniaRezerwacjaStan @default(TWORZENIE)
+  pozycje        Json
+  lastError      String?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  @@id([organizationId, orderId])
+  @@index([organizationId, stan])
+}
+
 model WfirmaWzSnapshot {
   organizationId    String       @default(dbgenerated("current_setting('app.org_id'::text)"))
   organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
