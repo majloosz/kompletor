@@ -4,7 +4,7 @@
 // domyślnie wyłączone, tylko ze śledzeniem aż do doręczenia, tylko dla sklepów w trybie pracy i przewoźników z listy
 // (domyślnie bez DPD). Raz na wiersz historii przesyłki; nieudane reguły ponawia następny przebieg. Atrapy InPost ShipX
 // i DPDInfoServices, dane fikcyjne, zero połączeń z przewoźnikami.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Carrier, OrderStatus } from '@prisma/client'
 import { REGULY_DROGI_PROB, sledzeniePrzesylek } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
@@ -22,7 +22,7 @@ import { PRZYKLADOWE_ODBIORY } from './pakowanie-fixtures'
 import { DPD_LOGIN, DPD_PASSWORD, DPD_DEMO, DPD_FID } from './dpd-atrapa'
 import { DPD_INFO_HASLO, DPD_INFO_LOGIN, DPD_INFO_URL, dpdSledzenieAtrapa } from './dpd-sledzenie-atrapa'
 import { INPOST_ORG, INPOST_SANDBOX, INPOST_TOKEN, inpostAtrapa } from './inpost-atrapa'
-import { ORG_A, testDb, testSystemDb, truncateAll } from './db'
+import { ORG_A, testDb, testDbNow, testSystemDb, truncateAll } from './db'
 import { order, product, seedBase, T0 } from './rdzen-fixtures'
 
 const db = testDb()
@@ -52,7 +52,8 @@ async function ustaw(o: { doKonca?: boolean; odebrane?: boolean; powiadomienia?:
 let nr = 0
 async function paczka(carrier: Carrier, o: { status?: OrderStatus } = {}): Promise<{ id: string; ref: string; sid: string }> {
   const pid = await product(db, `P-${++nr}-${Math.random().toString(36).slice(2, 6)}`, 50)
-  const r = await ingestOrder(db, order([{ productId: pid, qty: 1, unitPriceGross: 30 }], { channel: 'WOO_SD', paymentState: 'PAID', ...(carrier === 'DPD' ? { deliveryMethod: 'Kurier DPD' } : {}) }), { now: T0 })
+  // Data T0 z bieżącej klasy Date: przy vi.setSystemTime walidacja zamówienia sprawdza instanceof podmienionej klasy.
+  const r = await ingestOrder(db, order([{ productId: pid, qty: 1, unitPriceGross: 30 }], { channel: 'WOO_SD', paymentState: 'PAID', createdAtChannel: new Date(T0), ...(carrier === 'DPD' ? { deliveryMethod: 'Kurier DPD' } : {}) }), { now: T0 })
   const id = r.orderId!
   await db.order.update({ where: { id }, data: { carrier, status: o.status ?? 'WYSLANE' } })
   await db.invoiceAttempt.create({ data: { orderId: id, packageNo: 1, attemptNo: 1, idExternal: `${id}/1/1`, state: 'ISSUED', wfirmaDocId: `FV/T/${nr}` } })
@@ -324,6 +325,19 @@ describe('zaległe reguły: granica ponowień', () => {
 })
 
 describe('mail „Faktura” przy „Odebrane” ze śledzenia', () => {
+  beforeEach(async () => {
+    // Prisma datuje wpisy dziennika zegarem Node, a horyzont odczytu automatów wyznacza PostgreSQL. Cofamy tylko datę, nie timery.
+    vi.setSystemTime((await testDbNow(db)).getTime() - 60_000)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const przebiegAutomatow = async () => {
+    // Wpisy automatu muszą być po wpisach wejściowych, a kolejne wpisy testu po kursorze tego przebiegu.
+    vi.setSystemTime(Date.now() + 1)
+    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    vi.setSystemTime(Date.now() + 1)
+  }
+
   async function regulaFaktury() {
     await zastosujAutomatyPresetu(testSystemDb(), ORG_A, {
       automationRules: [{ key: 'test-faktura', enabled: true, name: 'Wysłane, Odebrane → e-mail Faktura', event: 'USTAWIONO_STATUS', conditions: [{ typ: 'status', wartosci: ['WYSLANE', 'ODEBRANE'] }], actions: [{ typ: 'wyslijEmail', szablon: 'faktura' }] }],
@@ -338,13 +352,13 @@ describe('mail „Faktura” przy „Odebrane” ze śledzenia', () => {
     a.shipx.ustawStatus(Number(p.ref), 'taken_by_courier')
     await a.przebieg()
     await planujAkcje(db)
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     a.dalej()
     a.shipx.ustawStatus(Number(p.ref), 'delivered')
     await a.przebieg()
     expect(await status(p.id)).toBe('ODEBRANE')
     await planujAkcje(db)
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     expect(await db.plannedAction.count({ where: { targetId: p.id, rule: 'mail.faktura' } })).toBe(1)
   })
 
@@ -356,13 +370,13 @@ describe('mail „Faktura” przy „Odebrane” ze śledzenia', () => {
     const a = inpost()
     a.shipx.ustawStatus(Number(p.ref), 'taken_by_courier')
     await a.przebieg()
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     expect(await db.plannedAction.count({ where: { targetId: p.id, rule: 'mail.faktura' } })).toBe(1)
     a.dalej()
     a.shipx.ustawStatus(Number(p.ref), 'delivered')
     await a.przebieg()
     expect(await status(p.id)).toBe('ODEBRANE')
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     expect(await db.plannedAction.count({ where: { targetId: p.id, rule: 'mail.faktura' } })).toBe(1)
   })
 
@@ -371,10 +385,10 @@ describe('mail „Faktura” przy „Odebrane” ze śledzenia', () => {
     await ustawPlanWbudowany(db, false, 'u-test')
     const p = await paczka('PACZKOMATY', { status: 'DO_WYSLANIA' })
     await moveOrder(db, p.id, 'WYSLANE', { actorId: 'u-test' })
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     expect(await db.plannedAction.count({ where: { targetId: p.id, rule: 'mail.faktura' } })).toBe(1)
     await moveOrder(db, p.id, 'ODEBRANE', { actorId: 'u-test' })
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     expect(await db.plannedAction.count({ where: { targetId: p.id, rule: 'mail.faktura' } })).toBe(1)
   })
 
@@ -383,10 +397,10 @@ describe('mail „Faktura” przy „Odebrane” ze śledzenia', () => {
     await ustawPlanWbudowany(db, false, 'u-test')
     const p = await paczka('PACZKOMATY', { status: 'DO_WYSLANIA' })
     await moveOrder(db, p.id, 'WYSLANE', { actorId: 'u-test' })
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     await db.invoiceAttempt.create({ data: { orderId: p.id, packageNo: 1, attemptNo: 2, idExternal: `${p.id}/1/2`, state: 'ISSUED', wfirmaDocId: `FV/T/drugi-${p.id}` } })
     await moveOrder(db, p.id, 'ODEBRANE', { actorId: 'u-test' })
-    await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    await przebiegAutomatow()
     const plany = await db.plannedAction.findMany({ where: { targetId: p.id, rule: 'mail.faktura' }, select: { vars: true } })
     expect(plany.map((x) => (x.vars as { wfirmaDocId?: string }).wfirmaDocId).sort()).toEqual([`FV/T/${nr}`, `FV/T/drugi-${p.id}`].sort())
   })
