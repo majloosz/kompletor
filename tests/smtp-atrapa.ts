@@ -3,6 +3,9 @@
 // chwilowa odmowa (451 na MAIL FROM), zerwanie po DATA bez odpowiedzi. Zapisane maile da się rozłożyć `rozloz`.
 import net from 'node:net'
 
+const KONIEC_DANYCH = '\r\n.\r\n'
+const PUSTE_DANE = '.\r\n'
+
 export interface ZapisanyMail {
   od: string
   do: string[]
@@ -62,16 +65,17 @@ export async function uruchomAtrape(opcje: OpcjeAtrapy = {}): Promise<Atrapa> {
       bufor += chunk.toString('latin1')
       for (;;) {
         if (wDanych) {
-          const k = bufor.indexOf('\r\n.\r\n')
-          const start = dane === '' && bufor.startsWith('.\r\n') ? 0 : -1
-          if (k < 0 && start < 0) {
-            dane += bufor
-            bufor = ''
+          const puste = dane === '' && bufor.startsWith(PUSTE_DANE)
+          const koniec = puste ? 0 : bufor.indexOf(KONIEC_DANYCH)
+          if (koniec < 0) {
+            // Końcówka bufora może być początkiem znacznika rozdzielonego między odczyty TCP.
+            const ileZapisac = Math.max(0, bufor.length - (KONIEC_DANYCH.length - 1))
+            dane += bufor.slice(0, ileZapisac)
+            bufor = bufor.slice(ileZapisac)
             return
           }
-          const koniec = start === 0 ? 0 : k
           dane += bufor.slice(0, koniec)
-          bufor = bufor.slice(koniec + (start === 0 ? 3 : 5))
+          bufor = bufor.slice(koniec + (puste ? PUSTE_DANE.length : KONIEC_DANYCH.length))
           wDanych = false
           const surowy = Buffer.from(dane, 'latin1').toString('utf8').replace(/\r\n\.\./g, '\r\n.')
           maile.push({ od, do: doKogo, surowy })
