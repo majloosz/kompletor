@@ -3,7 +3,7 @@
 // na funkcjach rdzenia; przesyłka i status u kuriera to wpisy dziennika jak z atrapy przewoźnika (bez prawdziwego
 // przewoźnika). „Wczytaj szablon” w firmie z własnymi regułami i statusami niczego nie nadpisuje. Kreator: preset nowej
 // firmy z szablonem zakłada statusy i włączone reguły.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PrismaClient } from '@prisma/client'
 import { DEFAULT_CHANNEL_ADAPTER } from '@/lib/adaptery'
 import { zapiszRegule } from '@/lib/automaty/dane'
@@ -19,7 +19,7 @@ import { moveOrder } from '@/lib/rdzen/przejscia'
 import { packOrder } from '@/lib/rdzen/rozchod'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
-import { ORG_A, ORG_B, TEST_ORGS, testDb, testSystemDb, truncateAll } from './db'
+import { ORG_A, ORG_B, TEST_ORGS, testDb, testDbNow, testSystemDb, truncateAll } from './db'
 import { order, product } from './rdzen-fixtures'
 
 const db = testDb()
@@ -48,18 +48,12 @@ beforeEach(async () => {
   await seed(db)
 })
 
-const przebieg = async () => {
-  const w = await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
-  expect(w.bledy).toEqual([])
-  return w
-}
-
 async function zam(over: Parameters<typeof order>[1] = {}, cyfrowy = false) {
   const sku = `P-${Math.random().toString(36).slice(2, 8)}`
   const p = cyfrowy
     ? (await db.product.create({ data: { sku, kind: 'DIGITAL', unit: 'SZT', nameAccounting: `Usługa ${sku}`, title: `Usługa ${sku}`, priceGross: '10.00', vatRate: '23' } })).id
     : await product(db, sku, 10)
-  return (await ingestOrder(db, order([{ productId: p, qty: 1 }], over))).orderId!
+  return (await ingestOrder(db, order([{ productId: p, qty: 1 }], { createdAtChannel: new Date(), ...over }))).orderId!
 }
 
 /** Status firmy widoczny na liście zamówień (nazwa) i etap rdzenia. */
@@ -74,6 +68,20 @@ const kurierOdebral = (orderId: string) => db.orderEvent.create({ data: { orderI
 
 
 describe('szablony przepływów: zamówienie od przyjęcia do końca', () => {
+  beforeEach(async () => {
+    // Prisma datuje wpisy zegarem Node, a granicę odczytu wyznacza PostgreSQL. Cofamy tylko datę, nie timery.
+    vi.setSystemTime((await testDbNow(db)).getTime() - 60_000)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const przebieg = async () => {
+    // Wpisy automatu muszą być po wpisach wejściowych, a kolejny etap po kursorze tego przebiegu.
+    vi.setSystemTime(Date.now() + 1)
+    const w = await przetworzZdarzenia(db, { env: ENV, opoznienieMs: 0 })
+    expect(w.bledy).toEqual([])
+    vi.setSystemTime(Date.now() + 1)
+  }
+
   it('Kurier i paczkomaty: opłacone → zbieranie → spakowane → do wysłania → wysłane; brak płatności: mail po 2 dniach, anulowanie po 5', async () => {
     const podglad = await podgladSzablonu(db, 'kurier-i-paczkomaty')
     expect(podglad.tryb).toBe('PELNY')

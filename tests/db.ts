@@ -20,6 +20,11 @@ export function testDb(opts: { poolMax?: number; organizationId?: string } = {})
   return createOrgClient(opts.organizationId ?? ORG_A, { appConnectionString: testAppDbUrl(), poolMax: opts.poolMax })
 }
 
+export async function testDbNow(db: PrismaClient): Promise<Date> {
+  const [row] = await db.$queryRaw<[{ teraz: Date }]>`SELECT now() AS teraz`
+  return row.teraz
+}
+
 let sys: PrismaClient | null = null
 export function testSystemDb(): PrismaClient {
   sys ??= createSystemClient({ connectionString: testDbUrl(), poolMax: 2 })
