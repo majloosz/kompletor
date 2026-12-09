@@ -252,9 +252,10 @@ npm run dev                   # panel: http://localhost:3100, zdrowie: /api/heal
 npm run worker                # osobny proces
 ```
 
-Testy (przed każdym oddaniem pełny przebieg): `npm run test:all` = `tsc --noEmit --incremental false` +
-testy jednostkowe + integracyjne na bazie `TEST_DATABASE_URL` (musi kończyć się na `_test`; schemat jest
-zakładany od zera przy każdym przebiegu).
+Testy (pełna bramka zgodna z CI PR): `npm run test:all` = `tsc --noEmit --incremental false` +
+testy jednostkowe + `db:check` + zwykła integracja (bez symulacji grudnia) na bazie `TEST_DATABASE_URL` (musi kończyć się
+na `_test`; schemat jest zakładany od zera przy każdym przebiegu) + `npm run build`. Osobna symulacja grudnia:
+`npm run test:symulacja`.
 
 ## Jedna firma (self-host) vs wiele firm (hosting) –
 
@@ -654,10 +655,10 @@ pozycji DIGITAL (`ReturnError`), także w zwrocie mieszanym, żeby korekta nie w
 Worker planuje sam (`worker/index.ts`, `HARMONOGRAM`, osobno dla każdej aktywnej firmy): fanout co 5 s, przydział
 co 30 s, propagacja w cieniu co 30 s (konto po koncie), wygasanie co 5 min, audyt niezmienników raz na godzinę.
 
-Testy rdzenia: `tests/rdzen-*.integration.test.ts` (przypadki z rozdz. 11 spec) i symulacja sezonu
-`tests/rdzen-symulacja.integration.test.ts` (48 grudzień, 49 szczyt × 10, 50 propagacja; `SYM_RAPORT=plik.json`
-zapisuje wynik, `SYM_LOG=1` drukuje postęp dni, `SYM_SZCZYT_SEKUNDY` rozkłada 1 120 zamówień szczytu w czasie);
-48b = dwie firmy naraz w jednej bazie (sprawdza przecieki między firmami).
+Testy rdzenia: `tests/rdzen-*.integration.test.ts` (przypadki z rozdz. 11 spec) i osobna symulacja sezonu
+`npm run test:symulacja` (`tests/rdzen-symulacja.integration.test.ts`: 48 grudzień, 48q kolejka, 49 szczyt × 10, 48b dwie
+firmy, 50 i 50r propagacja; `SYM_RAPORT=plik.json` zapisuje wynik, `SYM_LOG=1` drukuje postęp dni, `SYM_SZCZYT_SEKUNDY`
+rozkłada 1 120 zamówień szczytu w czasie).
 
 ## Maile do klientów
 

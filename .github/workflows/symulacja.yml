@@ -1,5 +1,6 @@
-# Symulacja grudnia (spec 11: 48–50, tests/rdzen-symulacja.integration.test.ts).
-# Tylko ręcznie: lokalnie trwa ok. 75–90 min, na runnerze 2-core może dłużej, a repo prywatne ma ok. 2 000 min
+# Symulacja grudnia (spec 11: 48, 48q, 49, 48b, 50, 50r; tests/rdzen-symulacja.integration.test.ts).
+# Osobny workflow uruchamiany po fali, przed wydaniem oraz przy zmianie dotyczącej symulowanego zachowania.
+# Lokalnie trwa ok. 75–90 min, na runnerze 2-core może dłużej, a repo prywatne ma ok. 2 000 min
 # miesięcznie (docs/ci.md). Uruchomienie: Actions → „Symulacja grudnia” → Run workflow, albo
 #   gh workflow run symulacja.yml --ref <gałąź>
 # Po upublicznieniu repo można dopisać harmonogram nocny.
@@ -21,7 +22,7 @@ env:
 
 jobs:
   symulacja:
-    name: Symulacja grudnia (48, 48q, 49, 50)
+    name: Symulacja grudnia (48, 48q, 49, 48b, 50, 50r)
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -46,7 +47,7 @@ jobs:
       - name: Symulacja grudnia
         env:
           SYM_RAPORT: ${{ runner.temp }}/symulacja-raport.json
-        run: npx vitest run --mode integration --no-file-parallelism tests/rdzen-symulacja.integration.test.ts
+        run: npm run test:symulacja
 
       - name: Raport symulacji (JSON w logu)
         if: always()
