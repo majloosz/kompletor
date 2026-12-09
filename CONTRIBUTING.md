@@ -31,7 +31,8 @@ npm run worker                # osobny proces
 - `npm run test:symulacja`: osobne polecenie dla symulacji grudnia (wszystkie sześć scenariuszy: `48`, `48q`, `49`, `48b`,
   `50`, `50r`).
 - `npm run test:all`: pełna lokalna bramka zgodna z PR w CI (`typecheck`, `test:unit`, `db:check`, `test:integration`,
-  `build`).
+  `build`). Wymaga osobnej, jednorazowej bazy `SHADOW_DATABASE_URL` (np. `logistyka_shadow`, ponieważ `db:check` czyści
+  bazę shadow Prismy) obok `TEST_DATABASE_URL` (`_test`).
 
 Lokalnie przed otwarciem PR uruchamiaj próby celowane zgodnie z ryzykiem zmiany (np. `typecheck`, wybrane testy
 jednostkowe lub wybrane pliki integracyjne). Pełną bramkę — pełne typy, jednostki, kontrolę migracji (`db:check` i

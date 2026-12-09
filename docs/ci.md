@@ -9,7 +9,7 @@ Dokument dla developerów (nie trafia do Pomocy w panelu). Pliki: `.github/workf
 |---|---|---|
 | **Typy i testy jednostkowe** (`szybki`) | `npm ci` (z `prisma generate`), `npm run typecheck` (bez pamięci podręcznej), `npm run test:unit` (149 plików, 2 170 testów) | 2 min 32 s |
 | **Migracje, testy integracyjne, build** (`pelny`) | Postgres 16, `npm run db:check`, `prisma migrate deploy`, `npm run test:integration` (jawnie pomija symulację grudnia), `npm run build` | 12 min 11 s (testy integracyjne 100 plików, 1 386 testów: 10 min 45 s; build 48 s) |
-| **Symulacja grudnia** (osobny workflow) | `npm run test:symulacja` (`tests/rdzen-symulacja.integration.test.ts`: `48`, `48q`, `49`, `48b`, `50`, `50r`) | lokalnie 75–90 min (29 min w nowszym pomiarze PR #5 / KOMP-15) |
+| **Symulacja grudnia** (osobny workflow) | `npm run test:symulacja` (`tests/rdzen-symulacja.integration.test.ts`: `48`, `48q`, `49`, `48b`, `50`, `50r`) | lokalnie 75–90 min (ok. 29 min w osobnym pomiarze lokalnym, poza pomiarem wspólnego runnera CI) |
 | **Audyt zależności** (`audyt`, każde zdarzenie, także noc) | `npm audit --omit=dev` w katalogu głównym, `agent-druku/` i `docker/migrator/` przez `scripts/ci/audyt-zaleznosci.mts`, próg „high” | ok. 30 s |
 
 ### Audyt zależności i lista wyjątków

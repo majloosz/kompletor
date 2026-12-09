@@ -253,9 +253,9 @@ npm run worker                # osobny proces
 ```
 
 Testy (pełna bramka zgodna z CI PR): `npm run test:all` = `tsc --noEmit --incremental false` +
-testy jednostkowe + `db:check` + zwykła integracja (bez symulacji grudnia) na bazie `TEST_DATABASE_URL` (musi kończyć się
-na `_test`; schemat jest zakładany od zera przy każdym przebiegu) + `npm run build`. Osobna symulacja grudnia:
-`npm run test:symulacja`.
+testy jednostkowe + `db:check` (czyści osobną, jednorazową bazę `SHADOW_DATABASE_URL`, np. `logistyka_shadow`) + zwykła
+integracja (bez symulacji grudnia) na bazie `TEST_DATABASE_URL` (musi kończyć się na `_test`; schemat jest zakładany
+od zera przy każdym przebiegu) + `npm run build`. Osobna symulacja grudnia: `npm run test:symulacja`.
 
 ## Jedna firma (self-host) vs wiele firm (hosting) –
 
