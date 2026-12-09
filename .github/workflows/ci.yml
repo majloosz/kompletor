@@ -3,10 +3,11 @@
 # Minuty runnera w repozytorium prywatnym (także w prywatnej kopii projektu) są limitowane (GitHub Free: ok. 2 000 min
 # runnera Linux 2-core miesięcznie). Dlatego dwa poziomy:
 #   szybki  (typy + testy jednostkowe, ok. 3 min): każdy push do main, każdy PR do main, gałęzie ci/**, ręcznie;
-#   pełny   (db:check, migracje, testy integracyjne bez symulacji grudnia, next build, ok. 13 min):
-#           PR do main, gałęzie ci/**, noc (tylko gdy main zmienił się w ostatniej dobie), ręcznie.
-# Inne gałęzie nie uruchamiają CI same: kto scala kilka gałęzi, wypycha ich sumę jako ci/<nazwa>.
-# Symulacja grudnia (ok. 80 min i więcej) jest osobno: .github/workflows/symulacja.yml, tylko ręcznie.
+#   pełny   (db:check, migracje, zwykła integracja bez symulacji grudnia, next build, ok. 13 min):
+#           PR do main, gałęzie ci/** (tylko gdy potrzebna osobna diagnostyka poza PR), noc (gdy main zmienił się w ostatniej dobie), ręcznie.
+# Inne gałęzie nie uruchamiają CI same: dla commita sprawdzanego w PR nie dokładaj osobnej gałęzi ci/**.
+# Symulacja grudnia (6 scenariuszy: 48, 48q, 49, 48b, 50, 50r) jest osobno: .github/workflows/symulacja.yml,
+# uruchamiana ręcznie po fali, przed wydaniem oraz przy zmianie dotyczącej symulowanego zachowania.
 # W repozytorium publicznym minuty są darmowe i pełny poziom może iść na każdy push.
 name: CI
 
@@ -59,12 +60,12 @@ jobs:
         run: npm ci
 
       - name: Typy (tsc bez pamięci podręcznej)
-        run: npm run typecheck
+        run: bash scripts/ci/zmierz-etap.sh "Typy (typecheck)" npm run typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=4096 # domyślne ok. 2 GB nie wystarcza na pełny projekt
 
       - name: Testy jednostkowe
-        run: npm run test:unit
+        run: bash scripts/ci/zmierz-etap.sh "Testy jednostkowe" npm run test:unit
 
   # Podatności zależności produkcyjnych: każde zdarzenie, także noc (nowe zgłoszenie pojawia się bez zmiany kodu).
   # Próg „high”; jawne wyjątki z datą przeglądu nie starszą niż 30 dni: scripts/ci/audyt-zaleznosci-wyjatki.json.
@@ -135,20 +136,20 @@ jobs:
         run: npm ci
 
       - name: Kontrola dryfu schematu (migracje == schema.prisma)
-        run: npm run db:check
+        run: bash scripts/ci/zmierz-etap.sh "Kontrola dryfu schematu (db:check)" npm run db:check
 
       - name: Migracje na czystej bazie
-        run: npx prisma migrate deploy
+        run: bash scripts/ci/zmierz-etap.sh "Migracje (prisma migrate deploy)" npx prisma migrate deploy
 
-      # Symulacja grudnia ma osobny workflow (symulacja.yml); global-setup i tak zakłada schemat od zera.
+      # Symulacja grudnia ma osobny workflow (symulacja.yml); `npm run test:integration` jawnie ją pomija.
       - name: Testy integracyjne (bez symulacji grudnia)
-        run: npm run test:integration -- --exclude tests/rdzen-symulacja.integration.test.ts
+        run: bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration
 
       # Sprawdzanie typów w `next build` potrzebuje więcej sterty niż domyślny limit Node (jak w Dockerfile).
       - name: Build panelu
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run build
+        run: bash scripts/ci/zmierz-etap.sh "Build panelu (next build)" npm run build
 
       - name: Log bazy przy błędzie
         if: failure()

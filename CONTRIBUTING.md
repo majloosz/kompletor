@@ -26,12 +26,24 @@ npm run worker                # osobny proces
 
 - `npm run typecheck`: sprawdzenie typów.
 - `npm run test:unit`: testy jednostkowe, bez bazy.
-- `npm run test:integration`: testy na bazie `TEST_DATABASE_URL` (nazwa musi kończyć się na `_test`, schemat jest
-  zakładany od zera przy każdym przebiegu).
-- `npm run test:all`: wszystko naraz. Przed zgłoszeniem zmian ma przechodzić w całości, razem z `npm run build`.
+- `npm run test:integration`: zwykła integracja na bazie `TEST_DATABASE_URL` (nazwa musi kończyć się na `_test`, schemat jest
+  zakładany od zera przy każdym przebiegu). Jawnie pomija symulację grudnia (`tests/rdzen-symulacja.integration.test.ts`).
+- `npm run test:symulacja`: osobne polecenie dla symulacji grudnia (wszystkie sześć scenariuszy: `48`, `48q`, `49`, `48b`,
+  `50`, `50r`).
+- `npm run test:all`: pełna lokalna bramka zgodna z PR w CI (`typecheck`, `test:unit`, `db:check`, `test:integration`,
+  `build`). Wymaga osobnej, jednorazowej bazy `SHADOW_DATABASE_URL` (np. `logistyka_shadow`, ponieważ `db:check` czyści
+  bazę shadow Prismy) obok `TEST_DATABASE_URL` (`_test`).
 
-To samo (bez symulacji grudnia, która ma osobny, ręczny workflow) uruchamia CI na GitHub Actions: kiedy który job
-startuje, jak wygląda środowisko bez sekretów i ile kosztuje, opisuje [`docs/ci.md`](docs/ci.md).
+Lokalnie przed otwarciem PR uruchamiaj próby celowane zgodnie z ryzykiem zmiany (np. `typecheck`, wybrane testy
+jednostkowe lub wybrane pliki integracyjne). Pełną bramkę — pełne typy, jednostki, kontrolę migracji (`db:check` i
+`prisma migrate deploy`), zwykłą integrację oraz `build` — potwierdzaj na aktualnym commicie w PR. Nie uruchamiaj
+osobnego diagnostycznego workflow (`ci/<nazwa>`) dla tego samego commita, który jest już sprawdzany przez PR, ani nie
+dokładaj kolejnego ciężkiego przebiegu, gdy Mac czeka na pamięć.
+
+Symulacja grudnia ma osobny workflow (`.github/workflows/symulacja.yml`) z wszystkimi sześcioma scenariuszami; uruchamia
+się ją po fali, przed wydaniem oraz wcześniej, gdy zmiana dotyczy symulowanego zachowania. Szczegóły kiedy który job
+startuje, jak wygląda środowisko bez sekretów, jak porównywać czasy głównych etapów na PR i ile kosztuje CI, opisuje
+[`docs/ci.md`](docs/ci.md).
 
 Nie zmieniaj limitów czasowych testów, żeby przeszły, i nie wyłączaj testów. Test, który pada, mówi coś o kodzie.
 

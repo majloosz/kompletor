@@ -1,15 +1,15 @@
 # CI: automatyczne testy na GitHub Actions
 
 Dokument dla developerów (nie trafia do Pomocy w panelu). Pliki: `.github/workflows/ci.yml`,
-`.github/workflows/symulacja.yml`, `scripts/ci/srodowisko.sh`, `scripts/ci/baza.sh`.
+`.github/workflows/symulacja.yml`, `scripts/ci/srodowisko.sh`, `scripts/ci/baza.sh`, `scripts/ci/zmierz-etap.sh`.
 
 ## Co sprawdza CI
 
 | Job | Kroki | Czas (pomiar 08.11.2026, runner 2-core) |
 |---|---|---|
 | **Typy i testy jednostkowe** (`szybki`) | `npm ci` (z `prisma generate`), `npm run typecheck` (bez pamięci podręcznej), `npm run test:unit` (149 plików, 2 170 testów) | 2 min 32 s |
-| **Migracje, testy integracyjne, build** (`pelny`) | Postgres 16, `npm run db:check`, `prisma migrate deploy`, `npm run test:integration` bez symulacji grudnia, `npm run build` | 12 min 11 s (testy integracyjne 100 plików, 1 386 testów: 10 min 45 s; build 48 s) |
-| **Symulacja grudnia** (osobny workflow) | `tests/rdzen-symulacja.integration.test.ts` (48, 48q, 49, 50) | lokalnie 75–90 min |
+| **Migracje, testy integracyjne, build** (`pelny`) | Postgres 16, `npm run db:check`, `prisma migrate deploy`, `npm run test:integration` (jawnie pomija symulację grudnia), `npm run build` | 12 min 11 s (testy integracyjne 100 plików, 1 386 testów: 10 min 45 s; build 48 s) |
+| **Symulacja grudnia** (osobny workflow) | `npm run test:symulacja` (`tests/rdzen-symulacja.integration.test.ts`: `48`, `48q`, `49`, `48b`, `50`, `50r`) | lokalnie 75–90 min (ok. 29 min w osobnym pomiarze lokalnym, poza pomiarem wspólnego runnera CI) |
 | **Audyt zależności** (`audyt`, każde zdarzenie, także noc) | `npm audit --omit=dev` w katalogu głównym, `agent-druku/` i `docker/migrator/` przez `scripts/ci/audyt-zaleznosci.mts`, próg „high” | ok. 30 s |
 
 ### Audyt zależności i lista wyjątków
@@ -49,12 +49,24 @@ GitHub wyłącza harmonogram (`schedule`) po 60 dniach bez aktywności w repo. G
 workflow ponownie w Actions → CI → Enable workflow.
 
 **Symulacja grudnia** tylko ręcznie: Actions → „Symulacja grudnia” → Run workflow albo
-`gh workflow run symulacja.yml --ref <gałąź>` (przycisk pojawia się, gdy plik jest już na `main`). Raport JSON
-symulacji jest na końcu logu jobu.
+`gh workflow run symulacja.yml --ref <gałąź>` (przycisk pojawia się, gdy plik jest już na `main`). Obejmuje wszystkie
+sześć scenariuszy (`48`, `48q`, `49`, `48b`, `50`, `50r`), a raport JSON jest na końcu logu jobu.
 
-Rytm symulacji: integrator uruchamia ją ręcznie po scaleniu każdej fali i przed każdym tagiem wydania, a wynik
-(zielony/czerwony, link) wpisuje do raportu fali. Po upublicznieniu repo: harmonogram tygodniowy (np. niedziela
-02:30 UTC), nie nocny, bo 30 przebiegów po ok. 100 min to ok. 50 godzin runnera miesięcznie.
+Rytm symulacji: uruchamia się ją po scaleniu każdej fali, przed każdym wydaniem oraz przy zmianie dotyczącej
+symulowanego zachowania, a wynik (zielony/czerwony, link) wpisuje do raportu fali. Po upublicznieniu repo:
+harmonogram tygodniowy (np. niedziela 02:30 UTC), nie nocny, bo 30 przebiegów po ok. 100 min to ok. 50 godzin runnera
+miesięcznie.
+
+### Jedna bramka na PR i zapis czasów etapów
+
+- **Jedna pełna bramka na aktualny commit w PR.** Gdy zmiana ma otwarty pull request do `main`, `ci.yml` uruchamia na
+  jego aktualnym commicie oba joby (`szybki` i `pelny`: pełne typy, jednostki, kontrola migracji, zwykła integracja i
+  build). Nie wypychaj osobnej gałęzi diagnostycznej `ci/<nazwa>` dla tego samego commita i nie dokładaj kolejnego
+  ciężkiego przebiegu lokalnego, gdy Mac czeka na pamięć.
+- **Zapis czasów głównych etapów.** Skrypt `scripts/ci/zmierz-etap.sh` mierzy czas trwania głównych etapów (`typecheck`,
+  `test:unit`, `db:check`, `prisma migrate deploy`, `test:integration`, `build`), wypisuje go w logu jobu i dopisuje
+  tabelę do podsumowania przebiegu (`GITHUB_STEP_SUMMARY`). Pozwala to porównywać czasy etapów bezpośrednio między
+  zwykłymi PR-ami bez dodatkowych przebiegów diagnostycznych.
 
 ### Jak integrator fali sprawdza sumę gałęzi
 
