@@ -34,6 +34,7 @@ import type { DepsNadania } from '@/lib/wysylka/nadanie'
 import { planWbudowanyFirmy } from '@/lib/akcje/silnik'
 import { ostatniaFakturaDoMaila } from '@/lib/dokumenty/faktury-do-maila'
 import { KROKI, type Krok, SZABLONY_MAILI } from './schemat'
+import { kluczAutomatycznejEtykiety } from '@/lib/druk/klucz-etykiety'
 
 type Db = PrismaClient
 type Env = Record<string, string | undefined>
@@ -270,6 +271,7 @@ async function drukujEtykiete(db: Db, orderId: string, a: Extract<Krok, { typ: '
   // odbiór osobisty nie ma przesyłki, a etykieta odbioru (do naklejenia na paczkę) idzie tym samym zleceniem
   // druku; tylko konto sklepu w trybie pracy, jak nadanie po „Spakowano” (w podglądzie paczki prowadzi dotychczasowy system)
   const o = await db.order.findUnique({ where: { id: orderId }, select: { carrier: true, status: true, channel: true, channelAccountId: true } })
+  let shipmentId: string | null = null
   if (o?.carrier === 'OSOBISTY') {
     if (o.status === 'ANULOWANE') return pominiety(db, orderId, k, krok, 'zamówienie anulowane')
     let praca: boolean
@@ -282,17 +284,19 @@ async function drukujEtykiete(db: Db, orderId: string, a: Extract<Krok, { typ: '
   } else {
     const s = await db.shipment.findFirst({ where: { orderId, extraNo: 0, state: 'UTWORZONA' }, orderBy: { createdAt: 'desc' }, select: { id: true } })
     if (!s) return pominiety(db, orderId, k, krok, 'zamówienie nie ma utworzonej przesyłki')
+    shipmentId = s.id
   }
   const stan = a.stanowisko ?? (await db.printStation.findFirst({ where: { disabledAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } }))?.id ?? null
   if (!stan) return pominiety(db, orderId, k, krok, 'brak stanowiska druku (Ustawienia → Wysyłka i druk → Druk)')
-  const klucz = `automat-${k.regulaId}-${k.okazja}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64).padEnd(16, '0')
+  const klucz = shipmentId ? kluczAutomatycznejEtykiety(shipmentId) : `automat-${k.regulaId}-${k.okazja}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64).padEnd(16, '0')
   if (k.deps?.druk) {
     const blad = await k.deps.druk(orderId, stan, klucz)
     return blad ? { krok, wynik: 'BLAD', opis: blad } : { krok, wynik: 'WYKONANY', opis: 'etykieta wysłana do druku' }
   }
   const { zlecZPanelu } = await import('@/lib/druk/panel')
-  await zlecZPanelu(db, { userId: `automat:${k.regulaId}`, nazwa: `reguła ${k.regulaNazwa}`.slice(0, 60) }, { typ: 'etykieta', ids: [orderId], stationId: stan, klucz }, { now: k.now })
-  return { krok, wynik: 'WYKONANY', opis: 'etykieta wysłana do druku' }
+  const z = await zlecZPanelu(db, { userId: `automat:${k.regulaId}`, nazwa: `reguła ${k.regulaNazwa}`.slice(0, 60) }, { typ: 'etykieta', ids: [orderId], stationId: stan, klucz }, { now: k.now })
+  if (z.zlecenie.status === 'BLAD' || z.zlecenie.status === 'WYGASLO') return { krok, wynik: 'BLAD', opis: z.zlecenie.komunikat ?? 'Poprzednie zlecenie druku nie powiodło się; sprawdź wydruk przed ponowieniem.' }
+  return { krok, wynik: 'WYKONANY', opis: z.istnialo ? 'zlecenie druku już istnieje' : 'etykieta wysłana do druku' }
 }
 
 async function wystawFakture(db: Db, orderId: string, k: KontekstWykonania): Promise<WynikKroku> {

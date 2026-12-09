@@ -5,6 +5,7 @@
 import { revalidatePath } from 'next/cache'
 import { czyOdbiorOsobisty } from '@/lib/druk/etykieta-odbioru'
 import { zlecZPanelu } from '@/lib/druk/panel'
+import { kluczAutomatycznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { BladDruku } from '@/lib/druk/zlecenia'
 import { powodBrakuAsystentaAdresu, propozycjaPodzialu, zatwierdzPodzial, type PropozycjaWidok } from '@/lib/klienci/adres-ai'
 import { BladPoprawki, daneDoPoprawki, poprawDostawe, poprawkaZFormularza, type PoprawkaDostawy } from '@/lib/klienci/poprawka'
@@ -157,7 +158,7 @@ export async function utworzPrzesylkeAkcja(orderId: string, gabaryt: string | nu
   if (w.info) info += ` ${w.info}`
   if (stanowisko && ID_RE.test(stanowisko) && w.przesylka.labelCiphertext) {
     try {
-      const z = await zlecZPanelu(ctx.db, { userId: ctx.user.id, nazwa: ctx.user.name }, { typ: 'etykieta', ids: [id], stationId: stanowisko, klucz: `etykieta-${w.przesylka.id}-auto` })
+      const z = await zlecZPanelu(ctx.db, { userId: ctx.user.id, nazwa: ctx.user.name }, { typ: 'etykieta', ids: [id], stationId: stanowisko, klucz: kluczAutomatycznejEtykiety(w.przesylka.id) })
       druk = { id: z.zlecenie.id, stanowisko: z.zlecenie.cel } // komputer z drukarką i drukarka
     } catch (e) {
       if (e instanceof BladDruku) info += ` Druk: ${e.message}`
