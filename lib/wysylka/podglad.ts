@@ -22,6 +22,8 @@ import { DPD_PICKUP } from './dpd'
 import { problemKraju } from './kraj'
 import { problemUbezpieczeniaPobrania } from './zlecenie'
 import { obiekt } from '../pomocniki/json'
+import { profilePaczki } from './profile-paczki-baza'
+import { miesciSieWLimicie } from './profil-paczki'
 
 type Db = PrismaClient
 
@@ -160,8 +162,30 @@ export async function prepareForOrder(
   const regula = await regulaPrzesylki(db, z)
   if (regula.powod !== null) return nieDotyczy(regula.powod)
 
-  const wybrany = await wybierzGabaryt(db, z, gabaryt)
-  const waga = wagaZeSkladu(z.pozycje)
+  const profilId = gabaryt?.startsWith('profil_') ? gabaryt.slice('profil_'.length) : null
+  const profil = profilId ? (await profilePaczki(db)).find((p) => p.id === profilId) : null
+  if (profilId && !profil) throw new BladPrzesylki('Profil paczki nie istnieje albo jest niepoprawny.')
+  if (profil && !regula.adapterKey.startsWith('allegro.wysylam') && !regula.adapterKey.startsWith('inpost.shipx')) throw new BladPrzesylki('Profil paczki nie jest obsługiwany przez ten moduł wysyłki.')
+  if (profil && regula.adapterKey.startsWith('inpost.shipx')) {
+    const metoda = (z.metodaDostawy ?? '').toLocaleLowerCase('pl-PL')
+    const paczkomat = metoda.includes('paczkomat')
+    const kurier = metoda.includes('kurier')
+    if (!metoda.includes('inpost') || paczkomat === kurier || (z.carrier === 'PACZKOMATY' ? !paczkomat : z.carrier === 'INPOST_KURIER' ? !kurier : true)) throw new BladPrzesylki('Metoda dostawy zamówienia nie potwierdza jednoznacznie usługi InPost.')
+  }
+  let gabarytProfilu: Gabaryt | null = null
+  if (profil && z.carrier === 'ALLEGRO') gabarytProfilu = 'ALLEGRO_A'
+  if (profil && z.carrier === 'INPOST_KURIER') gabarytProfilu = 'INPOST_KURIER'
+  if (profil && z.carrier === 'PACZKOMATY') {
+    const limity = [
+      { kod: 'INPOST_A' as const, length: 64, width: 38, height: 8 },
+      { kod: 'INPOST_B' as const, length: 64, width: 38, height: 19 },
+      { kod: 'INPOST_C' as const, length: 64, width: 38, height: 41 },
+    ]
+    gabarytProfilu = limity.find((limit) => miesciSieWLimicie(profil, limit))?.kod ?? null
+  }
+  if (profil && !gabarytProfilu) throw new BladPrzesylki('Paczka nie mieści się w dostępnych gabarytach lub moduł nie obsługuje tego przewoźnika.')
+  const wybrany = await wybierzGabaryt(db, z, profil ? gabarytProfilu : gabaryt)
+  const waga = profil ? { gramy: profil.weightG, pelna: true } : wagaZeSkladu(z.pozycje)
   const podzielone = o.parentOrderId !== null || (await db.order.count({ where: { parentOrderId: orderId } })) > 0
   // runda 2 (wariant 2): pieniądze rodziny są na zamówieniu głównym (kwota paczki dodatkowej 0,
   // stan płatności skopiowany przy utworzeniu). Gdy stan głównego się zmieni (np. przywrócenie po anulowaniu z „opłacone”),
@@ -197,6 +221,15 @@ export async function prepareForOrder(
     const punkt = await punktOdbioruZBazy(db, z.id)
     if (punkt.stan === 'JEST') parcel = licz(punkt.kod)
     else if (punkt.stan === 'NIEZNANY') parcel.problems = parcel.problems.map((p): ShipmentProblem => (jestBrakPunktu(p) ? { kod: 'punkt_przy_nadaniu', poziom: 'INFO', tekst: TEKST_PUNKTU[punkt.powod] } : p))
+  }
+  if (profil) {
+    parcel.profilPaczkiId = profil.id
+    parcel.sideXCm = profil.heightCm
+    parcel.sideYCm = profil.widthCm
+    parcel.sideZCm = profil.lengthCm
+    parcel.problems = parcel.problems.filter((p) => p.kod !== 'wymiary_domyslne').map((p) =>
+      ['nieoplacone', 'pobranie_z_metody', 'pobranie_limit_nieznany', 'pobranie_punkt', 'pobranie_kilka_paczek'].includes(p.kod) ? { ...p, poziom: 'BLAD' as const } : p,
+    )
   }
   // powód, dla którego kwoty paczki nie da się wyliczyć, dopisany do problemu „Nieznana kwota pobrania” adaptera
   if (paczki?.powod) for (const p of parcel.problems) if (p.kod === 'pobranie' && p.tekst.includes(POWOD_KWOTY.PODZIAL)) p.tekst = `${p.tekst.replace(/\.$/, '')} (${paczki.powod}).`

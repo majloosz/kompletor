@@ -19,6 +19,8 @@ import { formatDataGodzina } from '@/lib/wydruki/wspolne'
 import { FormularzPoEtykiecie } from './po-etykiecie'
 import { FormularzZmianyDoPrzodu } from './zmiana-do-przodu'
 import { CELE_DO_PRZODU, celeDoPrzodu } from '@/lib/praca/status-sciezka'
+import { profilePaczki } from '@/lib/wysylka/profile-paczki-baza'
+import { FormularzProfiluPaczki } from './profil-paczki'
 
 export const metadata = { title: 'Przewoźnicy' }
 
@@ -38,6 +40,7 @@ export default async function Przewoznicy() {
     doDomkniecia(ctx.db),
     celeDoPrzodu(ctx.db),
   ])
+  const profile = await profilePaczki(ctx.db)
   // konta do wyboru w regule, dla modułów, których przewoźnik ma więcej niż jedno konto
   const kontaModulow: Record<string, { wartosc: string; etykieta: string }[]> = {}
   for (const k of konta) {
@@ -61,6 +64,7 @@ export default async function Przewoznicy() {
           </>
         }
       />
+      <FormularzProfiluPaczki profil={profile.find((p) => p.id === 'mala') ?? null} />
       <FormularzPrzewoznikow
         odbiory={odbiory.map((s) => ({ carrier: s.carrier, nazwa: CARRIER_SHORT[s.carrier], opis: CARRIER_LABEL[s.carrier], weekdays: s.weekdays, od: formatHm(s.pickupMinute), wyslemy: formatHm(s.promiseUntilMinute), active: s.active, example: !!s.example }))}
         reguly={reguly}

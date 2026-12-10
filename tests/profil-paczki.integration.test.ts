@@ -1,0 +1,64 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { PII_SENTINELS } from '@/lib/adaptery/suita-kontraktowa'
+import type { OrderRecipient } from '@/lib/adaptery/kontrakt'
+import { rekordZOdbiorcy } from '@/lib/klienci/rekord'
+import { zapiszRekordKlienta } from '@/lib/klienci/zapis'
+import { ingestOrder } from '@/lib/rdzen/zamowienia'
+import { bramkaNadania, utworzPrzesylke } from '@/lib/wysylka/nadanie'
+import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
+import { testDb, truncateAll } from './db'
+import { INPOST_ORG, INPOST_SANDBOX, INPOST_TOKEN, inpostAtrapa } from './inpost-atrapa'
+import { order, product, seedBase, T0 } from './rdzen-fixtures'
+
+const db = testDb()
+const env = { EKRANY_PRACA: '1', CUSTOMER_DATA_KEYS: `1:${'3'.repeat(64)}`, CUSTOMER_LOOKUP_KEY: 'c'.repeat(64), INPOST_TOKEN }
+const odbiorca: OrderRecipient = {
+  dostawa: { imieNazwisko: PII_SENTINELS[0]!, firma: null, ulica: PII_SENTINELS[3]!, numerDomu: '1', numerLokalu: null, kodPocztowy: '00-001', miasto: 'Testowo', kraj: 'PL', telefon: PII_SENTINELS[2]!, email: PII_SENTINELS[1]! },
+  punktOdbioru: { kod: 'POZ08M', nazwa: null }, faktura: null, problemy: [],
+}
+
+afterAll(async () => { await db.$disconnect() })
+beforeEach(async () => {
+  await truncateAll(db)
+  await seedBase(db)
+  await db.carrierRule.updateMany({ where: { carrier: 'PACZKOMATY' }, data: { shippingModule: 'INPOST_SHIPX', adapterKey: 'inpost.shipx.zapis.v1', config: { baseUrl: INPOST_SANDBOX, organizationId: INPOST_ORG, zapisWlaczony: true } } })
+  await db.channelConfig.updateMany({ where: { channel: 'WOO', channelAccountId: 'sd' }, data: { statusMode: 'PRACA' } })
+  await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: '25×25×8 cm', lengthCm: 25, widthCm: 25, heightCm: 8, weightG: 600 }], 'u')
+})
+
+async function zamowienie(metoda: string) {
+  const pid = await product(db, 'PROFIL-25', 50)
+  const r = await ingestOrder(db, order([{ productId: pid, qty: 1, unitPriceGross: 30 }], { deliveryMethod: metoda, paymentState: 'PAID' }), { now: T0 })
+  await zapiszRekordKlienta(db, r.orderId!, rekordZOdbiorcy(odbiorca), { source: 'RECZNE', fetchedAt: T0, env })
+  return r.orderId!
+}
+
+describe('profil paczki i nadanie ShipX według KOMP-9', () => {
+  it('pokazuje zapisany przycisk i przekazuje wymiary oraz wagę atrapie', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    const shipx = inpostAtrapa()
+    const deps = { fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true } }
+    expect((await bramkaNadania(db, id, deps))?.gabaryty).toContainEqual({ kod: 'profil_mala', nazwa: '25×25×8 cm' })
+    const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, deps)
+    expect(w.wynik).toBe('UTWORZONA')
+    expect(shipx.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ service: 'inpost_locker_standard', parcels: [{ template: 'small', dimensions: { length: 250, width: 250, height: 80, unit: 'mm' }, weight: { amount: 0.6, unit: 'kg' } }], custom_attributes: { target_point: 'POZ08M' } })
+  })
+  it('odmawia, gdy profil zmienił się w czasie przygotowania nadania', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    const shipx = inpostAtrapa()
+    const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, {
+      fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true },
+      poOdczycieOdbiorcy: async () => { await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: '25×25×8 cm', lengthCm: 25, widthCm: 25, heightCm: 8, weightG: 900 }], 'u') },
+    })
+    expect(w.wynik).toBe('ODMOWA')
+    expect(shipx.calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+  it('odmawia przekroczonego rozmiaru bez żądania do przewoźnika', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: '70×50×50 cm', lengthCm: 70, widthCm: 50, heightCm: 50, weightG: 600 }], 'u')
+    const shipx = inpostAtrapa()
+    const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, { fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true } })
+    expect(w).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringMatching(/nie mieści/) })
+    expect(shipx.calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+})

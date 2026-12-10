@@ -32,6 +32,7 @@ import { AllegroWriter, type AllegroWriteResult, bledyPolAllegro, KOD_BLEDU_PRZE
 import { LIMITY_POL_MAX, LIMITY_POL_RE, opisOdmowyPolAllegro } from '../wysylka/allegro-pola'
 import { KOD_ZALEGLOSCI_RE } from '../wysylka/kurier-regula'
 import { buildCreateCommandPayload } from '../wysylka/zlecenie-allegro'
+import { sprawdzPropozycjeProfilu } from '../wysylka/allegro-profil'
 import { type AllegroDeliveryOption, dopasujWymiaryDoLimitu, parseDeliveryOptions } from '../wysylka/allegro'
 import { telefonBezPrefiksu, telefonZPrefiksem } from '../wysylka/telefon'
 import { asOutcome, sleep, writeWithToken } from './allegro-zapis'
@@ -748,8 +749,16 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       const pr = await this.call<unknown>(`/shipment-management/delivery-proposals/${order}`, ZAKRES)
       if (pr.status === 404) return { kind: 'TRWALY', reference, message: `${what}: Allegro nie ma propozycji dostawy dla tego zamówienia (inna metoda dostawy niż Wysyłam z Allegro?)` }
       if (pr.status < 200 || pr.status >= 300) return { kind: 'TRWALY', reference, message: `${what}: propozycja dostawy HTTP ${pr.status}` }
+      if (req.parcel.profilPaczkiId) {
+        const blad = sprawdzPropozycjeProfilu(pr.body, req.parcel, { orderId: order, metoda: req.metodaDostawy ?? null, kraj: req.recipient.kraj, punkt: req.punktOdbioru ?? null, waluta: req.waluta ?? null })
+        if (blad) return { kind: 'TRWALY', reference, message: `${what}: ${blad}` }
+      }
       const suggested = obj(obj(pr.body)['suggestedInput'])
-      const tel = telefonyAllegro({ ...suggested, receiver: odbiorcaAllegro(obj(suggested['receiver']), req.recipient) })
+      const proposedReceiver = obj(suggested['receiver'])
+      const emailZamowienia = typeof proposedReceiver['email'] === 'string' ? proposedReceiver['email'].trim() : ''
+      if (req.parcel.profilPaczkiId && !emailZamowienia) return { kind: 'TRWALY', reference, message: `${what}: Brak adresu e-mail kupującego potrzebnego do wyboru usługi z zamówienia.` }
+      const recipient = req.parcel.profilPaczkiId ? { ...req.recipient, email: emailZamowienia } : req.recipient
+      const tel = telefonyAllegro({ ...suggested, receiver: odbiorcaAllegro(proposedReceiver, recipient) })
       if ('blad' in tel) return { kind: 'TRWALY', reference, message: `${what}: ${tel.blad}` }
       const input = tel.input
       // wartości odbiorcy i nadawcy z tego żądania: maskowane w treści błędu Allegro, zanim trafi do komunikatu

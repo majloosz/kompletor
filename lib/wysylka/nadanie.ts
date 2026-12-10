@@ -22,7 +22,8 @@ import { statusyKuriera } from './status-kuriera'
 import type { Carrier, OrderStatus, Prisma, PrismaClient, Shipment, ShipmentState, ShippingModule } from '@prisma/client'
 import { appModeOf } from '@/lib/organizacje'
 import { defaultRegistry } from '../adaptery/domyslne'
-import { AdapterError, hasPickupApplicability, hasReferenceFinder, hasShipmentCanceller, hasShipmentCreator, type ChannelAdapter, type LabelFormat, type PotwierdzenieRecznego, type ShipmentCreator, type WriteOutcome } from '../adaptery/kontrakt'
+import { AdapterError, hasOrderFeed, hasPickupApplicability, hasReferenceFinder, hasShipmentCanceller, hasShipmentCreator, type ChannelAdapter, type LabelFormat, type PotwierdzenieRecznego, type ShipmentCreator, type WriteOutcome } from '../adaptery/kontrakt'
+import { createAccountAdapter } from '../adaptery/konta'
 import { AdapterConfigError, deriveReference, type AdapterRegistry } from '../adaptery/rejestr'
 import { executeWrite } from '../adaptery/zapis'
 import { organizationIdOf } from '../db'
@@ -46,9 +47,9 @@ import type { FetchLike } from '../zrodla/http'
 import { enqueue } from '../worker/kolejka'
 import { adapterPrzewoznika, kluczReguly, kontoReguly, type RegulaNadania } from './adapter-przewoznika'
 import { automatyWysylki } from './automaty'
-import { createWysylamAdapter, WYSYLAM_KEY_RE } from './allegro-konto'
+import { createWysylamAdapter, wysylamAccount, WYSYLAM_KEY_RE } from './allegro-konto'
 import { paczkaDodatkowej, STATUSY_DODATKOWEJ, walidujDodatkowa } from './dodatkowa'
-import { powodNieDotyczy, przesylkaDoNadania } from './podglad'
+import { BladPrzesylki, powodNieDotyczy, przesylkaDoNadania } from './podglad'
 import { propozycjaPodjazduFirmy } from './podjazd'
 import { linkSledzeniaPanelu } from './link-sledzenia'
 import { poUtworzeniuEtykiety } from './po-etykiecie'
@@ -57,6 +58,9 @@ import { odciskReferencji } from './zlecenie-orlenpaczka'
 import { odciskGls } from './gls'
 import { konfiguracjaZKontem } from './ustawienia-konta'
 import { problemTelefonu } from './telefon'
+import { profilePaczki } from './profile-paczki-baza'
+import { odczytajProfile } from './profil-paczki'
+import { obiekt } from '../pomocniki/json'
 import { CARRIER_LABEL, numerDoPokazaniaPelny } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
 
@@ -147,7 +151,7 @@ export interface BramkaNadania {
   powod: string | null
   /** Przesyłka w ogóle nie dotyczy zamówienia (blok przycisków znika). */
   nieDotyczy: boolean
-  gabaryty: { kod: Gabaryt; nazwa: string }[]
+  gabaryty: { kod: string; nazwa: string }[]
   carrier: Carrier | null
   regula: (RegulaNadania & { adapterKey: string }) | null
   /** Nazwa przewoźnika z manifestu adaptera (do przycisku). */
@@ -226,7 +230,7 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
   organizationIdOf(db)
   const [z] = await wczytajZamowienia(db, [orderId])
   if (!z) return null
-  const gabaryty = gabarytyDla(z.carrier).map((kod) => ({ kod, nazwa: GABARYTY[kod] }))
+  const gabaryty: { kod: string; nazwa: string }[] = gabarytyDla(z.carrier).map((kod) => ({ kod, nazwa: GABARYTY[kod] }))
   const wynik = (powod: string | null, extra: Partial<BramkaNadania> = {}): BramkaNadania => ({ powod, nieDotyczy: false, gabaryty, carrier: z.carrier, regula: null, modul: null, ...extra })
   const nd = powodNieDotyczy({ status: z.status, carrier: z.carrier, tylkoBezStanu: z.tylkoBezStanu, liczbaPozycji: z.pozycje.length })
   if (nd) return wynik(nd, { nieDotyczy: true })
@@ -234,6 +238,9 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
   if (!regula) return wynik(powod)
   const key = kluczReguly(regula)
   if (!key) return wynik('Reguła przewoźnika nie ma modułu wysyłki: ustaw moduł w Ustawienia → Wysyłka i druk → Przewoźnicy.')
+  if (WYSYLAM_KEY_RE.test(key) || key.startsWith('inpost.shipx')) {
+    for (const profil of await profilePaczki(db)) gabaryty.push({ kod: `profil_${profil.id}`, nazwa: profil.nazwa })
+  }
   const def = (deps.registry ?? defaultRegistry()).get(key)
   const modul = def?.manifest.displayName ?? key
   const zRegula = (p: string | null) => wynik(p, { regula: { ...regula, adapterKey: key }, modul })
@@ -339,7 +346,7 @@ export function potwierdzoneZgodnieZTekstem(problemy: readonly { kod: string; te
 export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNadania = {}): Promise<WynikNadania> {
   const organizationId = organizationIdOf(db)
   // sposób wysyłki odczytany PRZED bramką: rezerwacja pod blokadą porównuje go ze świeżym
-  const o = await db.order.findUnique({ where: { id: z.orderId }, select: { id: true, packageNo: true, externalId: true, channelNumber: true, carrier: true, shippingModule: true, flags: true, paymentState: true, parentOrderId: true } })
+  const o = await db.order.findUnique({ where: { id: z.orderId }, select: { id: true, packageNo: true, externalId: true, channelNumber: true, carrier: true, shippingModule: true, flags: true, paymentState: true, paymentMethod: true, currency: true, totalGross: true, channelAccountId: true, parentOrderId: true, deliveryMethod: true } })
   if (!o) return { wynik: 'ODMOWA', powod: 'Nie ma takiego zamówienia.' }
   // pozycje odczytane PRZED parametrami przesyłki: rezerwacja pod blokadą porównuje je ze świeżymi (zmiana pozycji na karcie)
   const pozycjePrzed = await podpisPozycji(db, o.id)
@@ -367,8 +374,26 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   // odbiorca z bazy, a rekord zmienił się w trakcie odczytu = poprawka w toku (z kanału rekord zapisał sam odczyt)
   const wersjaOdbiorcy = await wersjaKlienta(db, o.id)
   if (odb.zrodlo === 'BAZA' && wersjaOdbiorcy !== wersjaPrzed) return { wynik: 'ODMOWA', powod: ZMIANA_ODBIORCY }
-  const p = await przesylkaDoNadania(db, o.id, z.gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient)
+  let p: Awaited<ReturnType<typeof przesylkaDoNadania>>
+  try {
+    p = await przesylkaDoNadania(db, o.id, z.gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient)
+  } catch (e) {
+    if (e instanceof BladPrzesylki) return { wynik: 'ODMOWA', powod: e.message }
+    throw e
+  }
   if (p.wynik !== 'przygotowane') return { wynik: 'ODMOWA', powod: p.powod }
+  if (p.parcel.profilPaczkiId && WYSYLAM_KEY_RE.test(b.regula.adapterKey)) {
+    if (!o.channelAccountId || o.parentOrderId) return { wynik: 'ODMOWA', powod: 'Profil wymaga konta Allegro zamówienia i jednej paczki.' }
+    try {
+      const konto = await wysylamAccount(db, o.channelAccountId)
+      const kanal = await createAccountAdapter(db, registry, konto, zrodloSekretow(deps), { fetch: deps.fetch, now: deps.now, http: deps.http })
+      if (!hasOrderFeed(kanal)) return { wynik: 'ODMOWA', powod: 'Nie można potwierdzić zamówienia w Allegro.' }
+      const aktualne = await kanal.getOrder(o.externalId)
+      if (!aktualne || aktualne.deliveryMethod !== o.deliveryMethod || aktualne.paymentState !== o.paymentState || aktualne.paymentMethod !== o.paymentMethod || aktualne.currency !== o.currency || aktualne.totalGross !== Number(o.totalGross)) return { wynik: 'ODMOWA', powod: 'Dane dostawy lub płatności różnią się od aktualnego zamówienia Allegro.' }
+    } catch {
+      return { wynik: 'ODMOWA', powod: 'Nie udało się potwierdzić zamówienia na koncie Allegro.' }
+    }
+  }
   await deps.poOdczycieOdbiorcy?.()
   // problemy INFO (np. waga domyślna z ustawień przewoźnika firmy) są zgodą firmy daną raz w ustawieniach,
   // więc idą do adaptera jako potwierdzone; człowiek potwierdza tylko ostrzeżenia
@@ -396,8 +421,14 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     if ((await wersjaKlienta(tx, o.id)) !== wersjaOdbiorcy) return { zmiana: true as const }
     // zmiana sposobu wysyłki (lib/wysylka/zmiana-sposobu.ts, ta sama blokada przesyłki) po bramce, także
     // bez zmiany danych odbiorcy (odbiór osobisty, Wysyłam z Allegro, inny moduł): bramka liczyła starego przewoźnika
-    const swiezy = await tx.order.findUnique({ where: { id: o.id }, select: { carrier: true, shippingModule: true, flags: true } })
-    if (!swiezy || swiezy.carrier !== b.carrier || sposobWysylki(swiezy) !== sposobWysylki(o)) return { zmianaSposobu: true as const }
+    const swiezy = await tx.order.findUnique({ where: { id: o.id }, select: { carrier: true, shippingModule: true, flags: true, deliveryMethod: true, paymentMethod: true, currency: true } })
+    if (!swiezy || swiezy.carrier !== b.carrier || sposobWysylki(swiezy) !== sposobWysylki(o) || (p.parcel.profilPaczkiId && swiezy.deliveryMethod !== o.deliveryMethod)) return { zmianaSposobu: true as const }
+    if (p.parcel.profilPaczkiId && (swiezy.paymentMethod !== o.paymentMethod || swiezy.currency !== o.currency)) return { zmianaPlatnosci: true as const }
+    if (p.parcel.profilPaczkiId) {
+      const rows = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`SELECT settings FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
+      const aktualny = odczytajProfile(obiekt(rows[0]?.settings)['profilePaczek']).find((profil) => profil.id === p.parcel.profilPaczkiId)
+      if (!aktualny || aktualny.lengthCm !== p.parcel.sideZCm || aktualny.widthCm !== p.parcel.sideYCm || aktualny.heightCm !== p.parcel.sideXCm || aktualny.weightG !== Math.round((p.parcel.weightKg ?? 0) * 1000)) return { zmianaSposobu: true as const }
+    }
     // zmiana pozycji (lib/rdzen/edycja.ts, ta sama blokada przesyłki) po odczycie: kwota pobrania i zawartość są sprzed niej
     if ((await podpisPozycji(tx, o.id)) !== pozycjePrzed) return { zmianaPozycji: true as const }
     // zmiana płatności na karcie (pobranie, lib/karta/pobranie.ts, ta sama blokada przesyłki) po odczycie: kwota pobrania jest sprzed niej
@@ -460,7 +491,7 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   const waluta = p.parcel.codAmount !== null ? await walutaZamowieniaPoId(db, o.id) : null
   const numerEtykiety = await numerNaEtykiete(db, o)
   const out = await executeWrite(adapter, s.reference, () =>
-    adapter.createShipment({ parcel: p.parcel, carrier: b.carrier!, recipient: odb.recipient!, potwierdzoneOstrzezenia: potwierdzone, orderExternalId: o.externalId, orderNumber: numerEtykiety, ponowienie, podjazd, ...(waluta ? { waluta } : {}) }, s.reference),
+    adapter.createShipment({ parcel: p.parcel, carrier: b.carrier!, recipient: odb.recipient!, metodaDostawy: o.deliveryMethod, punktOdbioru: odb.punktOdbioru?.kod ?? null, potwierdzoneOstrzezenia: potwierdzone, orderExternalId: o.externalId, orderNumber: numerEtykiety, ponowienie, podjazd, ...(waluta ? { waluta } : {}) }, s.reference),
   )
   return zapiszWynik(db, s, adapter, out, { userId: z.userId, deps })
 }
