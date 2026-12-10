@@ -62,6 +62,10 @@ export default async function Zamowienie({ params, searchParams }: Props) {
   const d = await daneKarty(ctx.db, id, { userId: ctx.user.id, uprawnienia: ctx.permissions }, { tylkoLudzie })
   if (!d) notFound()
   const { o } = d
+  const rezerwacjaFakturowni = await ctx.db.fakturowniaRezerwacja.findFirst({
+    where: { orderId: o.id, stan: 'AKTYWNA' }, select: { providerAccountKey: true },
+  })
+  const etapFakturowni = await ctx.db.fakturowniaDokument.findFirst({ where: { orderId: o.id, packageNo: o.packageNo }, select: { state: true } })
   const flags = flagsOf(o)
   // status firmy w nagłówku (firma bez statusów własnych = nazwa rdzenia)
   const sf = await statusyFirmy(ctx.db)
@@ -144,6 +148,14 @@ export default async function Zamowienie({ params, searchParams }: Props) {
           </Baner>
         )}
         {d.cien && <Baner ton="info">{d.cien}</Baner>}
+        {etapFakturowni?.state === 'OCZEKUJE_NA_WZ' && (
+          <p className="small muted">Generowanie dokumentu: oczekuje na potwierdzenie WZ w Fakturowni.</p>
+        )}
+        {rezerwacjaFakturowni && !rezerwacjaFakturowni.providerAccountKey && (
+          <Baner ton="uwaga" tytul="Generowanie dokumentu wstrzymane.">
+            Rezerwacja powstała bez zapisanej tożsamości konta Fakturowni. Nie można jej bezpiecznie powiązać z dokumentem sprzedaży.
+          </Baner>
+        )}
         {o.status === 'DO_WYJASNIENIA' && (
           <Baner ton="uwaga" tytul="Do wyjaśnienia.">
             {flags.doWyjasnienia ?? 'System nie rozstrzygnął zamówienia sam.'}

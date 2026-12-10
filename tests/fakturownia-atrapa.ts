@@ -36,6 +36,13 @@ export class AtrapaFakturowni {
     const q = u.searchParams
     if (metoda === 'GET' && p === '/products.json') return this.odp(this.strona(this.towary, q))
     if (metoda === 'GET' && p === '/warehouse_documents.json') return this.odp(this.strona(this.dokumenty, q))
+    if (metoda === 'GET' && p === '/warehouse_actions.json') {
+      const rows = this.dokumenty.flatMap((d) => Array.isArray(d['warehouse_actions'])
+        ? d['warehouse_actions'].map((a: Dok, i: number) => ({ ...a, id: Number(d['id']) * 1000 + i + 1, warehouse_document_id: d['id'] }))
+        : [])
+      const id = q.get('warehouse_document_id')
+      return this.odp(this.strona(id ? rows.filter((a) => String(a.warehouse_document_id) === id) : rows, q))
+    }
     let m = p.match(/^\/warehouse_documents\/(\d+)\.json$/)
     if (m) {
       const i = this.dokumenty.findIndex((d) => String(d['id']) === m![1])

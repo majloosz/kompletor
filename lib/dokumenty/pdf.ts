@@ -4,6 +4,8 @@
 // Program wFirma (`invoices/download`), Fakturownia (`invoices/<id>.pdf`) i „KSeF bezpośrednio” (nasz generator: faktura przyjęta w KSeF albo wystawiona
 // poza KSeF dla osoby prywatnej); inny program dopisze się tu przez zdolność `pdf` dostawcy.
 import { FakturowniaAdapter } from '../adaptery/fakturownia'
+import { kluczKontaFakturowni } from '../fakturownia/klient'
+import { odczytajWskazanyDokument } from '../fakturownia/faktury'
 import { FAKTUROWNIA_KEY, SEKRETY_FAKTUROWNI } from '../fakturownia/ustawienia'
 import type { PrismaClient } from '@prisma/client'
 import { PODGLAD_AUDIT } from '../klienci/odczyt'
@@ -37,7 +39,7 @@ export async function wystawionaFaktura(db: PrismaClient, orderId: string, packa
   const o = await db.order.findUnique({ where: { id: orderId }, select: { id: true, packageNo: true } })
   if (!o) return null
   const gdzie = attemptId ? { id: attemptId, wfirmaDocId: { not: null } } : docId ? { wfirmaDocId: docId } : { packageNo: packageNo ?? o.packageNo, wfirmaDocId: { not: null } }
-  const proby = await db.invoiceAttempt.findMany({ where: { orderId, state: 'ISSUED', ...gdzie }, orderBy: { attemptNo: 'desc' }, take: docId && !attemptId ? 2 : 1, select: { wfirmaDocId: true, number: true, idExternal: true, program: true } })
+  const proby = await db.invoiceAttempt.findMany({ where: { orderId, state: 'ISSUED', ...gdzie }, orderBy: { attemptNo: 'desc' }, take: docId && !attemptId ? 2 : 1, select: { id: true, packageNo: true, wfirmaDocId: true, number: true, idExternal: true, program: true, payload: true } })
   // Starszy plan poczty wskazuje tylko identyfikator z programu; nie zgadujemy przy kolizji.
   if (proby.length > 1) return null
   return proby[0] ?? null
@@ -80,9 +82,23 @@ export async function pdfFakturyZamowienia(db: PrismaClient, orderId: string, de
   if (f.program === FAKTUROWNIA_KEY) {
     const k = await resolveSecrets(db, SEKRETY_FAKTUROWNI, { ...deps.secrets, envFallback: false })
     if (!SEKRETY_FAKTUROWNI.every((n) => k[n])) throw new BladPdfFaktury('Brak subdomeny albo tokenu Fakturowni w konfiguracji firmy', 409)
+    const przypadek = await db.fakturowniaDokument.findFirst({ where: { orderId, packageNo: f.packageNo } })
+    const adapter = new FakturowniaAdapter({ secrets: k, fetch: deps.fetch ?? fetch })
     try {
-      pdf = await new FakturowniaAdapter({ secrets: k, fetch: deps.fetch ?? fetch }).getInvoicePdf(f.wfirmaDocId)
+      if (przypadek) {
+        const payload = f.payload
+        const migawka = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload['fakturownia'] : null
+        if (przypadek.state !== 'UZGODNIONY' || przypadek.identityMethod !== 'OID' || przypadek.invoiceAttemptId !== f.id ||
+            przypadek.expectedOid !== f.idExternal || przypadek.saleId !== f.wfirmaDocId || !przypadek.wzId ||
+            przypadek.providerAccountKey !== kluczKontaFakturowni(adapter.api) || !migawka || typeof migawka !== 'object' || Array.isArray(migawka)) {
+          throw new BladPdfFaktury('Brak potwierdzonej tożsamości dokumentu Fakturowni tej paczki', 409)
+        }
+        const dokument = await odczytajWskazanyDokument(adapter.api, f.wfirmaDocId, f.idExternal, migawka, przypadek.wzId)
+        if (!dokument) throw new BladPdfFaktury('Nie potwierdzono dokumentu Fakturowni tej paczki', 409)
+      }
+      pdf = await adapter.getInvoicePdf(f.wfirmaDocId)
     } catch (e) {
+      if (e instanceof BladPdfFaktury) throw e
       throw new BladPdfFaktury(`Nie udało się pobrać PDF z Fakturowni: ${e instanceof Error ? e.message.slice(0, 200) : 'błąd'}`, 502)
     }
   } else {

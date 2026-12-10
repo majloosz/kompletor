@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { FindValidationError, type FakturyWfirma, type FoundInvoice, type IssueResult } from '../rdzen/rozchod'
 import type { KlientFakturowni } from './klient'
 import { ilosciZAkcji } from './rezerwacje'
+import { odczytajAkcjeWydania } from './uzgodnienie-wz'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY, identyfikatorFakturowni } from './ustawienia'
 
 type Dok = Record<string, unknown>
@@ -39,7 +40,7 @@ function pozycje(v: unknown) {
 }
 
 /** Migawka próby nie zawiera danych nabywcy. Starsze próby zapisywały tylko pozycje rdzenia, za mało do przejęcia dokumentu. */
-async function uzgodnij(api: KlientFakturowni, doc: Dok, id: number, oid: string, migawka: Dok): Promise<string> {
+async function uzgodnij(api: KlientFakturowni, doc: Dok, id: number, oid: string, migawka: Dok, wskazaneWz?: number): Promise<string> {
   const jest = pozycje(doc['positions'])
   const maByc = pozycje(migawka['positions'])
   const magazyn = identyfikatorFakturowni(migawka['warehouse_id'])
@@ -59,19 +60,31 @@ async function uzgodnij(api: KlientFakturowni, doc: Dok, id: number, oid: string
 
   const wzId = identyfikatorFakturowni(doc['warehouse_document_id'])
   if (bezStanu) {
-    if (wzId) throw new FindValidationError('Fakturownia: dokument bez towaru jest powiązany z WZ')
+    if (wzId || wskazaneWz !== undefined) throw new FindValidationError('Fakturownia: dokument bez towaru jest powiązany z WZ')
   } else {
-    if (!wzId) throw new FindValidationError('Fakturownia: brak potwierdzonego WZ dokumentu sprzedaży')
+    if (!wzId || (wskazaneWz !== undefined && wzId !== wskazaneWz)) throw new FindValidationError('Fakturownia: brak wskazanego WZ dokumentu sprzedaży')
     const wz = await api.odczyt<Dok>(`/warehouse_documents/${wzId}.json`)
     const linki = wz?.['invoice_ids']
-    const ilosci = ilosciZAkcji(wz?.['warehouse_actions'])
     if (!wz || identyfikatorFakturowni(wz['id']) !== wzId || wz['kind'] !== 'wz' || identyfikatorFakturowni(wz['warehouse_id']) !== magazyn ||
-        !Array.isArray(linki) || linki.length !== 1 || identyfikatorFakturowni(linki[0]) !== id ||
-        !ilosci || Object.keys(ilosci).length !== maByc.towary.size || [...maByc.towary].some(([towar, ile]) => Math.round((ilosci[towar] ?? 0) * 1000) !== ile)) {
+        !Array.isArray(linki) || linki.length !== 1 || identyfikatorFakturowni(linki[0]) !== id) {
+      throw new FindValidationError('Fakturownia: powiązane WZ nie potwierdza rozchodu towarów tej paczki')
+    }
+    const ilosci = ilosciZAkcji(await odczytajAkcjeWydania(api, wzId))
+    if (!ilosci || Object.keys(ilosci).length !== maByc.towary.size || [...maByc.towary].some(([towar, ile]) => Math.round((ilosci[towar] ?? 0) * 1000) !== ile)) {
       throw new FindValidationError('Fakturownia: powiązane WZ nie potwierdza rozchodu towarów tej paczki')
     }
   }
   return numer
+}
+
+export async function odczytajWskazanyDokument(api: KlientFakturowni, dokumentId: unknown, oid: string, migawka: Dok, wskazaneWz: unknown): Promise<{ docId: string; number: string } | null> {
+  const id = identyfikatorFakturowni(dokumentId)
+  const wzId = identyfikatorFakturowni(wskazaneWz)
+  if (!id || !wzId || !oid) throw new FindValidationError('Fakturownia: brak identyfikatora dokumentu lub wskazanego WZ')
+  const doc = await api.odczyt<Dok>(`/invoices/${id}.json`)
+  if (!doc) return null
+  const number = await uzgodnij(api, doc, id, oid, migawka, wzId)
+  return { docId: String(id), number }
 }
 
 /** Tor może czytać wynik rozpoczętej wcześniej próby. Bez trwałego nadania nie ma wywołania zapisu ani zwolnienia `res` przed sprzedażą. */

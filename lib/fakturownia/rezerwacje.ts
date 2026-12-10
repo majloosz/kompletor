@@ -3,7 +3,7 @@ import { organizationIdOf } from '../db'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { lockOrder } from '../rdzen/przejscia'
 import { alert, runTx, type Tx } from '../rdzen/stan'
-import { type KlientFakturowni } from './klient'
+import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
 import { FAKTUROWNIA_KEY, identyfikatorFakturowni, normalizujSku, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
 
 export const numerRezerwacji = (orderId: string) => `REZ/${orderId}`
@@ -125,6 +125,7 @@ export type WynikRezerwacji = 'UTWORZONA' | 'ZNALEZIONA' | 'JUZ_JEST' | 'BEZ_POZ
 export async function zarezerwuj(db: PrismaClient, api: KlientFakturowni, orderId: string, u: UstawieniaFakturowni, poKodzie: ReadonlyMap<string, number>, opts: { now?: Date } = {}): Promise<WynikRezerwacji> {
   if (!u.magazynId) throw new BladRezerwacji('Brak magazynu Fakturowni w ustawieniach', true)
   const magazyn = u.magazynId
+  const providerAccountKey = kluczKontaFakturowni(api)
   const where = { organizationId_orderId: { organizationId: organizationIdOf(db), orderId } }
   const pobierz = async (tx: Tx) => {
     const o = await lockOrder(tx, orderId)
@@ -134,6 +135,7 @@ export async function zarezerwuj(db: PrismaClient, api: KlientFakturowni, orderI
     return pozycjeDoRezerwacji(tx, orderId, u, poKodzie)
   }
   const przed = await runTx(db, async (tx) => ({ pozycje: await pobierz(tx), wiersz: await tx.fakturowniaRezerwacja.findUnique({ where }) }))
+  if (przed.wiersz?.providerAccountKey && przed.wiersz.providerAccountKey !== providerAccountKey) return 'WSTRZYMANA'
   if (przed.wiersz && przed.wiersz.stan !== 'TWORZENIE') return 'JUZ_JEST'
   if (!przed.pozycje) return 'WSTRZYMANA'
   const pozycje = przed.pozycje
@@ -151,10 +153,10 @@ export async function zarezerwuj(db: PrismaClient, api: KlientFakturowni, orderI
     const biezace = await pobierz(tx)
     if (!biezace || !takieSame(pozycje, biezace)) return false
     const wiersz = await tx.fakturowniaRezerwacja.findUnique({ where })
-    if (przed.wiersz ? wiersz?.stan !== 'TWORZENIE' || !takieSame(wiersz.pozycje as PozycjeRezerwacji, pozycje) : !!wiersz) return false
+    if (przed.wiersz ? wiersz?.stan !== 'TWORZENIE' || wiersz.providerAccountKey !== przed.wiersz.providerAccountKey || !takieSame(wiersz.pozycje as PozycjeRezerwacji, pozycje) : !!wiersz) return false
     if (!wiersz) {
       if (u.rezerwacjeOd && !await zapisNadalWlaczony(tx, where.organizationId_orderId.organizationId, u)) return false
-      await tx.fakturowniaRezerwacja.create({ data: { orderId, numer: numerRezerwacji(orderId), pozycje } })
+      await tx.fakturowniaRezerwacja.create({ data: { orderId, numer: numerRezerwacji(orderId), pozycje, providerAccountKey: znaleziony ? null : providerAccountKey } })
     }
     return true
   })
@@ -163,7 +165,7 @@ export async function zarezerwuj(db: PrismaClient, api: KlientFakturowni, orderI
   const odczytaneId = znaleziony ? idDokumentu(znaleziony) : await runTx(db, async (tx) => {
     const biezace = await pobierz(tx)
     const wiersz = await tx.fakturowniaRezerwacja.findUnique({ where })
-    if (!biezace || !takieSame(pozycje, biezace) || wiersz?.stan !== 'TWORZENIE') return null
+    if (!biezace || !takieSame(pozycje, biezace) || wiersz?.stan !== 'TWORZENIE' || wiersz.providerAccountKey !== providerAccountKey) return null
     if (u.rezerwacjeOd && !await zapisNadalWlaczony(tx, where.organizationId_orderId.organizationId, u)) return null
     // Tylko właściciel świeżo zapisanego TWORZENIE może wysłać POST. Po awarii każdy przebieg wyłącznie czyta.
     const now = opts.now ?? new Date()
@@ -188,7 +190,7 @@ export async function zarezerwuj(db: PrismaClient, api: KlientFakturowni, orderI
   return runTx(db, async (tx) => {
     const biezace = await pobierz(tx)
     if (!biezace || !takieSame(pozycje, biezace)) return 'WSTRZYMANA'
-    const r = await tx.fakturowniaRezerwacja.updateMany({ where: { orderId, stan: 'TWORZENIE' }, data: { docId: odczytaneId, stan: 'AKTYWNA', lastError: null } })
+    const r = await tx.fakturowniaRezerwacja.updateMany({ where: { orderId, stan: 'TWORZENIE', providerAccountKey: przed.wiersz?.providerAccountKey ?? (znaleziony ? null : providerAccountKey) }, data: { docId: odczytaneId, stan: 'AKTYWNA', lastError: null } })
     return r.count ? znaleziony ? 'ZNALEZIONA' : 'UTWORZONA' : 'WSTRZYMANA'
   })
 }
@@ -201,6 +203,7 @@ export async function zwolnij(db: PrismaClient, api: KlientFakturowni, orderId: 
   const where = { organizationId_orderId: { organizationId: organizationIdOf(db), orderId } }
   const w = await db.fakturowniaRezerwacja.findUnique({ where })
   if (!w) return 'BRAK'
+  if (w.providerAccountKey && w.providerAccountKey !== kluczKontaFakturowni(api)) return 'WSTRZYMANA'
   if (w.stan === 'ZWOLNIONA') return 'JUZ_ZWOLNIONA'
   if (u.suchyPrzebieg) return 'SUCHY'
   if (w.stan === 'BLAD') return 'WSTRZYMANA'

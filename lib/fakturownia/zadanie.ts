@@ -12,6 +12,7 @@ import { resolveUnknownInvoices } from '../rdzen/rozchod'
 import { resolveSecrets, type SecretSource } from '../sekrety'
 import type { FetchLike } from '../zrodla/http'
 import { FakturyFakturowni } from './faktury'
+import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
 import { KlientFakturowni } from './klient'
 import { BladRezerwacji, oznaczBladRezerwacji, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
@@ -24,7 +25,7 @@ export interface WynikPrzebiegu {
   katalog?: Pick<WynikKatalogu, 'zapisane' | 'suchy'> & { zmian: { stany: number; ceny: number }; pominiete: number }
   rezerwacje?: Record<string, number>
   zwolnienia?: Record<string, number>
-  dokumenty?: { wystawione: 0; blokada: string; odzyskane?: number }
+  dokumenty?: { wystawione: 0; blokada: string; odzyskane?: number; oczekujace?: number }
   bledy: string[]
 }
 
@@ -127,6 +128,25 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
   }
 
   if (u.dokumenty || proby) wynik.dokumenty = { wystawione: 0, blokada: FAKTUROWNIA_BRAK_NADANIA }
+  if (u.dokumenty && !u.suchyPrzebieg && wynik.dokumenty) {
+    const magazynId = u.magazynId
+    const paczki = await db.fakturowniaRezerwacja.findMany({
+      where: { stan: 'AKTYWNA', providerAccountKey: { not: null }, order: {
+        status: { not: 'ANULOWANE' }, fakturowniaDokument: { is: null },
+        carrierShipments: { some: { state: 'UTWORZONA', extraNo: 0, labelFetchedAt: { not: null }, trackingNumber: { not: null } } },
+      } },
+      select: { orderId: true },
+    })
+    wynik.dokumenty.oczekujace = 0
+    for (const { orderId } of paczki) {
+      deps.signal?.throwIfAborted()
+      try {
+        if (await zapiszOczekiwanieNaDokument(db, api, orderId, magazynId, u.produkty, await towary())) wynik.dokumenty.oczekujace++
+      } catch {
+        wynik.bledy.push(`dokument ${orderId}: nie udało się potwierdzić gotowości paczki`)
+      }
+    }
+  }
   if (proby && !u.suchyPrzebieg && wynik.dokumenty) {
     const budget = { left: 50, take() { deps.signal?.throwIfAborted(); return this.left-- > 0 } }
     try {

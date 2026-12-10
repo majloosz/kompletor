@@ -270,6 +270,7 @@ model Warehouse {
   // źródło stanu; null = wywnioskowane z wfirmaWarehouseId (lib/rdzen/zrodlo-stanu.ts, zgodność wstecz)
   stockSource       StockSource?
   stocks            Stock[]
+  fakturowniaDokumenty FakturowniaDokument[]
 
   @@id([organizationId, id])
   @@unique([organizationId, wfirmaWarehouseId])
@@ -699,6 +700,7 @@ model Order {
   events            OrderEvent[]
   invoices          InvoiceAttempt[]
   fakturowniaRezerwacje FakturowniaRezerwacja[]
+  fakturowniaDokument FakturowniaDokument?
   cardPrints        OrderCardPrint[]
   packDrills        PackDrill[]
   shortageDecisions ShortageDecision[]
@@ -715,6 +717,7 @@ model Order {
   digitalDeliveries DigitalDelivery[]
 
   @@unique([organizationId, channel, channelAccountId, externalId])
+  @@unique([organizationId, id])
   @@unique([organizationId, cardNo])
   @@index([organizationId, status, reservationDeadline])
   @@index([parentOrderId])
@@ -865,7 +868,9 @@ model InvoiceAttempt {
   updatedAt      DateTime     @updatedAt
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fakturowniaDokumenty FakturowniaDokument[]
 
+  @@unique([organizationId, orderId, packageNo, id])
   @@unique([organizationId, idExternal])
   @@index([orderId, packageNo])
 }
@@ -1229,6 +1234,7 @@ model Organization {
   blInvoiceSnaps         BlInvoiceSnapshot[]
   wfirmaWzSnaps          WfirmaWzSnapshot[]
   fakturowniaRezerwacje  FakturowniaRezerwacja[]
+  fakturowniaDokumenty   FakturowniaDokument[]
   shadowJobStates        ShadowJobState[]
   wzAttempts             WzAttempt[]
   invoiceDryRuns         InvoiceDryRun[]
@@ -1969,15 +1975,74 @@ model FakturowniaRezerwacja {
   orderId        String
   order          Order                     @relation(fields: [orderId], references: [id], onDelete: Restrict)
   docId          String?
+  providerAccountKey String?
   numer          String
   stan           FakturowniaRezerwacjaStan @default(TWORZENIE)
   pozycje        Json
   lastError      String?
   createdAt      DateTime                  @default(now())
   updatedAt      DateTime                  @updatedAt
+  dokumenty      FakturowniaDokument[]
 
   @@id([organizationId, orderId])
+  @@unique([organizationId, orderId, docId, providerAccountKey])
   @@index([organizationId, stan])
+}
+
+enum FakturowniaDokumentStan {
+  OCZEKUJE_NA_WZ
+  OCZEKUJE_NA_SPRZEDAZ
+  UZGODNIONY
+  DO_WYJASNIENIA
+}
+
+enum FakturowniaWzMetoda {
+  OSWIADCZENIE_OPERATORA
+  POCHODZENIE_DOSTAWCY
+}
+
+enum FakturowniaTozsamoscSprzedazy {
+  OID
+  POTWIERDZONA_REFERENCJA
+}
+
+model FakturowniaDokument {
+  id                 String @id @default(cuid())
+  organizationId     String @default(dbgenerated("current_setting('app.org_id'::text)"))
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orderId            String
+  order              Order @relation(fields: [organizationId, orderId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  packageNo          Int
+  shipmentId         String
+  shipment           Shipment @relation(fields: [organizationId, orderId, packageNo, shipmentId], references: [organizationId, orderId, packageNo, id], onDelete: Restrict, onUpdate: Restrict)
+  reservation        FakturowniaRezerwacja @relation(fields: [organizationId, orderId, rezId, providerAccountKey], references: [organizationId, orderId, docId, providerAccountKey], onDelete: Restrict, onUpdate: Restrict)
+  invoiceAttemptId   String? @unique
+  invoiceAttempt     InvoiceAttempt? @relation(fields: [organizationId, orderId, packageNo, invoiceAttemptId], references: [organizationId, orderId, packageNo, id], onDelete: Restrict, onUpdate: Restrict)
+  localWarehouseId   String
+  localWarehouse     Warehouse @relation(fields: [organizationId, localWarehouseId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  providerAccountKey String
+  warehouseId        Int
+  rezId              String
+  wzId               String?
+  saleId             String?
+  expectedOid        String?
+  identityMethod     FakturowniaTozsamoscSprzedazy?
+  snapshot           Json
+  snapshotDigest     String
+  state              FakturowniaDokumentStan @default(OCZEKUJE_NA_WZ)
+  wzOperatorId       String?
+  wzConfirmedAt      DateTime?
+  wzVerification     FakturowniaWzMetoda?
+  reviewReason       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([organizationId, orderId])
+  @@unique([organizationId, shipmentId])
+  @@unique([providerAccountKey, rezId])
+  @@unique([providerAccountKey, wzId])
+  @@unique([providerAccountKey, saleId])
+  @@unique([providerAccountKey, expectedOid])
 }
 
 model WfirmaWzSnapshot {
@@ -2278,7 +2343,9 @@ model Shipment {
 
   order       Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
   trackEvents ShipmentTrackEvent[]
+  fakturowniaDokumenty FakturowniaDokument[]
 
+  @@unique([organizationId, orderId, packageNo, id])
   @@unique([organizationId, reference])
   @@index([orderId, packageNo])
   @@index([organizationId, trackingNumber])
