@@ -14,6 +14,7 @@ import { uniewaznijKonto } from './rejestr-synchronizacji'
 import { wymusZapisWznawiania } from './wznawianie-ofert'
 import { wznawiaPoBrakuStanu } from '../adaptery/stan-zerowy'
 import { obiekt } from '../pomocniki/json'
+import { zablokujZmianyIzolacji, regulaWykluczaKonto } from './izolacja-automatow'
 
 /** Błąd do pokazania w panelu: tekst po polsku, bez wartości sekretów. */
 export class KontoError extends Error {
@@ -226,9 +227,9 @@ export async function dodajKonto(db: PrismaClient, input: NoweKonto, opts: Konto
     try {
       await db.$transaction(async (tx) => {
         const tryb = domyslnyTryb()
-        await tx.channelConfig.create({ data: { channel, channelAccountId, name, adapterKey: m.adapterKey, config: config as Prisma.InputJsonValue, active: true, stockMode: tryb, statusMode: tryb, trackingMode: tryb } })
+        await tx.channelConfig.create({ data: { channel, channelAccountId, name, adapterKey: m.adapterKey, config: config as Prisma.InputJsonValue, active: false, stockMode: tryb, statusMode: tryb, trackingMode: tryb } })
         await tx.channelAccountStatus.create({ data: { channel, channelAccountId, createdInPanel: true } })
-        await audit(tx, { channel, channelAccountId }, opts.actorId, null, { name, adapterKey: m.adapterKey, config, active: true, sekrety: Object.keys(secrets) })
+        await audit(tx, { channel, channelAccountId }, opts.actorId, null, { name, adapterKey: m.adapterKey, config, active: false, sekrety: Object.keys(secrets) })
       })
       ref = { channel, channelAccountId }
     } catch (e) {
@@ -297,9 +298,15 @@ export async function wylaczKonto(db: PrismaClient, ref: KontoRef, active: boole
   const row = await loadConfig(db, ref)
   if (row.active === active) return
   await db.$transaction(async (tx) => {
+    if (active) {
+      await zablokujZmianyIzolacji(tx)
+      const rules = await tx.automationRule.findMany({ where: { enabled: true }, select: { name: true, conditions: true } })
+      const unsafe = rules.filter((rule) => !regulaWykluczaKonto(rule.conditions, ref.channel, ref.channelAccountId))
+      if (unsafe.length) throw new KontoError(`Przed włączeniem wyklucz to konto w aktywnych regułach automatycznych (${unsafe.length}).`)
+    }
     await tx.channelConfig.update({
       where: { organizationId_channel_channelAccountId: { organizationId: row.organizationId, channel: ref.channel, channelAccountId: ref.channelAccountId } },
-      data: { active },
+      data: { active, ...(active ? { automationIsolation: true } : {}) },
     })
     await audit(tx, ref, opts.actorId, { active: row.active }, { active })
   })

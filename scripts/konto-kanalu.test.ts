@@ -44,11 +44,11 @@ describe('npm run konto — argumenty', () => {
 })
 
 describe('npm run konto -- dodaj', () => {
-  it('dodaje aktywne konto z adapterem z rejestru i wypisuje polecenia sekretów', async () => {
-    const { db, created } = fakeDb()
+  it('zgodnie z pilotażem opisuje nowe konto jako nieaktywne i wypisuje polecenia sekretów', async () => {
+    const { db } = fakeDb()
     const r = defaultRegistry()
     const lines = await dodajKonto(db, r, { ...base, adapter: 'shoper.rest.v1', config: { baseUrl: 'https://sklep.example.invalid', pageSize: '20' } }, 'demo')
-    expect(created).toEqual([{ channel: 'SHOPER', channelAccountId: 'sklep1', name: 'Sklep na Shoperze', adapterKey: 'shoper.rest.v1', config: { baseUrl: 'https://sklep.example.invalid', pageSize: 20 }, active: true }])
+    expect(lines[0]).toContain('[konto] dodane nieaktywne SHOPER/sklep1')
     expect(lines.join('\n')).toContain('npm run sekret -- --firma demo --ustaw SHOPER_ACCESS_TOKEN --z-env SHOPER_ACCESS_TOKEN --konto SHOPER/sklep1')
     expect(lines.at(-1)).toBe('[konto] potem: npm run konto -- test --firma demo --konto SHOPER/sklep1')
   })

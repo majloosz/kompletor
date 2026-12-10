@@ -49,15 +49,14 @@ zapisu i tabela „Statusy w sklepie”.
 1. Ustawienia → Sprzedaż i kanały → Kanały sprzedaży → „Dodaj sklep” → **IdoSell**.
 2. Wpisz **adres panelu** zaczynający się od `https://` (np. `https://client12345.idosell.com` albo domena sklepu)
    i wklej **klucz API**.
-3. Zapisz. Kompletor od razu sprawdza połączenie: pokazuje liczbę zamówień i produktów albo mówi, czego brakuje
-   (np. „klucz API odrzucony przez IdoSell”, „klucz API bez uprawnienia do odczytu: produkty”).
+3. Zapisz nieaktywne konto. Przed włączeniem wyklucz je w aktywnych regułach automatycznych. Połączenie możesz sprawdzić osobno na ekranie konta.
 
 W „Zaawansowane” są: **wersja API** (domyślnie v8), **numer magazynu w sklepie** (domyślnie 1, czyli M1: z niego
 Kompletor czyta stan i do niego go zapisuje), strefa czasowa dat panelu, odstęp odczytu i rozmiar strony.
 
 ## Zapis stanów i statusów (wyłącznik)
 
-Nowe konto zawsze startuje **bez zapisu**: Kompletor tylko czyta. Zapis rusza, gdy jednocześnie:
+Nowe konto startuje **nieaktywne i bez zapisu**. Po jego włączeniu zapis rusza, gdy jednocześnie:
 
 1. na ekranie konta włączysz **„Zapis do sklepu”**,
 2. konto jest w **trybie pracy** (nie w podglądzie) dla stanów albo statusów.

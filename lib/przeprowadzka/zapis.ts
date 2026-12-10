@@ -149,7 +149,7 @@ async function zapiszKonfiguracje(db: PrismaClient, plan: PlanKonfiguracji, runI
   for (const k of aktywne) {
     // tryby stanów, statusów, śledzenia i publikacji: domyślnie CIEN (schemat) — przeprowadzka nie przełącza kanałów
     const r = await db.channelConfig.createMany({
-      data: [{ channel: k.channel, channelAccountId: k.channelAccountId, name: k.name, adapterKey: k.adapterKey, blStorageId: k.blStorageId, config: {} }],
+      data: [{ channel: k.channel, channelAccountId: k.channelAccountId, name: k.name, adapterKey: k.adapterKey, blStorageId: k.blStorageId, config: {}, active: false }],
       skipDuplicates: true,
     })
     kontaNowe += r.count

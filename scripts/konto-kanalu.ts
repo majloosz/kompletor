@@ -83,8 +83,8 @@ export async function dodajKonto(db: KontaDb, registry: AdapterRegistry, a: Doda
   if (v.problems.length) throw new Error(`Złe ustawienia konta: ${v.problems.join('; ')}`)
   const existing = await db.channelConfig.findFirst({ where: { channel, channelAccountId: a.konto }, select: { name: true } })
   if (existing) throw new Error(`Konto ${channel}/${a.konto} już istnieje („${existing.name}”) — nic nie zmieniono`)
-  await db.channelConfig.create({ data: { channel, channelAccountId: a.konto, name: nazwa, adapterKey: a.adapter, config: v.config as Prisma.InputJsonValue, active: true } })
-  const lines = [`[konto] dodane ${channel}/${a.konto} „${nazwa}”, adapter ${a.adapter}, ustawienia: ${Object.keys(v.config).join(', ') || '(brak)'}`]
+  await db.channelConfig.create({ data: { channel, channelAccountId: a.konto, name: nazwa, adapterKey: a.adapter, config: v.config as Prisma.InputJsonValue, active: false } })
+  const lines = [`[konto] dodane nieaktywne ${channel}/${a.konto} „${nazwa}”, adapter ${a.adapter}, ustawienia: ${Object.keys(v.config).join(', ') || '(brak)'}`]
   if (def.manifest.secrets.length) {
     lines.push(`[konto] sekrety konta (wymagane: ${def.manifest.secrets.filter((s) => s.required).map((s) => s.name).join(', ') || 'wg opisu adaptera'}):`)
     for (const s of def.manifest.secrets)

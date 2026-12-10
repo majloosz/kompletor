@@ -1,6 +1,6 @@
 // Ustawienia → Kanały sprzedaży → Dodaj sklep (przebudowa): krok 1 kafle platform (WooCommerce,
 // Shoper, PrestaShop, IdoSell, Allegro, Empik), krok 2 tylko pola konieczne (adres i klucze), reszta w „Zaawansowane” z
-// wartościami domyślnymi. Po zapisie ekran konta od razu sprawdza połączenie (Allegro: najpierw „Połącz z Allegro”).
+// wartościami domyślnymi. Nowe konto pozostaje nieaktywne do czasu sprawdzenia izolacji reguł.
 // Klucze jako pola hasła: wartość nie wraca do przeglądarki. Stare linki `?rodzaj=<adapter>` działają dalej.
 // WooCommerce domyślnie „Połącz z WooCommerce” (adres sklepu i zatwierdzenie w WordPressie, klucze same);
 // ręczne klucze w „Mam już klucze REST API”. Bez publicznego adresu panelu (https) przycisk wyszarzony z powodem,
@@ -85,7 +85,7 @@ export default async function DodajSklep({ searchParams }: Props) {
             <Zaawansowane tytul="Mam już klucze REST API (wklejam ręcznie)">
               <p className="muted small">{p.skadKlucze}</p>
               <div className="kn-pola">{pola}</div>
-              <p className="muted small">Po wklejeniu kliknij niżej „Zapisz z kluczami i sprawdź połączenie”.</p>
+              <p className="muted small">Po wklejeniu kliknij niżej „Zapisz z kluczami”.</p>
             </Zaawansowane>
           )}
           {(zaawansowane.length > 0 || kluczeZaawansowane.length > 0 || wersje) && (
@@ -111,7 +111,7 @@ export default async function DodajSklep({ searchParams }: Props) {
               </div>
             </Zaawansowane>
           )}
-          <p className="muted small">{OPIS_TRYBU_NOWEGO_KONTA[domyslnyTryb()]}</p>
+          <p className="muted small">{OPIS_TRYBU_NOWEGO_KONTA[domyslnyTryb()]} Nowe konto jest nieaktywne. Przed włączeniem wyklucz je w aktywnych regułach automatycznych.</p>
           {woo && panel && !panel.ok && <p className="muted small">{panel.powod}</p>}
           <div className="kn-akcje">
             {woo ? (
@@ -119,11 +119,11 @@ export default async function DodajSklep({ searchParams }: Props) {
                 <Przycisk wariant="glowny" type="submit" formAction={dodajIPolaczZWoo} powodWylaczenia={panel?.ok ? undefined : 'Panel nie ma publicznego adresu https: wklej klucze ręcznie'}>
                   Połącz z WooCommerce
                 </Przycisk>
-                <Przycisk type="submit">Zapisz z kluczami i sprawdź połączenie</Przycisk>
+                <Przycisk type="submit">Zapisz z kluczami</Przycisk>
               </>
             ) : (
               <Przycisk wariant="glowny" type="submit">
-                {p.channel === 'ALLEGRO' ? 'Zapisz i połącz z Allegro' : 'Zapisz i sprawdź połączenie'}
+                Zapisz konto
               </Przycisk>
             )}
             <PrzyciskLink wariant="cichy" href="/ustawienia/kanaly/nowy">

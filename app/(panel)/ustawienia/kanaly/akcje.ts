@@ -12,7 +12,6 @@ import { notFound, redirect } from 'next/navigation'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { anulujAutoryzacje, funkcjeZFormularza, rozpocznijAutoryzacje, sprawdzAutoryzacje, type WynikSprawdzenia } from '@/lib/kanaly/allegro-autoryzacja'
 import { appModeOf } from '@/lib/organizacje'
-import { DOMYSLNE_FUNKCJE_ALLEGRO } from '@/lib/zrodla/allegro-zakresy'
 import { firmaMaBlWPanelu, firmaMaWfirme, firmaPrzechodziZBlWPanelu } from '@/lib/kanaly/firma'
 import { blokadaInstancji, type TrybDocelowy, ustawWystawianieOfertKonta, ustawZapisKonta, zmienTrybKonta } from '@/lib/kanaly/tryb'
 import { anulujWooAuth, czyZakresWoo, rozpocznijWooAuth } from '@/lib/kanaly/woo-autoryzacja'
@@ -62,22 +61,7 @@ export async function dodajSklep(form: FormData): Promise<void> {
     blad = msgOf(e)
   }
   if (!ref) redirect(`${BASE}/nowy?${new URLSearchParams({ rodzaj: adapterKey, blad: blad ?? 'Nie udało się zapisać' })}`)
-  // od razu „Sprawdź połączenie” (Allegro najpierw potrzebuje połączenia z kontem, test zleci się po nim)
-  if (ref.channel === 'ALLEGRO') {
-    let link = true
-    try {
-      await rozpocznijAutoryzacje(ctx.db, ref, DOMYSLNE_FUNKCJE_ALLEGRO, { src: zrodloSekretow(), actorId: ctx.user.id })
-    } catch {
-      link = false // np. zły Client Secret: ekran konta pokaże „Połącz z Allegro” i powód przy ponownej próbie
-    }
-    back(ref, { zapisano: link ? 'dodano-allegro' : 'dodano-allegro-blad' })
-  }
-  try {
-    await zlecTestPolaczenia(ctx.db, ref)
-  } catch {
-    back(ref, { zapisano: 'dodano' })
-  }
-  back(ref, { zapisano: 'dodano-test' })
+  back(ref, { zapisano: 'dodano' })
 }
 
 export async function zapiszUstawienia(form: FormData): Promise<void> {

@@ -279,7 +279,7 @@ export async function applyOrgPresetTx(tx: Prisma.TransactionClient, p: OrgPrese
             blStorageId: c.blStorageId ?? null,
             adapterKey: c.adapterKey ?? DEFAULT_CHANNEL_ADAPTER[c.channel],
             config: c.config ?? {},
-            active: c.active ?? true,
+            active: c.channel === 'RECZNE' || c.channel === 'AI' ? (c.active ?? true) : false,
           },
         ],
         skipDuplicates: true,

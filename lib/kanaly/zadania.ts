@@ -167,6 +167,8 @@ export async function wykonajTestPolaczenia(db: PrismaClient, payload: unknown, 
  * dostaje zwykły test połączenia (`zwyklyTest`) albo nic. Zwraca, co zlecono.
  */
 export async function zlecTestPoNaprawie(db: PrismaClient, ref: KontoRef, now = new Date(), opts: { zwyklyTest?: boolean } = {}): Promise<'WLACZANIE' | 'ZLECONO' | 'ZA_CZESTO' | 'NIC'> {
+  const account = await db.channelConfig.findFirst({ where: ref, select: { active: true } })
+  if (!account?.active) return 'NIC'
   if (await zlecWlaczenieKonta(db, ref, now)) return 'WLACZANIE'
   return opts.zwyklyTest === false ? 'NIC' : zlecTestPolaczenia(db, ref, now)
 }

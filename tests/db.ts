@@ -47,6 +47,7 @@ export async function seedImportConfig(organizationId = ORG_A): Promise<void> {
   // (sklep do wyłączenia), a testy importu modelują firmę z trzema działającymi sklepami
   const channels = ACME_PRESET.channels!.map((c) => ({ ...c, active: true }))
   await applyOrgPreset(testSystemDb(), { ...ACME_PRESET, channels, id: org.id, slug: org.slug, name: org.name })
+  await testSystemDb().channelConfig.updateMany({ where: { organizationId, OR: channels.map((c) => ({ channel: c.channel, channelAccountId: c.channelAccountId })) }, data: { active: true } })
 }
 
 /**

@@ -10,6 +10,7 @@
 // Tryb `tylkoFirmaBezRegul` (seed przy zakładaniu firmy i przy starcie kontenera): firma z jakąkolwiek regułą nie
 // dostaje nic. Funkcje bez skutków przy imporcie; zapis tylko w funkcjach poniżej (`sucho` = sam raport).
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { naruszaIzolacje, zablokujZmianyIzolacji } from '@/lib/kanaly/izolacja-automatow'
 import { LIMITY } from './schemat'
 import { BladRegulPresetu, kontekstStatusow, parsujGrupyPresetu, parsujRegulePresetu, type GrupaPresetuT, type RegulaGotowa, type RegulaPresetuT } from './szablon'
 
@@ -57,6 +58,15 @@ async function zapiszReguly(
   reguly: readonly RegulaGotowa[],
   opts: { grupaZbiorcza?: string; wlaczone?: boolean; kluczePresetu?: boolean; grupyIstniejace?: ReadonlyMap<string, string> },
 ): Promise<ZapisRegul> {
+  const wlaczone = reguly.filter((r) => opts.wlaczone ?? r.enabled)
+  if (wlaczone.length) {
+    await zablokujZmianyIzolacji(db)
+    for (const r of wlaczone) {
+      if (await naruszaIzolacje(db, organizationId, r.conditions)) {
+        throw new BladRegulPresetu('Aktywna reguła musi wykluczać każde aktywne konto objęte izolacją.')
+      }
+    }
+  }
   const idGrupy = new Map(opts.grupyIstniejace ?? [])
   let nowychGrup = 0
   const maxGrup = await db.automationGroup.aggregate({ where: { organizationId }, _max: { sortOrder: true } })
@@ -170,8 +180,12 @@ export async function zastosujAutomatyPresetu(db: Db, organizationId: string, p:
   const potrzebne = grupy.filter((g) => !grupyBazy.has(g.key) && nowe.some((r) => r.groupKey === g.key))
   raport.grupyNowe = potrzebne.map((g) => g.key)
   if (sucho || !nowe.length) return raport
-  await zapiszReguly(db, organizationId, potrzebne, nowe, { kluczePresetu: true, grupyIstniejace: grupyBazy })
-  await db.auditLog.create({ data: { organizationId, entity: 'AutomationRule.preset', entityId: organizationId, actorId: 'system:preset', before: {}, after: { reguly: raport.regulyNowe, grupy: raport.grupyNowe } } })
+  const zapisz = async (tx: Prisma.TransactionClient) => {
+    await zapiszReguly(tx, organizationId, potrzebne, nowe, { kluczePresetu: true, grupyIstniejace: grupyBazy })
+    await tx.auditLog.create({ data: { organizationId, entity: 'AutomationRule.preset', entityId: organizationId, actorId: 'system:preset', before: {}, after: { reguly: raport.regulyNowe, grupy: raport.grupyNowe } } })
+  }
+  if ('$transaction' in db) await db.$transaction(zapisz)
+  else await zapisz(db)
   return raport
 }
 
