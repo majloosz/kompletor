@@ -140,7 +140,7 @@ export interface AllegroOAuthClient {
 
 const OAUTH_CODE_RE = /^[a-z_]{1,64}$/
 
-async function oauthPost(c: AllegroOAuthClient, path: '/auth/oauth/token' | '/auth/oauth/device', form: Record<string, string>): Promise<Record<string, unknown>> {
+async function oauthPost(c: AllegroOAuthClient, path: '/auth/oauth/token' | '/auth/oauth/device', form: Record<string, string>, pkce = false): Promise<Record<string, unknown>> {
   if (!ALLEGRO_AUTH_URL_RE.test(c.authUrl)) throw new Error('Adres autoryzacji Allegro spoza listy (allegro.pl albo sandbox)')
   if (!c.clientId || !c.clientSecret) throw new AllegroOAuthError('brak_client_id_albo_secret', 0, false)
   const basic = Buffer.from(`${c.clientId}:${c.clientSecret}`, 'utf8').toString('base64')
@@ -151,7 +151,7 @@ async function oauthPost(c: AllegroOAuthClient, path: '/auth/oauth/token' | '/au
       `${trimSlash(c.authUrl)}${path}`,
       {
         method: 'POST',
-        headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': c.userAgent },
+        headers: { ...(pkce ? {} : { Authorization: `Basic ${basic}` }), 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': c.userAgent },
         body: new URLSearchParams(form).toString(),
       },
       30_000,
@@ -196,6 +196,12 @@ function tokenSetOf(body: Record<string, unknown>, now: Date): AllegroTokenSet {
 /** Odświeżenie pary: refresh token zużyty przez Allegro (nowy zwrócony w odpowiedzi). */
 export async function refreshAllegroToken(c: AllegroOAuthClient, refreshToken: string): Promise<AllegroTokenSet> {
   const body = await oauthPost(c, '/auth/oauth/token', { grant_type: 'refresh_token', refresh_token: refreshToken })
+  return tokenSetOf(body, (c.now ?? (() => new Date()))())
+}
+
+/** Kod z callbacku wymieniamy od razu; Allegro daje na to 10 sekund. PKCE używa client_id zamiast Basic. */
+export async function exchangeAllegroAuthorizationCode(c: AllegroOAuthClient, code: string, redirectUri: string, codeVerifier: string): Promise<AllegroTokenSet> {
+  const body = await oauthPost(c, '/auth/oauth/token', { grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: c.clientId, code_verifier: codeVerifier }, true)
   return tokenSetOf(body, (c.now ?? (() => new Date()))())
 }
 

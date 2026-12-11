@@ -10,7 +10,7 @@
 import { revalidatePath } from 'next/cache'
 import { notFound, redirect } from 'next/navigation'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
-import { anulujAutoryzacje, funkcjeZFormularza, rozpocznijAutoryzacje, sprawdzAutoryzacje, type WynikSprawdzenia } from '@/lib/kanaly/allegro-autoryzacja'
+import { anulujAutoryzacje, funkcjeZFormularza, rozpocznijAutoryzacje, rozpocznijAutoryzacjeWPrzegladarce, sprawdzAutoryzacje, type WynikSprawdzenia } from '@/lib/kanaly/allegro-autoryzacja'
 import { appModeOf } from '@/lib/organizacje'
 import { firmaMaBlWPanelu, firmaMaWfirme, firmaPrzechodziZBlWPanelu } from '@/lib/kanaly/firma'
 import { blokadaInstancji, type TrybDocelowy, ustawWystawianieOfertKonta, ustawZapisKonta, zmienTrybKonta } from '@/lib/kanaly/tryb'
@@ -61,7 +61,7 @@ export async function dodajSklep(form: FormData): Promise<void> {
     blad = msgOf(e)
   }
   if (!ref) redirect(`${BASE}/nowy?${new URLSearchParams({ rodzaj: adapterKey, blad: blad ?? 'Nie udało się zapisać' })}`)
-  back(ref, { zapisano: 'dodano' })
+  back(ref, { zapisano: ref.channel === 'ALLEGRO' ? 'dodano-allegro' : 'dodano' })
 }
 
 export async function zapiszUstawienia(form: FormData): Promise<void> {
@@ -193,6 +193,18 @@ export async function polaczZAllegro(form: FormData): Promise<void> {
     back(ref, { blad: msgOf(e) })
   }
   back(ref, { zapisano: 'allegro-link' })
+}
+
+export async function polaczZAllegroWPrzegladarce(form: FormData): Promise<void> {
+  const ctx = await requirePermission('ustawienia')
+  const ref = refOf(form)
+  let link: string
+  try {
+    link = await rozpocznijAutoryzacjeWPrzegladarce(ctx.db, ref, funkcjeZFormularza(form.getAll('funkcja')), { src: zrodloSekretow(), actorId: ctx.user.id })
+  } catch (e) {
+    back(ref, { blad: msgOf(e) })
+  }
+  redirect(link)
 }
 
 /** Jedno odpytanie o wynik połączenia z Allegro (woła je ekran konta co kilka sekund). */

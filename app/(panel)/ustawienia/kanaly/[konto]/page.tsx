@@ -55,7 +55,7 @@ const POWROT_WOO: Record<PowrotWoo, { sukces?: string; blad?: string }> = {
 const SAVED: Record<string, string> = {
   dodano: 'Konto zapisane. Teraz „Sprawdź połączenie”.',
   'dodano-test': 'Konto zapisane. Sprawdzam połączenie, wynik pojawi się za chwilę.',
-  'dodano-allegro': 'Konto zapisane. Teraz otwórz Allegro i zatwierdź dostęp.',
+  'dodano-allegro': 'Konto zapisane. W sekcji „Połączenie z Allegro” wybierz połączenie w przeglądarce albo kodem urządzenia, zgodnie z typem aplikacji Allegro.',
   'dodano-allegro-blad': 'Konto zapisane. Nie udało się rozpocząć połączenia: sprawdź Client ID i Client Secret i kliknij „Połącz z Allegro”.',
   // „Anuluj” tuż po połączeniu (nic już nie trwało) — bez „przed anulowaniem”
   'allegro-zdazylo': 'Konto jest już połączone z Allegro.',
@@ -84,6 +84,7 @@ const SAVED: Record<string, string> = {
   'wersja-odczytu': 'Konto przełączone na wersję tylko do odczytu. Kompletor dalej czyta zamówienia i oferty, a do sklepu niczego nie wysyła.',
   'stany-ponownie': 'Zlecone: stany wszystkich ofert pójdą do sklepu od nowa przy najbliższym przebiegu (do minuty), także te bez zmian.',
   'pelny-zapis': 'Zapisano: co ile godzin stany idą do sklepu mimo braku zmian.',
+  'allegro-gotowe': 'Połączono z Allegro.',
   'allegro-link': 'Otwórz Allegro i zatwierdź dostęp. Ekran odświeży się sam.',
   'allegro-anulowane': 'Połączenie z Allegro przerwane. Dotychczasowe (jeśli było) działa dalej.',
   'tryb-praca': 'Konto jest aktywne: Kompletor prowadzi zamówienia z tego konta.',

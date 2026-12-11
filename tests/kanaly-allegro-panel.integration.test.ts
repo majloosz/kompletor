@@ -1,21 +1,16 @@
-// „Połącz z Allegro” z panelu (device flow rozłożony na akcje) i przełącznik trybu konta, na bazie i atrapie
-// Allegro (tests/allegro-atrapa.ts). Zero prawdziwych wywołań; tokeny, Client ID i kody fikcyjne. Sprawdza: zakres z
-// wybranych funkcji, kod urządzenia nie wychodzi do ekranu, odstęp odpytywania i slow_down, zapis pary z zakresem,
-// skasowanie znacznika odrzuconego tokenu, odmowa i wygaśnięcie bez zapisu, równoległe odpytania (jedno zużycie
-// kodu), zlecenie testu połączenia, AuditLog bez wartości; tryb: warunki, idempotencja, goBy/goAt, AuditLog.
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALLEGRO_SECRETS as S } from '@/lib/adaptery/allegro'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { WOO_ZAPIS_KEY } from '@/lib/adaptery/woo-zapis'
 import { writeAccountSecrets } from '@/lib/adaptery/rotacja-sekretow'
-import { anulujAutoryzacje, rozpocznijAutoryzacje, sprawdzAutoryzacje, stanAllegro } from '@/lib/kanaly/allegro-autoryzacja'
+import { anulujAutoryzacje, rozpocznijAutoryzacje, rozpocznijAutoryzacjeWPrzegladarce, zakonczAutoryzacjeWPrzegladarce, sprawdzAutoryzacje, stanAllegro } from '@/lib/kanaly/allegro-autoryzacja'
 import { dodajKonto, KontoError, parseKodKonta, zapiszSekrety, zmienKonto } from '@/lib/kanaly/konta'
 import { platformy } from '@/lib/kanaly/platformy'
 import { ustawZapisKonta, zmienTrybKonta } from '@/lib/kanaly/tryb'
 import { KANAL_TEST_JOB } from '@/lib/kanaly/zadania'
 import { resolveSecrets, setSecret } from '@/lib/sekrety'
 import { AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegro, UA } from './allegro-atrapa'
-import { testDb, truncateAll } from './db'
+import { ORG_B, testDb, truncateAll } from './db'
 import { seedBase } from './rdzen-fixtures'
 
 const db = testDb()
@@ -157,6 +152,155 @@ describe('Połącz z Allegro z panelu', () => {
 
   it('tylko konto Allegro', async () => {
     await expect(rozpocznijAutoryzacje(db, { channel: 'WOO', channelAccountId: 'x' }, [], deps(T))).rejects.toThrow(/nie jest konto Allegro/)
+  })
+})
+
+describe('Połącz z Allegro w przeglądarce', () => {
+  const browserEnv = { ...ENV, APP_PUBLIC_URL: 'https://panel.example.pl' }
+  const browserDeps = (now = T) => ({ ...deps(now), src: { env: browserEnv, envFallback: false } })
+  const start = () => rozpocznijAutoryzacjeWPrzegladarce(db, REF, ['przesylki', 'wysylamZAllegro', 'zapisZamowien'], browserDeps())
+  const callback = (link: string) => ({ state: new URL(link).searchParams.get('state')!, code: 'fikcyjny-kod-autoryzacji' })
+  const transport = () => vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const form = new URLSearchParams(String(init?.body))
+    expect(form.get('grant_type')).toBe('authorization_code')
+    expect(form.get('redirect_uri')).toBe('https://panel.example.pl/api/kanaly/allegro/callback')
+    const pair = fake.issuePair('allegro:api:orders:read allegro:api:shipments:read')
+    return Response.json({ access_token: pair.access, refresh_token: pair.refresh, expires_in: 3600, scope: 'allegro:api:orders:read allegro:api:shipments:read' })
+  })
+
+  it('URL prod i sandbox, state oraz PKCE; verifier tylko w zaszyfrowanym rekordzie, brak HTTP przy rozpoczęciu', async () => {
+    const link = await start()
+    const u = new URL(link)
+    expect(u.origin + u.pathname).toBe('https://allegro.pl/auth/oauth/authorize')
+    expect(Object.fromEntries(u.searchParams)).toMatchObject({ response_type: 'code', prompt: 'confirm', client_id: FAKE_CLIENT_ID, redirect_uri: 'https://panel.example.pl/api/kanaly/allegro/callback', code_challenge_method: 'S256' })
+    expect(u.searchParams.get('scope')).toBe('allegro:api:orders:read allegro:api:shipments:read allegro:api:orders:write allegro:api:shipments:write')
+    expect(u.searchParams.get('state')).toMatch(/^a1\.allegro-panel\.[A-Za-z0-9_-]{43}$/)
+    const pending = JSON.parse((await sekrety())[S.autoryzacja]!)
+    const { createHash } = await import('node:crypto')
+    expect(u.searchParams.get('code_challenge')).toBe(createHash('sha256').update(pending.verifier).digest('base64url'))
+    const ekran = await stanAllegro(db, REF, browserDeps().src, T)
+    expect(ekran.trwa).toMatchObject({ typ: 'przegladarka', link })
+    expect(JSON.stringify(ekran)).not.toContain(pending.verifier)
+    expect(fake.requests).toEqual([])
+    await db.channelConfig.updateMany({ where: REF, data: { config: { authUrl: 'https://allegro.pl.allegrosandbox.pl', userAgent: UA } } })
+    expect(new URL(await start()).origin).toBe('https://allegro.pl.allegrosandbox.pl')
+    const audit = JSON.stringify(await db.auditLog.findMany())
+    expect(audit).not.toContain(pending.verifier)
+    expect(audit).not.toContain(pending.state)
+  })
+
+  it('zapisuje ten sam zestaw sekretów, przyznany zakres i test; powtórzenie nie zużywa kodu', async () => {
+    await writeAccountSecrets(db, REF, { [S.rejected]: 'odcisk' }, ENV)
+    const link = await start()
+    const fetch = transport()
+    const op = { ...browserDeps(at(1)), fetch }
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), op)).stan).toBe('gotowe')
+    const sec = await sekrety()
+    expect(sec[S.access]).toBeTruthy()
+    expect(sec[S.refresh]).toBeTruthy()
+    expect(sec[S.scope]).toBe('allegro:api:orders:read allegro:api:shipments:read')
+    expect(sec[S.expiresAt]).toBe(at(3601).toISOString())
+    expect(sec[S.autoryzacja]).toBeUndefined()
+    expect(sec[S.rejected]).toBeUndefined()
+    expect(await db.job.count({ where: { kind: KANAL_TEST_JOB } })).toBe(1)
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), op)).stan).toBe('brak')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const zapis = String(fetch.mock.calls[0]![1]?.body)
+    expect(zapis).not.toContain(FAKE_CLIENT_SECRET)
+  })
+
+  it('stary state, inny użytkownik, inne konto i inna firma nie naruszają tokenów ani nowego przebiegu', async () => {
+    const pair = fake.issuePair()
+    await writeAccountSecrets(db, REF, { [S.access]: pair.access, [S.refresh]: pair.refresh }, ENV)
+    const stary = await start()
+    const nowy = await start()
+    const fetch = transport()
+    const op = { ...browserDeps(), fetch }
+    const pending = (await sekrety())[S.autoryzacja]
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(stary), op)).stan).toBe('brak')
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(nowy), { ...op, actorId: 'inny' })).stan).toBe('brak')
+    const other = { ...REF, channelAccountId: 'inne-konto' }
+    await db.channelConfig.create({ data: { ...other, name: 'Inne', adapterKey: 'allegro.v1', config: { authUrl: AUTH, userAgent: UA } } })
+    await writeAccountSecrets(db, other, { [S.clientId]: FAKE_CLIENT_ID, [S.clientSecret]: FAKE_CLIENT_SECRET }, ENV)
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, other, callback(nowy), op)).stan).toBe('brak')
+    const foreign = testDb({ organizationId: ORG_B })
+    try {
+      await foreign.channelConfig.create({ data: { ...REF, name: 'To samo ID w innej firmie', adapterKey: 'allegro.v1', config: { authUrl: AUTH, userAgent: UA } } })
+      await writeAccountSecrets(foreign, REF, { [S.clientId]: FAKE_CLIENT_ID, [S.clientSecret]: FAKE_CLIENT_SECRET }, ENV)
+      await rozpocznijAutoryzacjeWPrzegladarce(foreign, REF, [], op)
+      const foreignBefore = await resolveSecrets(foreign, [S.autoryzacja], SRC, REF)
+      expect((await zakonczAutoryzacjeWPrzegladarce(foreign, REF, callback(nowy), op)).stan).toBe('brak')
+      expect(await resolveSecrets(foreign, [S.autoryzacja], SRC, REF)).toEqual(foreignBefore)
+    } finally { await foreign.$disconnect() }
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await sekrety()).toMatchObject({ [S.access]: pair.access, [S.refresh]: pair.refresh, [S.autoryzacja]: pending })
+  })
+
+  it('odmowa i wygaśnięcie zostawiają starą parę, nie wykonują HTTP; kod wygasły daje bezpieczny wynik', async () => {
+    const pair = fake.issuePair()
+    await writeAccountSecrets(db, REF, { [S.access]: pair.access, [S.refresh]: pair.refresh }, ENV)
+    const fetch = transport()
+    let link = await start()
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, { state: callback(link).state, error: 'access_denied' }, { ...browserDeps(), fetch })).stan).toBe('odmowa')
+    link = await start()
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), { ...browserDeps(at(901)), fetch })).stan).toBe('wygasla')
+    expect(fetch).not.toHaveBeenCalled()
+    link = await start()
+    const expired = vi.fn(async () => Response.json({ error: 'invalid_grant', error_description: 'TAJNY-KOD' }, { status: 400 }))
+    const w = await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), { ...browserDeps(), fetch: expired })
+    expect(w.stan).toBe('wygasla')
+    expect(JSON.stringify(w)).not.toContain('TAJNY')
+    expect(await sekrety()).toMatchObject({ [S.access]: pair.access, [S.refresh]: pair.refresh })
+  })
+
+  it('dwa callbacki zapisują raz; nowy Device Flow unieważnia stary browser flow i odwrotnie', async () => {
+    let link = await start()
+    const fetch = transport()
+    const op = { ...browserDeps(), fetch }
+    const out = await Promise.all([zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), op), zakonczAutoryzacjeWPrzegladarce(db2, REF, callback(link), op)])
+    expect(out.map((w) => w.stan).sort()).toEqual(['brak', 'gotowe'])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    link = await start()
+    await rozpocznijAutoryzacje(db, REF, [], deps(T))
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), op)).stan).toBe('brak')
+    expect((await stanAllegro(db, REF, SRC, T)).trwa).toMatchObject({ typ: 'device' })
+    await start()
+    expect((await sprawdzAutoryzacje(db, REF, deps(at(5)))).stan).toBe('brak')
+    expect((await stanAllegro(db, REF, browserDeps().src, T)).trwa).toMatchObject({ typ: 'przegladarka' })
+  })
+
+  it('po zmianie Client ID, hosta Allegro lub callbacku ekran pozwala rozpocząć nowe połączenie', async () => {
+    await start()
+    const pending = (await sekrety())[S.autoryzacja]
+    await setSecret(db, S.clientId, 'inny-client-id', ENV, REF)
+    expect((await stanAllegro(db, REF, browserDeps().src, T)).trwa).toBeNull()
+    await setSecret(db, S.clientId, FAKE_CLIENT_ID, ENV, REF)
+    await db.channelConfig.updateMany({ where: REF, data: { config: { authUrl: 'https://allegro.pl.allegrosandbox.pl', userAgent: UA } } })
+    expect((await stanAllegro(db, REF, browserDeps().src, T)).trwa).toBeNull()
+    await db.channelConfig.updateMany({ where: REF, data: { config: { authUrl: AUTH, userAgent: UA } } })
+    expect((await stanAllegro(db, REF, { env: { ...browserEnv, APP_PUBLIC_URL: 'https://inny-panel.example.pl' }, envFallback: false }, T)).trwa).toBeNull()
+    expect((await sekrety())[S.autoryzacja]).toBe(pending)
+    expect((await stanAllegro(db, REF, browserDeps().src, T)).trwa).toMatchObject({ typ: 'przegladarka' })
+  })
+
+  it('połączenie nie włącza nieaktywnego konta ani zapisu i nie zmienia trybów podglądu', async () => {
+    await db.channelConfig.updateMany({ where: REF, data: { active: false, stockMode: 'CIEN', statusMode: 'CIEN', trackingMode: 'CIEN', config: { authUrl: AUTH, userAgent: UA, zapisWlaczony: false } } })
+    const przed = await db.channelConfig.findFirstOrThrow({ where: REF })
+    const link = await start()
+    expect((await zakonczAutoryzacjeWPrzegladarce(db, REF, callback(link), { ...browserDeps(), fetch: transport() })).stan).toBe('gotowe')
+    const po = await db.channelConfig.findFirstOrThrow({ where: REF })
+    expect(po).toMatchObject({ active: false, stockMode: 'CIEN', statusMode: 'CIEN', trackingMode: 'CIEN', config: przed.config })
+    expect(await db.job.count({ where: { kind: KANAL_TEST_JOB } })).toBe(0)
+  })
+
+  it('rekord Device Flow sprzed zmiany nadal działa, brak konfiguracji URL blokuje tylko browser flow', async () => {
+    await expect(rozpocznijAutoryzacjeWPrzegladarce(db, REF, [], deps(T))).rejects.toThrow(/publicznego adresu HTTPS/)
+    await rozpocznijAutoryzacje(db, REF, [], deps(T))
+    const pending = JSON.parse((await sekrety())[S.autoryzacja]!)
+    delete pending.typ
+    await writeAccountSecrets(db, REF, { [S.autoryzacja]: JSON.stringify(pending) }, ENV)
+    fake.deviceScript = ['ok']
+    expect((await sprawdzAutoryzacje(db, REF, deps(at(5)))).stan).toBe('gotowe')
   })
 })
 

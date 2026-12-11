@@ -1,21 +1,12 @@
-// „Połącz z Allegro” z panelu: device flow bez terminala. Ten sam przebieg co komenda
-// `npm run cien -- allegro-autoryzuj` (scripts/allegro-autoryzacja.ts), rozłożony na krótkie kroki akcji serwera:
-//   1. `rozpocznijAutoryzacje` — POST <auth>/auth/oauth/device z zakresem wybranych funkcji (lib/zrodla/allegro-zakresy),
-//      zapis trwającej autoryzacji w zaszyfrowanym sekrecie konta ALLEGRO_AUTORYZACJA (kod urządzenia nie wychodzi
-//      do przeglądarki: ekran dostaje tylko link i kod do przepisania);
-//   2. `sprawdzAutoryzacje` — jedno odpytanie o token (najwyżej co `interval` s, slow_down +5 s) pod blokadą wiersza
-//      sekretu, więc dwie karty przeglądarki nie zużyją kodu dwa razy; po zatwierdzeniu zapis pary tokenów i zakresu,
-//      skasowanie trwającej autoryzacji i znacznika odrzuconego tokenu, zlecenie testu połączenia (worker);
-//   3. odnowienie tokenu robi adapter (rotacja pod blokadą), ekran pokazuje tylko termin i stan.
-// Adres autoryzacji tylko allegro.pl albo sandbox (wzorzec manifestu), więc z panelu nie da się wysłać zapytania
-// pod inny host. Bez logowania i bez komunikatów z tokenami, Client Secret ani kodem urządzenia (tylko kody OAuth).
+import { createHash, randomBytes } from 'node:crypto'
+import { isIP } from 'node:net'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { ALLEGRO_DEFINITION, ALLEGRO_SECRETS as S } from '../adaptery/allegro'
 import { accountInputs, defaultAccountFetch, loadChannelAccounts } from '../adaptery/konta'
 import { validateAccountConfig } from '../adaptery/rejestr'
 import { podBlokadaSekretow, writeAccountSecrets } from '../adaptery/rotacja-sekretow'
 import { listSecrets, type SecretSource } from '../sekrety'
-import { ALLEGRO_AUTH_URL, AllegroOAuthError, type AllegroOAuthClient, pollAllegroDeviceToken, requestAllegroDeviceCode } from '../zrodla/allegro'
+import { ALLEGRO_AUTH_URL, AllegroOAuthError, exchangeAllegroAuthorizationCode, type AllegroOAuthClient, type AllegroTokenSet, pollAllegroDeviceToken, requestAllegroDeviceCode } from '../zrodla/allegro'
 import { allegroZakresy, czyFunkcjaAllegro, type FunkcjaAllegro, funkcjeZZakresu } from '../zrodla/allegro-zakresy'
 import type { FetchLike } from '../zrodla/http'
 import { KontoError, type KontoRef } from './konta'
@@ -33,16 +24,49 @@ export interface AutoryzacjaDeps {
 }
 
 /** Trwająca autoryzacja (zaszyfrowany JSON w sekrecie konta). */
-interface Trwajaca {
+interface WspolnaAutoryzacja {
+  wazneDo: string
+  zakres: string
+  rozpoczal: string
+}
+interface AutoryzacjaDevice extends WspolnaAutoryzacja {
+  typ: 'device'
   deviceCode: string
   userCode: string
   link: string
   linkBezKodu: string
-  wazneDo: string
   odstepSek: number
   nastepneOdpytanie: string
-  zakres: string
-  rozpoczal: string
+}
+interface AutoryzacjaPrzegladarka extends WspolnaAutoryzacja {
+  typ: 'przegladarka'
+  state: string
+  verifier: string
+  redirectUri: string
+  authUrl: string
+  clientId: string
+  link: string
+}
+type Trwajaca = AutoryzacjaDevice | AutoryzacjaPrzegladarka
+type ZapisanaAutoryzacja = Trwajaca | (Omit<AutoryzacjaDevice, 'typ'> & { typ?: undefined })
+
+export const ALLEGRO_CALLBACK_PATH = '/api/kanaly/allegro/callback'
+const WAZNOSC_PRZEGLADARKA_MS = 15 * 60_000
+
+export function adresCallbackAllegro(env: SecretSource['env']): { ok: true; url: string } | { ok: false; powod: string } {
+  const raw = (env['APP_PUBLIC_URL'] || env['PANEL_URL'] || '').trim()
+  try {
+    const u = new URL(raw)
+    if (isIP(u.hostname.replace(/^\[|\]$/g, ''))) return { ok: false, powod: 'Adres przekierowania Allegro musi mieć nazwę domeny, a nie adres IP. Ustaw publiczny adres HTTPS panelu w APP_PUBLIC_URL albo PANEL_URL.' }
+    if (u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash && (u.pathname === '/' || u.pathname === ''))
+      return { ok: true, url: `${u.origin}${ALLEGRO_CALLBACK_PATH}` }
+  } catch {}
+  return { ok: false, powod: 'Połączenie w przeglądarce wymaga publicznego adresu HTTPS panelu w APP_PUBLIC_URL albo PANEL_URL. Poproś administratora o jego ustawienie.' }
+}
+
+export function kontoZeStateAllegro(state: string): KontoRef | null {
+  const m = /^a1\.([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9_-]{43})$/.exec(state)
+  return m ? { channel: 'ALLEGRO', channelAccountId: m[1]! } : null
 }
 
 export interface StanAllegro {
@@ -58,13 +82,10 @@ export interface StanAllegro {
   odnowionoAt: Date | null
   /** Funkcje pokryte zakresem ostatniej autoryzacji; null = zakres nieznany (autoryzacja). */
   funkcje: FunkcjaAllegro[] | null
-  trwa: { link: string; linkBezKodu: string; kod: string; wazneDo: Date; funkcje: FunkcjaAllegro[] } | null
+  przegladarka: ReturnType<typeof adresCallbackAllegro>
+  trwa: ({ typ: 'device'; link: string; linkBezKodu: string; kod: string } | { typ: 'przegladarka'; link: string }) & { wazneDo: Date; funkcje: FunkcjaAllegro[] } | null
 }
 
-/**
- * Link weryfikacji z odpowiedzi Allegro: renderowany jako główny przycisk, więc tylko https na
- * allegro.pl albo sandboxie (ten sam host co ALLEGRO_AUTH_URL_RE, ale ze ścieżką); inny host = „nieoczekiwany link”.
- */
 const LINK_ALLEGRO_RE = /^https:\/\/allegro\.pl(\.allegrosandbox\.pl)?(\/\S*)?$/
 
 const scopeOf = (ref: KontoRef) => ({ channel: ref.channel, channelAccountId: ref.channelAccountId })
@@ -72,8 +93,10 @@ const scopeOf = (ref: KontoRef) => ({ channel: ref.channel, channelAccountId: re
 function czytajTrwajaca(raw: string | undefined): Trwajaca | null {
   if (!raw) return null
   try {
-    const t = JSON.parse(raw) as Trwajaca
-    return typeof t.deviceCode === 'string' && typeof t.link === 'string' ? t : null
+    const t = JSON.parse(raw) as ZapisanaAutoryzacja
+    if (!t || typeof t.wazneDo !== 'string' || !Number.isFinite(Date.parse(t.wazneDo)) || typeof t.zakres !== 'string' || typeof t.rozpoczal !== 'string' || typeof t.link !== 'string') return null
+    if (t.typ === 'przegladarka') return typeof t.state === 'string' && !!kontoZeStateAllegro(t.state) && typeof t.verifier === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(t.verifier) && typeof t.redirectUri === 'string' && typeof t.authUrl === 'string' && typeof t.clientId === 'string' ? t : null
+    return typeof t.deviceCode === 'string' && typeof t.nastepneOdpytanie === 'string' ? { ...t, typ: 'device' } : null
   } catch {
     return null
   }
@@ -123,6 +146,8 @@ export async function stanAllegro(db: PrismaClient, ref: KontoRef, src: SecretSo
   const inputs = await accountInputs(db, acc, ALLEGRO_DEFINITION.manifest, src)
   const sec = inputs.rawSecrets
   const trw = czytajTrwajaca(sec[S.autoryzacja])
+  const przegladarka = adresCallbackAllegro(src.env)
+  const pasuje = trw?.typ !== 'przegladarka' || (przegladarka.ok && trw.redirectUri === przegladarka.url && trw.clientId === sec[S.clientId] && trw.authUrl === String(inputs.rawConfig['authUrl'] ?? ALLEGRO_AUTH_URL))
   const wazne = sec[S.expiresAt] ? new Date(sec[S.expiresAt]!) : null
   return {
     maKlucze: !!sec[S.clientId] && !!sec[S.clientSecret],
@@ -131,9 +156,10 @@ export async function stanAllegro(db: PrismaClient, ref: KontoRef, src: SecretSo
     tokenWaznyDo: wazne && !Number.isNaN(wazne.getTime()) ? wazne : null,
     odnowionoAt: saved.get(S.refresh) ?? null,
     funkcje: sec[S.scope] ? funkcjeZZakresu(sec[S.scope]) : null,
+    przegladarka,
     trwa:
-      trw && new Date(trw.wazneDo) > now
-        ? { link: trw.link, linkBezKodu: trw.linkBezKodu, kod: trw.userCode, wazneDo: new Date(trw.wazneDo), funkcje: funkcjeZZakresu(trw.zakres) }
+      trw && pasuje && new Date(trw.wazneDo) > now
+        ? { ...(trw.typ === 'przegladarka' ? { typ: trw.typ, link: trw.link } : { typ: trw.typ, link: trw.link, linkBezKodu: trw.linkBezKodu, kod: trw.userCode }), wazneDo: new Date(trw.wazneDo), funkcje: funkcjeZZakresu(trw.zakres) }
         : null,
   }
 }
@@ -155,16 +181,19 @@ export async function rozpocznijAutoryzacje(db: PrismaClient, ref: KontoRef, fun
     code = await requestAllegroDeviceCode(oauth, zakres)
   } catch (e) {
     throw new KontoError(
-      e instanceof AllegroOAuthError && e.code === 'invalid_client'
-        ? 'Allegro nie przyjęło Client ID albo Client Secret. Sprawdź klucze aplikacji (i czy aplikacja ma włączony dostęp bez przeglądarki, „device flow”).'
-        : `Nie udało się rozpocząć połączenia z Allegro (${kodBledu(e)}). Spróbuj za chwilę.`,
+      e instanceof AllegroOAuthError && e.code === 'unauthorized_client'
+        ? 'Ta aplikacja Allegro nie pozwala na połączenie kodem urządzenia. Dla aplikacji z dostępem do przeglądarki użyj przycisku „Połącz w przeglądarce”.'
+        : e instanceof AllegroOAuthError && e.code === 'invalid_client'
+          ? 'Allegro nie przyjęło Client ID albo Client Secret. Sprawdź klucze aplikacji.'
+          : `Nie udało się rozpocząć połączenia z Allegro (${kodBledu(e)}). Spróbuj za chwilę.`,
     )
   }
   // link pokazujemy jako href: tylko https na allegro.pl/sandboxie (odpowiedź przychodzi z allegro.pl, ale bez wyjątków)
   if (!LINK_ALLEGRO_RE.test(code.verificationUriComplete) || (code.verificationUri && !LINK_ALLEGRO_RE.test(code.verificationUri)))
     throw new KontoError('Allegro zwróciło nieoczekiwany link autoryzacji. Spróbuj za chwilę.')
   const now = (deps.now ?? (() => new Date()))()
-  const t: Trwajaca = {
+  const t: AutoryzacjaDevice = {
+    typ: 'device',
     deviceCode: code.deviceCode,
     userCode: code.userCode,
     link: code.verificationUriComplete,
@@ -185,6 +214,24 @@ export type WynikSprawdzenia =
   | { stan: 'gotowe'; komunikat: string }
   | { stan: 'odmowa' | 'wygasla' | 'blad' | 'brak'; komunikat: string }
 
+type CallbackAllegro = { state: string; code?: string; error?: string }
+
+export async function rozpocznijAutoryzacjeWPrzegladarce(db: PrismaClient, ref: KontoRef, funkcje: readonly FunkcjaAllegro[], deps: AutoryzacjaDeps): Promise<string> {
+  const adres = adresCallbackAllegro(deps.src.env)
+  if (!adres.ok) throw new KontoError(adres.powod)
+  const oauth = await klientOAuth(db, ref, deps)
+  const state = `a1.${ref.channelAccountId}.${randomBytes(32).toString('base64url')}`
+  if (!kontoZeStateAllegro(state)) throw new KontoError('Niepoprawny identyfikator konta Allegro')
+  const verifier = randomBytes(32).toString('base64url')
+  const zakres = allegroZakresy(funkcje)
+  const link = new URL('/auth/oauth/authorize', oauth.authUrl)
+  link.search = new URLSearchParams({ response_type: 'code', client_id: oauth.clientId, redirect_uri: adres.url, state, scope: zakres, prompt: 'confirm', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString()
+  const t: AutoryzacjaPrzegladarka = { typ: 'przegladarka', state, verifier, redirectUri: adres.url, authUrl: oauth.authUrl, clientId: oauth.clientId, link: link.toString(), zakres, rozpoczal: deps.actorId, wazneDo: new Date((deps.now?.() ?? new Date()).getTime() + WAZNOSC_PRZEGLADARKA_MS).toISOString() }
+  await writeAccountSecrets(db, scopeOf(ref), { [S.autoryzacja]: JSON.stringify(t) }, deps.src.env)
+  await audit(db, ref, deps.actorId, { allegroAutoryzacja: 'rozpoczeta', sposob: 'przegladarka', zakres })
+  return t.link
+}
+
 /**
  * Jedno odpytanie Allegro o token (albo nic, gdy za wcześnie). Pod blokadą wiersza ALLEGRO_AUTORYZACJA: równoległe
  * wywołanie czeka i widzi już wynik pierwszego. Przejściowy błąd sieci = „czeka” (kolejna próba za odstęp).
@@ -196,63 +243,69 @@ export type WynikSprawdzenia =
  * parę i jej nie nadpisuje, a panel po rotacji nadpisuje ją nowszą autoryzacją, więc nowsza para nie ginie.
  */
 export async function sprawdzAutoryzacje(db: PrismaClient, ref: KontoRef, deps: AutoryzacjaDeps): Promise<WynikSprawdzenia> {
+  return wykonajAutoryzacje(db, ref, deps)
+}
+
+export async function zakonczAutoryzacjeWPrzegladarce(db: PrismaClient, ref: KontoRef, callback: CallbackAllegro, deps: AutoryzacjaDeps): Promise<WynikSprawdzenia> {
+  return wykonajAutoryzacje(db, ref, deps, callback)
+}
+
+const BRAK: WynikSprawdzenia = { stan: 'brak', komunikat: 'Nie ma pasującego połączenia. Wróć do konta Allegro i rozpocznij je ponownie.' }
+
+async function wykonajAutoryzacje(db: PrismaClient, ref: KontoRef, deps: AutoryzacjaDeps, callback?: CallbackAllegro): Promise<WynikSprawdzenia> {
   const oauth = await klientOAuth(db, ref, deps)
   const now = (deps.now ?? (() => new Date()))()
   const names = [S.autoryzacja, S.access, S.refresh, S.expiresAt, S.scope, S.rejected]
   const wynik = await podBlokadaSekretow<WynikSprawdzenia>(db, scopeOf(ref), S.autoryzacja, names, deps.src.env, async (cur, zapisz) => {
     const t = czytajTrwajaca(cur[S.autoryzacja])
-    if (!t) {
-      await zapisz({}, [S.autoryzacja])
-      return { stan: 'brak', komunikat: 'Nie ma trwającego połączenia. Kliknij „Połącz z Allegro”.' }
-    }
+    if (!t) return BRAK
+    if (callback) {
+      const adres = adresCallbackAllegro(deps.src.env)
+      if (t.typ !== 'przegladarka' || t.state !== callback.state || t.rozpoczal !== deps.actorId || kontoZeStateAllegro(callback.state)?.channelAccountId !== ref.channelAccountId || !adres.ok || t.redirectUri !== adres.url || t.authUrl !== oauth.authUrl || t.clientId !== oauth.clientId) return BRAK
+    } else if (t.typ !== 'device') return BRAK
     if (new Date(t.wazneDo) <= now) {
       await zapisz({}, [S.autoryzacja])
-      return { stan: 'wygasla', komunikat: 'Link wygasł przed zatwierdzeniem w Allegro. Kliknij „Połącz z Allegro” jeszcze raz.' }
+      return { stan: 'wygasla', komunikat: 'Link połączenia wygasł. Rozpocznij połączenie z Allegro ponownie.' }
     }
-    const za = Math.ceil((new Date(t.nastepneOdpytanie).getTime() - now.getTime()) / 1000)
-    if (za > 0) return { stan: 'czeka', zaSek: za }
+    if (callback?.error) {
+      await zapisz({}, [S.autoryzacja])
+      return callback.error === 'access_denied'
+        ? { stan: 'odmowa', komunikat: 'W Allegro odmówiono dostępu. Dotychczasowe połączenie działa dalej.' }
+        : { stan: 'blad', komunikat: 'Allegro nie zatwierdziło dostępu. Rozpocznij połączenie ponownie.' }
+    }
+    if (t.typ === 'przegladarka' && (!callback?.code || callback.code.length > 2048)) return BRAK
+    if (t.typ === 'device') {
+      const za = Math.ceil((new Date(t.nastepneOdpytanie).getTime() - now.getTime()) / 1000)
+      if (za > 0) return { stan: 'czeka', zaSek: za }
+    }
     const dalej = async (odstep: number): Promise<WynikSprawdzenia> => {
       await zapisz({ [S.autoryzacja]: JSON.stringify({ ...t, odstepSek: odstep, nastepneOdpytanie: new Date(now.getTime() + odstep * 1000).toISOString() }) })
       return { stan: 'czeka', zaSek: odstep }
     }
+    let tokens: AllegroTokenSet
     try {
-      const tokens = await pollAllegroDeviceToken(oauth, t.deviceCode)
-      await zapisz(
-        { [S.access]: tokens.accessToken, [S.refresh]: tokens.refreshToken, [S.expiresAt]: tokens.expiresAt.toISOString(), [S.scope]: tokens.scope ?? t.zakres }, // przyznany przez Allegro wygrywa z żądanym
-        [S.autoryzacja, S.rejected],
-      )
-      // nowe połączenie z Allegro (może inne konto sprzedawcy) = pełny zapis stanów, bez pomijania
-      await uniewaznijKonto(db, ref).catch((e) => console.warn(`[rejestr-synchronizacji] ${ref.channel}/${ref.channelAccountId}: kasowanie skrótów po połączeniu nieudane (${e instanceof Error ? e.message : String(e)})`))
-      return { stan: 'gotowe', komunikat: 'Połączono z Allegro. Sprawdzam połączenie.' }
+      tokens = t.typ === 'device' ? await pollAllegroDeviceToken(oauth, t.deviceCode) : await exchangeAllegroAuthorizationCode(oauth, callback!.code!, t.redirectUri, t.verifier)
     } catch (e) {
-      if (!(e instanceof AllegroOAuthError)) return dalej(t.odstepSek)
-      if (e.code === 'authorization_pending') return dalej(t.odstepSek)
-      if (e.code === 'slow_down') return dalej(t.odstepSek + 5)
-      if (e.code === 'access_denied') {
-        await zapisz({}, [S.autoryzacja])
-        return { stan: 'odmowa', komunikat: 'W Allegro odmówiono dostępu. Nic nie zapisano; dotychczasowe połączenie (jeśli było) działa dalej.' }
+      if (t.typ === 'device') {
+        if (!(e instanceof AllegroOAuthError) || e.code === 'authorization_pending') return dalej(t.odstepSek)
+        if (e.code === 'slow_down') return dalej(t.odstepSek + 5)
+        if (e.retryable) return dalej(t.odstepSek)
       }
-      if (e.code === 'expired_token' || e.code === 'invalid_grant') {
-        await zapisz({}, [S.autoryzacja])
-        return { stan: 'wygasla', komunikat: 'Kod połączenia wygasł albo jest nieważny. Kliknij „Połącz z Allegro” jeszcze raz.' }
-      }
-      if (e.retryable) return dalej(t.odstepSek)
       await zapisz({}, [S.autoryzacja])
-      return { stan: 'blad', komunikat: `Połączenie przerwane (${kodBledu(e)}). Kliknij „Połącz z Allegro” jeszcze raz.` }
+      if (e instanceof AllegroOAuthError && e.code === 'access_denied') return { stan: 'odmowa', komunikat: 'W Allegro odmówiono dostępu. Dotychczasowe połączenie działa dalej.' }
+      if (e instanceof AllegroOAuthError && (e.code === 'expired_token' || e.code === 'invalid_grant')) return { stan: 'wygasla', komunikat: 'Kod połączenia wygasł albo jest nieważny. Rozpocznij połączenie z Allegro ponownie.' }
+      return { stan: 'blad', komunikat: `Połączenie przerwane (${kodBledu(e)}). Rozpocznij połączenie z Allegro ponownie.` }
     }
+    await zapisz({ [S.access]: tokens.accessToken, [S.refresh]: tokens.refreshToken, [S.expiresAt]: tokens.expiresAt.toISOString(), [S.scope]: tokens.scope ?? t.zakres }, [S.autoryzacja, S.rejected])
+    await uniewaznijKonto(db, ref).catch(() => console.warn('[allegro-autoryzacja] nie unieważniono skrótów po połączeniu'))
+    return { stan: 'gotowe', komunikat: 'Połączono z Allegro. Sprawdzam połączenie.' }
   })
-  if (!wynik) return { stan: 'brak', komunikat: 'Nie ma trwającego połączenia. Kliknij „Połącz z Allegro”.' }
+  if (!wynik) return BRAK
   if (wynik.stan === 'gotowe') {
     await audit(db, ref, deps.actorId, { allegroAutoryzacja: 'zapisana' })
-    // nowe tokeny (np. z brakującym zakresem): odczyt zwrotów wstrzymany po błędzie trwałym rusza od najbliższego przebiegu
-    await wznowOdczytZwrotow(db, ref, now).catch((e) => console.warn(`[allegro-autoryzacja] ${ref.channel}/${ref.channelAccountId}: wznowienie odczytu zwrotów nieudane (${e instanceof Error ? e.message : String(e)})`))
-    try {
-      await zlecTestPoNaprawie(db, ref, now) // konto wyłączone po błędach wraca po udanym teście
-    } catch {
-      // test połączenia to dodatek: tokeny już zapisane
-    }
+    await wznowOdczytZwrotow(db, ref, now).catch(() => console.warn('[allegro-autoryzacja] nie wznowiono odczytu zwrotów'))
+    await zlecTestPoNaprawie(db, ref, now).catch(() => undefined)
   } else if (wynik.stan !== 'czeka' && wynik.stan !== 'brak') {
-    // „brak” (druga karta, stary zegar po zakończeniu) nie zmienia stanu, więc bez wpisu w historii
     await audit(db, ref, deps.actorId, { allegroAutoryzacja: wynik.stan })
   }
   return wynik
