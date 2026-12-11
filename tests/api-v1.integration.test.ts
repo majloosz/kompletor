@@ -24,6 +24,7 @@ import { tokenHash } from '@/lib/auth/sesje'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { accountsForComparison, planOrderPolls } from '@/lib/cien/harmonogram'
 import { loadShadowReading } from '@/lib/cien/stan-odczytu'
+import { wylaczKonto } from '@/lib/kanaly/konta'
 import { applyOrgPreset } from '@/lib/organizacje'
 import { ingestOrder, ValidationError } from '@/lib/rdzen/zamowienia'
 import { ACME_PRESET } from '@/tests/preset-testowy'
@@ -604,6 +605,8 @@ describe('rdzeń i cień: EASYTOOLS', () => {
     expect(acc).toMatchObject({ channelAccountId: 'acme', name: 'EasyTools' })
     await truncateAll()
     await applyOrgPreset(sys, { ...ACME_PRESET, id: ORG_A, slug: 'test-a', name: 'Firma testowa A' })
+    expect(await a.channelConfig.findFirst({ where: { channel: 'EASYTOOLS' } })).toMatchObject({ channelAccountId: 'acme', active: false })
+    await wylaczKonto(a, { channel: 'EASYTOOLS', channelAccountId: 'acme' }, true, { actorId: 'test' })
     expect(await a.channelConfig.findFirst({ where: { channel: 'EASYTOOLS' } })).toMatchObject({ channelAccountId: 'acme', active: true })
     const plan = await planOrderPolls(a, defaultRegistry(), new Date())
     expect(plan.withoutAdapter).toEqual([])

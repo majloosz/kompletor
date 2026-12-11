@@ -6,6 +6,7 @@ import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { loadChannelAccounts } from '@/lib/adaptery/konta'
 import { accountsForComparison } from '@/lib/cien/harmonogram'
 import { pollAccount } from '@/lib/cien/odczyt-zamowien'
+import { wylaczKonto } from '@/lib/kanaly/konta'
 import { setSecret } from '@/lib/sekrety'
 import { dodajKonto, testKonta } from '@/scripts/konto-kanalu'
 import { testDb, truncateAll } from './db'
@@ -38,6 +39,8 @@ async function dodaj() {
 describe('konto Shoper na atrapie', () => {
   it('dodaj → sekret → test połączenia; drugie dodanie odmówione', async () => {
     await dodaj()
+    expect(await db.channelConfig.findFirstOrThrow({ where: SCOPE })).toMatchObject({ active: false })
+    await wylaczKonto(db, SCOPE, true, { actorId: 'test-a' })
     const acc = (await loadChannelAccounts(db)).find((a) => a.channel === 'SHOPER')!
     expect(acc).toMatchObject({ channelAccountId: 'sklep1', adapterKey: 'shoper.rest.v1', config: { baseUrl: at.host }, active: true })
     await expect(dodaj()).rejects.toThrow(/już istnieje/)
@@ -53,6 +56,7 @@ describe('konto Shoper na atrapie', () => {
   it('odczyt do cienia: oferta z importu rezerwuje, pozycja bez oferty → do wyjaśnienia; konto pominięte w porównaniu z BL', async () => {
     await dodaj()
     await setSecret(db, 'SHOPER_ACCESS_TOKEN', TOKEN, ENV, SCOPE)
+    await wylaczKonto(db, SCOPE, true, { actorId: 'test-a' })
     const a = await product(db, 'A', 5)
     await db.channelOffer.create({ data: { ...SCOPE, externalId: '10', productId: a, qtyBasePerOffer: 1 } })
     at.putOrder({ externalId: '1', state: 'open', offer: '10', qty: 2, createdAt: new Date(T.getTime() - 3600_000), modifiedAt: new Date(T.getTime() - 3600_000) })

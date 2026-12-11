@@ -11,6 +11,7 @@ import { loadChannelAccounts } from '@/lib/adaptery/konta'
 import { AdapterRegistry } from '@/lib/adaptery/rejestr'
 import { accountsForComparison } from '@/lib/cien/harmonogram'
 import { pollAccount } from '@/lib/cien/odczyt-zamowien'
+import { wylaczKonto } from '@/lib/kanaly/konta'
 import { adapterStanowKonta, przebiegZapisuKanalow, wyslijStanyKonta, zaplanujZapisy } from '@/lib/kanaly/zapis-host'
 import { runFanout, runStockPush } from '@/lib/rdzen/propagacja'
 import { setSecret } from '@/lib/sekrety'
@@ -47,6 +48,7 @@ beforeEach(async () => {
 async function dodaj(adapter = 'idosell.admin.zapis.v1') {
   await dodajKonto(db, registry, { kanal: 'IDOSELL', konto: 'ido1', nazwa: 'Sklep IdoSell', adapter, config: { baseUrl: at.host } }, 'test-a')
   await setSecret(db, 'IDOSELL_API_KEY', KEY, ENV, IDO)
+  await wylaczKonto(db, IDO, true, { actorId: 'test-a' })
 }
 const konto = async () => (await loadChannelAccounts(db)).find((a) => a.channel === 'IDOSELL')!
 

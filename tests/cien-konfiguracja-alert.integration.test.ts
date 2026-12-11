@@ -62,15 +62,14 @@ describe('krok 1: seed przy starcie uzupełnia ustawienia kont ACME (tylko puste
     expect(after).toEqual(before) // także updatedAt: bez zapisu
   })
 
-  it('nowa instalacja: konta zakładane od razu z ustawieniami i adapterem z seed/acme-kanaly.ts', async () => {
+  it('nowa instalacja: konta nieaktywne, z ustawieniami i adapterem z seed/acme-kanaly.ts', async () => {
     await truncateAll(db)
     const s = await applyOrgPreset(sys, ACME_PRESET)
     expect(s).toMatchObject({ created: true, channels: 6, channelSettings: 0 }) // + EasyTools
     const sd = await sys.channelConfig.findFirstOrThrow({ where: { organizationId: 'acme', channelAccountId: '7100001' } })
     expect(sd).toMatchObject({ adapterKey: 'woo.rest.v1', config: { baseUrl: 'https://sklepdemo.pl', envPrefix: 'SD_WC' } })
-    // KolorowyKubek (sklep do wyłączenia, 27.10.2026): konto jest, ale nieaktywne — cień go nie czyta
     const active = Object.fromEntries((await sys.channelConfig.findMany({ where: { organizationId: 'acme' } })).map((r) => [r.channelAccountId, r.active]))
-    expect(active).toEqual({ '7100001': true, '7100002': true, '7100003': false, '71045': true, '30193': true, acme: true })
+    expect(active).toEqual({ '7100001': false, '7100002': false, '7100003': false, '71045': false, '30193': false, acme: false })
   })
 })
 

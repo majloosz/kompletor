@@ -138,7 +138,7 @@ describe('konta z panelu', () => {
     expect(a).toEqual({ channel: 'WOO', channelAccountId: 'sklep-testowy-1' })
     expect(b.channelAccountId).toBe('sklep-testowy-2')
     const cfg = await db.channelConfig.findFirstOrThrow({ where: { channelAccountId: a.channelAccountId } })
-    expect(cfg).toMatchObject({ adapterKey: 'woo.rest.v1', active: true, stockMode: 'CIEN', statusMode: 'CIEN', config: { baseUrl: 'https://sklep.example', pageSize: 2 } })
+    expect(cfg).toMatchObject({ adapterKey: 'woo.rest.v1', active: false, stockMode: 'CIEN', statusMode: 'CIEN', config: { baseUrl: 'https://sklep.example', pageSize: 2 } })
     expect(await resolveSecrets(db, ['WOO_CONSUMER_KEY'], SRC, a)).toEqual({ WOO_CONSUMER_KEY: CK })
     const audit = JSON.stringify(await db.auditLog.findMany())
     expect(audit).toContain('WOO_CONSUMER_KEY')
@@ -160,7 +160,8 @@ describe('konta z panelu', () => {
   it('hosting: adapter konta z panelu (polling, przegląd, odbiorca) sprawdza DNS przed żądaniem', async () => {
     await firma(db)
     const env = { APP_ENCRYPTION_KEY: KEY, APP_MODE: 'hosted' }
-    await dodajKonto(db, { adapterKey: 'woo.rest.v1', name: 'Sklep hostingu', form: { baseUrl: 'https://sklep.example/', WOO_CONSUMER_KEY: CK, WOO_CONSUMER_SECRET: CS } }, { ...OPTS, env })
+    const ref = await dodajKonto(db, { adapterKey: 'woo.rest.v1', name: 'Sklep hostingu', form: { baseUrl: 'https://sklep.example/', WOO_CONSUMER_KEY: CK, WOO_CONSUMER_SECRET: CS } }, { ...OPTS, env })
+    await wylaczKonto(db, ref, true, OPTS)
     const acc = (await loadChannelAccounts(db)).find((x) => x.channel === 'WOO')!
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json([], 200, { 'x-wp-total': '0', 'x-wp-totalpages': '1' }))
     try {
@@ -188,6 +189,7 @@ describe('konta z panelu', () => {
   it('edycja nie gubi envPrefix, puste pole sekretu = bez zmiany, wyłączenie nie kasuje danych', async () => {
     await firma(db)
     const a = await dodajSklep()
+    await wylaczKonto(db, a, true, OPTS)
     await db.channelConfig.update({ where: { organizationId_channel_channelAccountId: { organizationId: ORG_A, ...a } }, data: { config: { baseUrl: 'https://sklep.example', envPrefix: 'SD_WC' } } })
     await zmienKonto(db, a, { name: 'Nowa nazwa', form: { baseUrl: 'https://inny.example', pollIntervalSec: '120' } }, OPTS)
     expect((await db.channelConfig.findFirstOrThrow({ where: { channelAccountId: a.channelAccountId } })).config).toEqual({ baseUrl: 'https://inny.example', envPrefix: 'SD_WC', pollIntervalSec: 120 })
@@ -342,6 +344,7 @@ describe('pobranie ofert, firma bez BL i bez wFirmy', () => {
   it('konto firmy bez BL nie trafia do porównania z BL', async () => {
     await firma(db)
     const a = await dodajSklep()
+    await wylaczKonto(db, a, true, OPTS)
     expect((await accountsForComparison(db)).map((x) => x.channelAccountId)).not.toContain(a.channelAccountId)
     await db.organization.update({ where: { id: ORG_A }, data: { settings: { baselinker: { inventoryId: '777' } } } })
     expect((await accountsForComparison(db)).map((x) => x.channelAccountId)).toContain(a.channelAccountId)
@@ -350,6 +353,7 @@ describe('pobranie ofert, firma bez BL i bez wFirmy', () => {
   it('firma z tokenem BL bez inventory: konto z panelu w porównaniu, jak w firmaMaBl', async () => {
     await firma(db)
     const a = await dodajSklep()
+    await wylaczKonto(db, a, true, OPTS)
     expect((await accountsForComparison(db, SRC)).map((x) => x.channelAccountId)).not.toContain(a.channelAccountId)
     await setSecret(db, 'BASELINKER_TOKEN', 'token-bl-testowy', ENV)
     expect((await accountsForComparison(db, SRC)).map((x) => x.channelAccountId)).toContain(a.channelAccountId)
@@ -396,7 +400,8 @@ describe('firma z BL', () => {
 describe('runda 3: limit rabatu adaptera z ustawień firmy', () => {
   it('host podaje adapterowi Woo `faktury.rabatMaksProcent` firmy: rabat 40% przy limicie 30 zostaje bez rozkładu, przy 50 rozłożony', async () => {
     await firma(db)
-    await dodajSklep()
+    const ref = await dodajSklep()
+    await wylaczKonto(db, ref, true, OPTS)
     shop.orders.set(77, {
       id: 77,
       status: 'processing',
