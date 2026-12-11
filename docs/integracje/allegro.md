@@ -17,12 +17,20 @@ Ten opis jest dla osoby, która sprzedaje na Allegro i chce podłączyć konto d
 
 ## Połączenie konta krok po kroku
 
-1. Na stronie Allegro dla programistów (`apps.developer.allegro.pl`) zarejestruj aplikację **bez dostępu do przeglądarki** (logowanie kodem z urządzenia, „device flow”) `[do potwierdzenia]`. Skopiuj Client ID i Client Secret. Użyj **osobnej** aplikacji dla Kompletora, nie tej, z której korzysta BaseLinker albo inny program: Allegro unieważnia stary token po odświeżeniu, więc dwa programy na jednej parze tokenów psują sobie dostęp.
-2. W Kompletorze: **Dodaj sklep** → **Allegro**, wklej Client ID i Client Secret, kliknij **Zapisz konto**, a następnie na ekranie konta wybierz połączenie z Allegro. Pola „Nazwa aplikacji (User-Agent)”, adresy API i autoryzacji są w „Zaawansowane” i mają wartości domyślne; sandbox Allegro wpisujesz tam (`https://api.allegro.pl.allegrosandbox.pl`, `https://allegro.pl.allegrosandbox.pl`). Kreator zakłada od razu wersję konta z zapisem, ale z **wyłączonym** zapisem i w trybie „Tylko podgląd”, więc później nie trzeba niczego przełączać, a do tego czasu nic nie wychodzi.
-3. Ekran konta pokaże przycisk **Otwórz Allegro i zatwierdź** i kod (np. `ABC-123`). Właściciel konta Allegro loguje się, sprawdza, że kod się zgadza, i klika „Zezwól”. Na innym urządzeniu można wejść na podany adres i wpisać kod ręcznie. Link jest ważny ok. godziny.
-4. Ekran sam sprawdza wynik co kilka sekund. Po zatwierdzeniu pokazuje „Połączone”; nieaktywne konto nie zleca automatycznego testu połączenia. Odmowa w Allegro albo wygaśnięcie linku niczego nie zapisuje; wtedy klikasz „Połącz z Allegro” jeszcze raz. „Anuluj” przerywa czekanie.
+1. Na [stronie aplikacji Allegro](https://apps.developer.allegro.pl) otwórz istniejącą aplikację i skopiuj Client ID oraz Client Secret. Obsługujemy aplikacje z dostępem do przeglądarki i bez niego. Nie współdziel pary tokenów z innym programem, bo odświeżenie zużywa refresh token.
+2. W Kompletorze: **Dodaj sklep** → **Allegro**, wklej klucze i kliknij **Zapisz konto**. Na ekranie konta w sekcji **Połączenie z Allegro** zaznacz komplet potrzebnych funkcji. Do etykiet wybierz **Nadawanie Wysyłam z Allegro**, a do numerów nadania **Status i numer nadania w zamówieniu**. Nowe konto jest nieaktywne, zapis pozostaje wyłączony.
+3. Wybierz przycisk zgodny z typem aplikacji:
+   - **Połącz w przeglądarce** dla aplikacji z dostępem do przeglądarki. W ustawieniach aplikacji Allegro dodaj dokładny adres przekierowania pokazany na ekranie konta: `https://<adres-panelu>/api/kanaly/allegro/callback`. Kliknij przycisk i zatwierdź konto sprzedawcy oraz zgody w Allegro. Wrócisz do Kompletora. Użyj tej samej przeglądarki i sesji użytkownika. Link jest ważny 15 minut.
+   - **Połącz z Allegro** dla aplikacji bez przeglądarki. Otwórz otrzymany link, porównaj kod i kliknij „Zezwól”. Możesz też wpisać kod na innym urządzeniu. Ekran sam sprawdza wynik co kilka sekund.
+4. Po zatwierdzeniu pojawi się „Połączone”. Dostęp zależy od funkcji zatwierdzonych w Allegro i trybu konta w Kompletorze. Tokeny odnawiają się automatycznie. Odmowa lub wygaśnięcie zachowuje dotychczasowe połączenie. Nowe rozpoczęcie zastępuje wcześniejsze czekanie, a „Anuluj” je przerywa. Tryby pracy i zgody na zapis ustawiasz osobno.
 
-Administrator może połączyć konto także poleceniem na serwerze (to samo co przycisk, przydatne bez dostępu do panelu):
+### Adres panelu dla połączenia w przeglądarce
+
+Administrator ustawia w `.env` adres HTTPS panelu z nazwą domeny, np. `APP_PUBLIC_URL=https://kompletor.firma.pl`, zapasowo `PANEL_URL`. Bez ścieżki, parametrów i kotwicy. `APP_PUBLIC_URL` ma pierwszeństwo. `compose.yaml` przekazuje oba ustawienia do usługi `web`. Po zmianie odtwórz kontener `web` zgodnie z procedurą wdrożenia. Bez adresu połączenie w przeglądarce jest wyłączone z podanym powodem, a Device Flow nadal działa.
+
+Adres przekierowania w Allegro musi być identyczny z pokazanym w Kompletorze. Dla sandboxa użyj aplikacji i adresów API/autoryzacji sandbox. [Oficjalny opis Allegro](https://developer.allegro.pl/tutorials/uwierzytelnianie-i-autoryzacja-zlq9e75GdIR) potwierdza typy aplikacji, edytowalny adres przekierowania i PKCE.
+
+Administrator może uruchomić Device Flow także poleceniem na serwerze (wymaga aplikacji bez dostępu do przeglądarki):
 
 ```
 docker compose exec web kompletor cien allegro-autoryzuj --konto <identyfikator konta> [--z-przesylkami] [--z-ofertami]
@@ -153,7 +161,6 @@ szablon „Brak towaru” przy takim zamówieniu nie prosi o numer konta.
 - Nie zakłada aplikacji w Allegro i nie wypełnia Client ID za Ciebie (krok 1 połączenia robisz na stronie Allegro).
 - Nie przełącza trybu konta przy połączeniu ani przy włączeniu zapisu: tryb to osobna sekcja **Stan konta**.
 - Nie pokazuje tokenów ani kodu urządzenia: są tylko zaszyfrowane w bazie.
-- Nie używa logowania z przekierowaniem na adres panelu (authorization code): device flow działa także, gdy panel nie ma publicznego adresu.
 - Nie zmienia cen, opisów, zdjęć i nie wystawia nowych ofert.
 - Kuriera po paczki zamawia tylko w module Wysyłam z Allegro (przycisk „Zamów kuriera” albo automat). Protokołu odbioru z Allegro jeszcze nie pobiera: lista przesyłek (menu → „Przesyłki”) drukuje własną listę przekazanych paczek z miejscem na podpis kuriera ([Przesyłki](../przesylki.md)).
 - Nie anuluje paczki, którą kurier już odebrał: wtedy tylko w Allegro.
@@ -164,7 +171,7 @@ szablon „Brak towaru” przy takim zamówieniu nie prosi o numer konta.
 
 ## Do potwierdzenia na koncie sandbox
 
-- Rodzaj aplikacji w Allegro dla device flow (krok 1 połączenia).
+- Pełne połączenie Authorization Code + PKCE z rzeczywistym kontem sandbox, w tym powrót na skonfigurowany adres panelu; testy automatyczne korzystają z atrapy.
 - Treść odpowiedzi Allegro przy zakończeniu i wznowieniu oferty (komenda publikacji END / ACTIVATE): sprawdzone na atrapie według dokumentacji Allegro, nie na koncie.
 - Odpowiedź Allegro na powtórne wysłanie tej samej komendy stanów (Kompletor przyjmuje „komenda istnieje”, a przy innej odmowie sprawdza, czy Allegro zna komendę, i czyta jej wynik).
 - Jak długo Allegro pamięta komendy utworzenia przesyłki (Kompletor przy każdym tworzeniu czyta wszystkie pięć prób tej samej przesyłki, więc zapomniana stara próba nie prowadzi do drugiej płatnej etykiety).

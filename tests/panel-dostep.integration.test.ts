@@ -481,8 +481,11 @@ describe('strażnik: bez sesji nic nie jest dostępne', () => {
 
   it('jedyna trasa /api/kanaly bez sesji to klucze ze sklepu Woo; bramką jest przyjmijKluczeWoo (podpis przed bazą)', () => {
     const routes = appFiles.filter((f) => f.startsWith('app/api/kanaly/') && /route\.ts$/.test(f))
-    expect(routes).toEqual(['app/api/kanaly/woo/klucze/route.ts'])
-    const src = readFileSync(path.join(ROOT, routes[0]!), 'utf8')
+    expect(routes.sort()).toEqual(['app/api/kanaly/allegro/callback/route.ts', 'app/api/kanaly/woo/klucze/route.ts'])
+    const allegro = readFileSync(path.join(ROOT, 'app/api/kanaly/allegro/callback/route.ts'), 'utf8')
+    expect(allegro).toMatch(/requirePermissionApi\('ustawienia'\)/)
+    expect(allegro).not.toMatch(/systemPrisma|createSystemClient|createOrgClient|prismaForOrg|console\./)
+    const src = readFileSync(path.join(ROOT, 'app/api/kanaly/woo/klucze/route.ts'), 'utf8')
     // tylko POST (i GET z odmową), klient bazy wyłącznie przez fabrykę podaną bramce (firma z podpisanego user_id)
     expect([...src.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]).sort()).toEqual(['GET', 'POST'])
     expect(src).toMatch(/przyjmijKluczeWoo\(body, \{ env: process\.env, db: prismaForOrg \}\)/)

@@ -65,7 +65,7 @@ const OPIS: Partial<Record<Channel, Omit<Platforma, 'channel' | 'adapterKey' | '
     nazwa: 'Allegro',
     opis: 'Konto sprzedawcy Allegro.',
     znak: 'A',
-    skadKlucze: 'Na apps.developer.allegro.pl zarejestruj aplikację (bez dostępu do przeglądarki) i skopiuj Client ID i Client Secret. Po zapisie klikniesz „Połącz z Allegro”.',
+    skadKlucze: 'Na apps.developer.allegro.pl otwórz swoją aplikację i skopiuj Client ID i Client Secret. Obsługujemy aplikacje z dostępem do przeglądarki oraz bez niego. Po zapisie wybierzesz sposób połączenia na ekranie konta.',
     pomoc: '/pomoc/integracje-allegro',
   },
   EMPIK: {

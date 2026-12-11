@@ -70,6 +70,10 @@ const nextConfig: NextConfig = {
         source: BEZ_PAMIECI_PODRECZNEJ,
         headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
       },
+      {
+        source: '/api/kanaly/allegro/callback',
+        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+      },
     ]
   },
 }
