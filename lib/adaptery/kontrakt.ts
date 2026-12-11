@@ -833,6 +833,7 @@ export interface ShipmentInput {
 }
 
 export interface PreparedParcel {
+  profilPaczkiId?: string
   courierCode: string | null
   gabaryt: string | null
   sideXCm: number | null
@@ -989,6 +990,8 @@ export function missingAddressProblems(d: RecipientAddress): RecipientProblem[] 
 
 export interface ShipmentCreateRequest {
   parcel: PreparedParcel
+  metodaDostawy?: string | null
+  punktOdbioru?: string | null
   /** Przewoźnik zamówienia (np. DPD_EMPIK = salon Empik), zamiast zgadywania po kodach ostrzeżeń. */
   carrier: Carrier
   /**

@@ -45,7 +45,7 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
   if (paczkomat && !parcel.pickupPoint) throw new Error('Przesyłka nie jest gotowa: punkt')
   const szablon = isGabaryt(parcel.gabaryt) ? SZABLON_INPOST[parcel.gabaryt] : undefined
   if (paczkomat && !szablon) throw new Error('Przesyłka nie jest gotowa: gabaryt')
-  if (!paczkomat && (parcel.sideXCm === null || parcel.sideYCm === null || parcel.sideZCm === null || parcel.weightKg === null)) throw new Error('Przesyłka nie jest gotowa: wymiary')
+  if ((!paczkomat || parcel.profilPaczkiId) && (![parcel.sideXCm, parcel.sideYCm, parcel.sideZCm, parcel.weightKg].every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0))) throw new Error('Przesyłka nie jest gotowa: wymiary')
   // pełny adres idzie zawsze, gdy jest; przy paczkomacie niepełny adres domowy pomijamy (FAQ integracji InPost:
   // adres niepotrzebny przy paczkomacie), zamiast wysyłać ulicę bez numeru albo zgadywać numer. Kurier: adres wymagany.
   const adresPelny = !!(recipient.ulica && recipient.numerDomu && recipient.kodPocztowy && recipient.miasto)
@@ -71,9 +71,9 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
         : {}),
     },
     // [NIEPEWNE: dokładny kształt parcels; paczkomat szablonem, kurier wymiarami w mm i wagą w kg]
-    parcels: paczkomat
+    parcels: paczkomat && !parcel.profilPaczkiId
       ? [{ template: szablon }]
-      : [{ dimensions: { length: parcel.sideXCm! * 10, width: parcel.sideYCm! * 10, height: parcel.sideZCm! * 10, unit: 'mm' }, weight: { amount: parcel.weightKg, unit: 'kg' } }],
+      : [{ ...(paczkomat ? { template: szablon } : {}), dimensions: { length: (parcel.profilPaczkiId ? parcel.sideZCm! : parcel.sideXCm!) * 10, width: parcel.sideYCm! * 10, height: (parcel.profilPaczkiId ? parcel.sideXCm! : parcel.sideZCm!) * 10, unit: 'mm' }, weight: { amount: parcel.weightKg, unit: 'kg' } }],
     custom_attributes: { sending_method: ustawienia.sendingMethod, ...(paczkomat ? { target_point: parcel.pickupPoint } : {}) },
     // [NIEPEWNE: czy pobranie wymaga ubezpieczenia co najmniej na tę kwotę] — przygotowane z ostrzeżeniem `pobranie_ubezpieczenie`
     ...(parcel.codAmount !== null ? { cod: pln(parcel.codAmount), insurance: pln(parcel.codAmount) } : {}),

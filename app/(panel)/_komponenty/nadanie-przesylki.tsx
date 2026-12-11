@@ -210,7 +210,7 @@ export function NadaniePrzesylki({
   const aktywna = aktywnaPrzesylka || !!zeZdarzenia
   const reczna = p?.stan === 'UTWORZONA' ? p.reczna : null
   const wpis = stan.reczna?.wpis ?? null
-  const gabaryty = gabarytZPakowania ? stan.gabaryty.filter((g) => g.kod === gabarytZPakowania) : stan.gabaryty
+  const gabaryty = gabarytZPakowania ? stan.gabaryty.filter((g) => g.kod === gabarytZPakowania || g.kod.startsWith('profil_')) : stan.gabaryty
   const lista = gabaryty.length ? gabaryty : [{ kod: '', nazwa: stan.modul ?? 'przewoźnik' }]
   // ostrzeżenia do potwierdzenia jako zwykły krok przed nadaniem (z podglądu od razu, z odpowiedzi nadania,
   // gdy podgląd się zestarzał), a nie odmowa po pierwszym kliknięciu
@@ -373,7 +373,7 @@ export function NadaniePrzesylki({
         <>
           <div className="ui-akcje-lista np-utworz">
             {lista.map((g) => (
-              <Przycisk key={g.kod || 'jeden'} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
+              <Przycisk key={g.kod || 'jeden'} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen && (!g.kod.startsWith('profil_') || noweDoPotwierdzenia) ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
                 {doPotwierdzenia.length ? `Potwierdzam i tworzę przesyłkę: ${g.nazwa}` : `Utwórz przesyłkę: ${g.nazwa}`}
               </Przycisk>
             ))}
