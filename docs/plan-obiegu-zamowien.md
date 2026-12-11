@@ -1,5 +1,7 @@
 # Pilotaż obiegu zamówień w Kompletorze
 
+Jak przejąć zamówienia z WooCommerce i Allegro, zarezerwować towar w Fakturowni i wystawić dokument po nadaniu paczki.
+
 ## Przebieg zamówienia
 
 1. Zaimportuj zamówienie z WooCommerce albo Allegro i sprawdź pozycje, płatność oraz dane dostawy. Pilotaż obejmuje te dwa kanały. Do obiegu trafiają zamówienia przyjęte od daty włączenia rezerwacji na kontach w trybie „Praca”.

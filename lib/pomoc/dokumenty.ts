@@ -44,6 +44,7 @@ export const DOZWOLONE = [
   'karta-zamowienia', // co biuro robi z karty zamówienia; układ (Wysyłka, Dane do faktury, Szczegóły), odczyt i „Edytuj”
   'zwroty-i-reklamacje', // przyjęcie, statusy, na stan albo uszkodzone, korekta, zwroty Allegro
   'pakowanie', // kolejka, lista zbierania, koszyki, stanowisko; „Przyjechał kurier” = „Wysłane”
+  'plan-obiegu-zamowien',
   'przesylki', // utworzenie przesyłki, numer nadania, etykieta, poprawka adresu; lista przesyłek, protokół odbioru, druk wielu etykiet, wyszukiwarka punktów; GLS przez ADE (opis w integracje/gls.md)
   'poczta', // maile do klientów i biura, szablony, reset hasła; zaproszenia, odbicia, dane firmy; czytnik odbić (IMAP)
   'powiadomienia',
