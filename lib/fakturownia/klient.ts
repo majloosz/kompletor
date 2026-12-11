@@ -4,6 +4,7 @@
 // wtedy żądanie przed przetworzeniem. 5xx przy zapisie zostaje niejasne (dokument mógł powstać) i idzie do wołającego,
 // który odszukuje dokument po `oid` albo numerze, zanim spróbuje drugi raz.
 // Token ani treść żądania nie trafiają do komunikatów błędów.
+import { createHash } from 'node:crypto'
 import { type FetchLike, fetchWithTimeout, SourceError, sleep, Throttle } from '../zrodla/http'
 
 /** Subdomena konta: litery, cyfry i myślnik (np. `firma` z `firma.fakturownia.pl`). */
@@ -40,6 +41,10 @@ export interface OpcjeKlienta {
   /** Najkrótsza przerwa przed ponowieniem (ms), rośnie ×2. */
   przerwaMs?: number
   timeoutMs?: number
+}
+
+export function kluczKontaFakturowni(api: KlientFakturowni): string {
+  return createHash('sha256').update(`fakturownia.v1:${api.origin}`).digest('hex')
 }
 
 type Parametry = Record<string, string | number | undefined>

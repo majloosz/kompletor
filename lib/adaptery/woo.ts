@@ -334,6 +334,7 @@ export function wooOrderZRabatem(raw: Record<string, unknown>, opts: OpcjeZamowi
     statusRank: known?.rank ?? null,
     lifecycle: known?.lifecycle ?? 'OPEN',
     paymentState: paymentOf(raw, status),
+    ...(metoda !== 'cod' && str(raw['date_paid_gmt']) ? { paidAt: readDate(raw['date_paid_gmt'], 'data wpłaty Woo', true) } : {}),
     paymentMethod: str(raw['payment_method_title']) ?? str(raw['payment_method']) ?? '(brak)',
     // `failed`: bramka odrzuciła płatność (pusta metoda przy `failed` = bramka online, offline zawsze ma identyfikator);
     // `pending` z bramką: klient nie dokończył płatności w bramce (sklep wciąż czeka na wpłatę)

@@ -9,10 +9,11 @@
 // Każdy wydruk ma wszystkie pozycje zamówienia: brakująca część stoi w tej samej tabeli z oznaczeniem „BRAK”, żeby
 // magazyn mógł ją jeszcze poszukać na półce. Zamówienie z samymi brakami nie dostaje karty do zbierania (nie ma czego
 // zebrać i nie zaczyna zbierania), tylko wydruk informacyjny z całą zawartością, także z kolejki pakowania.
-import type { OrderStatus, PrismaClient } from '@prisma/client'
+import type { Order, OrderStatus, PrismaClient } from '@prisma/client'
 import { miniaturyDoWydruku } from '../produkty/zdjecia'
 import { plikLogo } from '../firma/logo'
 import { organizationIdOf } from '@/lib/db'
+import { stanObieguZk } from '@/lib/fakturownia/obieg-zk'
 import { lockOrder, startPickingOnPrint } from '@/lib/rdzen/przejscia'
 import { flagsOf, mergeFlags } from '@/lib/rdzen/rezerwacja'
 import { advisoryLock, runTx, type Tx } from '@/lib/rdzen/stan'
@@ -242,8 +243,9 @@ export async function drukujKarty(
   }
 
   let juzWydrukowane: KartaJuzWydrukowana[] = []
-  const wydruki = !zam.length ? [] : await runTx(db, async (tx) => {
+  const { wydruki, czekajaceZk } = !zam.length ? { wydruki: [], czekajaceZk: [] } : await runTx(db, async (tx) => {
     const out: WydrukKarty[] = []
+    const czekajaceZk: KartaInformacyjna[] = []
     // kolejność blokad stała (po kodzie) — dwa równoległe wydruki tych samych kart nie zakleszczą się
     const poKodzie = [...zam].sort((a, b) => (a.kodZamowienia! < b.kodZamowienia! ? -1 : 1))
     for (const z of poKodzie) await advisoryLock(tx, `karta:${org}:${z.kodZamowienia}`)
@@ -261,6 +263,13 @@ export async function drukujKarty(
       }
     }
     for (const z of zam) {
+      const naSucho = z.tryb === 'CIEN'
+      const o = naSucho ? null : await lockOrder(tx, z.id)
+      const zk = o && await stanObieguZk(tx, z.id)
+      if (zk?.powod) {
+        czekajaceZk.push({ orderId: z.id, numer: z.numer, powod: `ZK: ${zk.powod}` })
+        continue
+      }
       const kod = z.kodZamowienia!
       const cudza = await tx.orderCardPrint.findFirst({ where: { orderCode: kod, orderId: { not: z.id } }, select: { id: true } })
       if (cudza) {
@@ -271,15 +280,15 @@ export async function drukujKarty(
       }
       const ostatni = await tx.orderCardPrint.findFirst({ where: { orderId: z.id }, orderBy: { printNo: 'desc' }, select: { printNo: true } })
       const printNo = (ostatni?.printNo ?? 0) + 1
-      const naSucho = z.tryb === 'CIEN'
       await tx.orderCardPrint.create({
         data: { orderId: z.id, orderCode: kod, printNo, printedAt: now, printedBy: kto.userId, dryRun: naSucho, lines: z.migawka as unknown as object },
       })
-      const zbieranie = naSucho ? false : await poWydrukuPraca(tx, z, printNo, kto.userId, now)
+      const zbieranie = o ? await poWydrukuPraca(tx, o, z, printNo, kto.userId, now) : false
       out.push({ orderId: z.id, kod: `${kod}/${printNo}`, printNo, naSucho, zbieranie })
     }
-    return out
+    return { wydruki: out, czekajaceZk }
   })
+  informacyjne.push(...czekajaceZk)
 
   const nr = new Map(wydruki.map((w) => [w.orderId, w]))
   const powody = new Map(informacyjne.map((i) => [i.orderId, i.powod]))
@@ -350,8 +359,7 @@ export function uwagiKarty(z: ZamowienieStanowiska): string | null {
  * Konto w PRACY, w transakcji wydruku: flaga „karta nieaktualna” wg stanu pozycji pod blokadą zamówienia (zdjęta, chyba
  * że edycja z kanału weszła między odczytem do PDF-u a blokadą) i T7. Zamówienia blokowane po kartach, więc kolejność stała.
  */
-async function poWydrukuPraca(tx: Tx, z: ZamowienieStanowiska, printNo: number, actorId: string, now: Date): Promise<boolean> {
-  const o = await lockOrder(tx, z.id)
+async function poWydrukuPraca(tx: Tx, o: Order, z: ZamowienieStanowiska, printNo: number, actorId: string, now: Date): Promise<boolean> {
   const lines = await tx.orderLine.findMany({ where: { orderId: z.id }, select: { id: true, productId: true, qty: true, qtyRejected: true, removed: true } })
   // tylko pozycje z kanału: brak (`b`) nie jest edycją i karta wydrukowana z brakiem jest aktualna
   const nieaktualna = !takaSamaMigawka(z.migawka.map(({ b: _b, ...m }) => m), migawkaPozycji(lines))

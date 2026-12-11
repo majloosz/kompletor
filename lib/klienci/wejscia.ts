@@ -24,6 +24,7 @@ import { zapiszZKanalu } from './zapis'
 export type ZrodloWejscia = 'BAZA' | 'KANAL' | 'BRAK'
 
 export interface WejscieDeps {
+  emailFakturowni?: boolean
   /** Moduł automatu: do `actorId` = `system:<moduł>` (np. wysylka, faktury, ksef). */
   modul: string
   /**
@@ -58,17 +59,17 @@ export async function odbiorcaDoCelu(db: PrismaClient, orderId: string, cel: Cel
     zrodloId = glowne
     d = await zBazy()
   }
-  if (d.stan === 'PELNY') return { zrodlo: 'BAZA', odbiorca: przytnijDoPowodu(odbiorcaZRekordu(d.rekord), cel) }
+  if (d.stan === 'PELNY') return { zrodlo: 'BAZA', odbiorca: przytnijDoPowodu(odbiorcaZRekordu(d.rekord), cel, deps.emailFakturowni) }
   if (d.stan === 'USUNIETE' || d.stan === 'BEZ_UPRAWNIEN' || d.stan === 'BLAD_SZYFRU' || !deps.registry || !deps.secrets) return { zrodlo: 'BRAK', odbiorca: null }
   if (d.stan === 'BRAK' && zapisKlientaWlaczony(env)) {
     const z = await zapiszZKanalu(db, zrodloId, { registry: deps.registry, secrets: deps.secrets, actorId, fetch: deps.fetch, now: deps.now })
     if (z.wynik === 'BRAK_ZRODLA') return { zrodlo: 'BRAK', odbiorca: null }
     d = await zBazy()
-    if (d.stan === 'PELNY') return { zrodlo: 'KANAL', odbiorca: przytnijDoPowodu(odbiorcaZRekordu(d.rekord), cel) }
+    if (d.stan === 'PELNY') return { zrodlo: 'KANAL', odbiorca: przytnijDoPowodu(odbiorcaZRekordu(d.rekord), cel, deps.emailFakturowni) }
     return { zrodlo: 'BRAK', odbiorca: null }
   }
   // brak klucza szyfru albo zapis wyłączony: odczyt na żądanie, tylko w pamięci (przycięty przez pobierzOdbiorce)
-  const r = await pobierzOdbiorce(db, zrodloId, { registry: deps.registry, secrets: deps.secrets, actorId, powod: cel, fetch: deps.fetch, now: deps.now })
+  const r = await pobierzOdbiorce(db, zrodloId, { registry: deps.registry, secrets: deps.secrets, actorId, powod: cel, emailFakturowni: deps.emailFakturowni, fetch: deps.fetch, now: deps.now })
   return r.zrodlo === 'KANAL' ? { zrodlo: 'KANAL', odbiorca: r.odbiorca } : { zrodlo: 'BRAK', odbiorca: null }
 }
 

@@ -19,6 +19,9 @@ import { adapterNadania, ANULOWANIE_AUDIT, anulujPrzesylke, bramkaNadania, regul
 import { NUMER_NADANIA_GOTOWY } from '@/lib/wysylka/zdarzenia'
 import { sledzeniePrzesylek } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { zapiszSledzeniePrzewoznikow } from '@/lib/wysylka/automaty'
+import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
+import { checkoutForm } from './allegro-atrapa'
+import { defaultOption } from './allegro-wysylam-atrapa'
 import { API, AUTH, deliveryProposal, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegroZapis, UA } from './allegro-zapis-atrapa'
 import { ORG_A, testDb, testSystemDb, truncateAll } from './db'
 import { order, product, seedBase, T0 } from './rdzen-fixtures'
@@ -97,6 +100,37 @@ describe('bramki', () => {
 })
 
 describe('nadanie przez Wysyłam z Allegro', () => {
+  it('nadaje z profilu Allegro także wtedy, gdy reguła wskazuje fizycznego przewoźnika DPD', async () => {
+    await regula()
+    await db.carrierRule.updateMany({ where: { carrier: 'ALLEGRO' }, data: { carrier: 'DPD' } })
+    const deliveryMethod = 'Allegro Kurier DPD'
+    const checkout = checkoutForm({ id: FORM, updatedAt: T0.toISOString(), paid: 100, total: 100 })
+    const delivery = checkout.delivery as Record<string, unknown>
+    const method = delivery.method as Record<string, unknown>
+    method.name = deliveryMethod
+    fake.base.forms.set(FORM, checkout)
+    const proposal = deliveryProposal(FORM, [defaultOption({ deliveryType: deliveryMethod })])
+    const input = proposal.suggestedInput as Record<string, unknown>
+    input.cashOnDelivery = null
+    input.receiver = { ...input.receiver as object, point: null }
+    fake.wys.proposals.set(FORM, proposal)
+
+    const pid = await product(db, 'KARTON-DPD', 50)
+    const orderData = order([{ productId: pid, qty: 1, unitPriceGross: 100 }], { ...SCOPE, externalId: FORM, paymentState: 'PAID', paymentMethod: 'ONLINE (P24)', totalGross: 100, currency: 'PLN', deliveryMethod })
+    const { orderId } = await ingestOrder(db, orderData, { now: T0 })
+    await zapiszRekordKlienta(db, orderId!, rekordZOdbiorcy(ODBIORCA), { source: 'RECZNE', fetchedAt: T0, env: ENV })
+    const profil = { id: 'flakon', nazwa: 'Karton na flakon', operator: 'allegro' as const, lengthCm: 32, widthCm: 24, heightCm: 12, weightG: 1300 }
+    await zapiszProfilePaczek(db, [profil, { ...profil, id: 'shipx', operator: 'shipx' }], 'u-test')
+    const b = await bramkaNadania(db, orderId!, deps())
+    expect(b?.carrier).toBe('DPD')
+    expect(b?.gabaryty.filter((g) => g.kod.startsWith('profil_'))).toEqual([{ kod: 'profil_flakon', nazwa: 'Karton na flakon' }])
+    const w = await utworzPrzesylke(db, { orderId: orderId!, gabaryt: 'profil_flakon', userId: 'u-test' }, deps())
+    expect(w).toMatchObject({ wynik: 'UTWORZONA' })
+    expect([...fake.createCommands.values()][0]?.input.packages).toMatchObject([
+      { type: 'PACKAGE', length: { value: 32 }, width: { value: 24 }, height: { value: 12 }, weight: { value: 1.3 } },
+    ])
+  })
+
   it('przesyłka, numer nadania, etykieta i zdarzenie; powtórne kliknięcie nie tworzy drugiej', async () => {
     await regula()
     const id = await zamowienie()

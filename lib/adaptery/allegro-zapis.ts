@@ -793,6 +793,23 @@ export class AllegroZapisAdapter extends AllegroAdapter implements StockWriter, 
   // ─── Numer nadania ───────────────────────────────────────────────────────
 
   /** Numery nadania już w zamówieniu (wielkie litery, bez spacji). */
+  async dokumentyZamowienia(id: string) {
+    if (!this.enabled) throw new ReadOnlyViolation(ZAPIS_WYLACZONY)
+    const r = await this.write('GET', `/order/checkout-forms/${id}/invoices`, undefined)
+    if (r.status !== 200 || !r.body) throw new Error('Nie można odczytać dokumentów Allegro.')
+    return r.body
+  }
+
+  async dodajDokument(id: string, dokument: { url: string } | { numer: string; pdf: Uint8Array }) {
+    if (!this.enabled) throw new ReadOnlyViolation(ZAPIS_WYLACZONY)
+    const path = `/order/${id}/billing-documents`
+    if ('url' in dokument) return this.write('POST', `${path}/links`, dokument)
+    const form = new FormData()
+    form.set('file', new Blob([new Uint8Array(dokument.pdf)], { type: 'application/pdf' }), 'faktura.pdf')
+    form.set('invoiceNumber', dokument.numer)
+    return this.write('POST', `${path}/files`, form)
+  }
+
   private async waybills(orderExternalId: string): Promise<Set<string> | null> {
     const path = `/order/checkout-forms/${orderExternalId}/shipments`
     const r: AllegroResponse<{ shipments?: unknown }> = await this.call(path, [])

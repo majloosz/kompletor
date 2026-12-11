@@ -77,6 +77,8 @@ const METODY: Readonly<Record<string, { cap: Capability | null; zapis: boolean; 
   getStockImportStatus: { cap: 'stock.import.status', zapis: false },
   findByReference: { cap: 'reference.find', zapis: false },
   setOrderStatus: { cap: 'order.status.write', zapis: true },
+  dokumentyZamowienia: { cap: 'order.status.write', zapis: false },
+  dodajDokument: { cap: 'order.status.write', zapis: true },
   setTracking: { cap: 'order.tracking.write', zapis: true },
   listOffers: { cap: 'offers.read', zapis: false },
   getOfferEan: { cap: 'offers.read', zapis: false }, // EAN oferty Allegro ze szczegółów oferty

@@ -8,7 +8,7 @@ import { obiekt } from '../pomocniki/json'
 /** Klucz adaptera Fakturowni w rejestrze i wartość `settings.faktury.program`. */
 export const FAKTUROWNIA_KEY = 'fakturownia.v1'
 export const FAKTUROWNIA_JOB = 'fakturownia'
-export const FAKTUROWNIA_BRAK_NADANIA = 'Wystawianie w Fakturowni jest zablokowane: Kompletor nie potwierdza jeszcze przekazania tej paczki przewoźnikowi.'
+export const FAKTUROWNIA_BRAK_NADANIA = 'Wystawianie w Fakturowni wymaga obiegu ZK, pełnej rezerwacji, etykiety i numeru przesyłki.'
 
 export const SEKRET_DOMENA = 'FAKTUROWNIA_DOMENA'
 export const SEKRET_TOKEN = 'FAKTUROWNIA_TOKEN'
@@ -29,6 +29,12 @@ export interface UstawieniaFakturowni {
   ceny: boolean
   rezerwacje: boolean
   dokumenty: boolean
+  obiegZk?: boolean
+  dzialId?: number | null
+  miejsceWystawienia?: string
+  wysylkaProduktId?: number
+  vatZKartySku?: string[]
+  paragonVat8Sku?: string[]
   suchyPrzebieg: boolean
   /** Chwila włączenia rezerwacji (ISO): rezerwację dostają tylko zamówienia przyjęte po niej, bez zaległości. */
   rezerwacjeOd: string | null
@@ -47,7 +53,9 @@ export const normalizujSku = (v: unknown): string => (typeof v === 'string' ? v.
 
 export function parseUstawieniaFakturowni(settings: Prisma.JsonValue | null | undefined): UstawieniaFakturowni {
   const f = obiekt(obiekt(settings)['fakturownia'])
-  const produkty = Array.isArray(f['produkty']) ? [...new Set(f['produkty'].map(normalizujSku).filter(Boolean))] : []
+  const listaSku = (v: unknown) => Array.isArray(v) ? [...new Set(v.map(normalizujSku).filter(Boolean))] : []
+  const produkty = listaSku(f['produkty'])
+  const wysylkaProduktId = identyfikatorFakturowni(f['wysylkaProduktId'])
   const klucz = typeof f['cennikKlucz'] === 'string' && f['cennikKlucz'].trim() ? f['cennikKlucz'].trim() : null
   const od = typeof f['rezerwacjeOd'] === 'string' && !Number.isNaN(Date.parse(f['rezerwacjeOd'])) ? f['rezerwacjeOd'] : null
   return {
@@ -60,6 +68,12 @@ export function parseUstawieniaFakturowni(settings: Prisma.JsonValue | null | un
     ceny: f['ceny'] === true,
     rezerwacje: f['rezerwacje'] === true,
     dokumenty: f['dokumenty'] === true,
+    ...(f['obiegZk'] === true ? { obiegZk: true } : {}),
+    ...(typeof f['miejsceWystawienia'] === 'string' && f['miejsceWystawienia'].trim() ? { miejsceWystawienia: f['miejsceWystawienia'].trim() } : {}),
+    ...(f['dzialId'] !== undefined ? { dzialId: identyfikatorFakturowni(f['dzialId']) } : {}),
+    ...(wysylkaProduktId ? { wysylkaProduktId } : {}),
+    ...(Array.isArray(f['vatZKartySku']) ? { vatZKartySku: listaSku(f['vatZKartySku']) } : {}),
+    ...(Array.isArray(f['paragonVat8Sku']) ? { paragonVat8Sku: listaSku(f['paragonVat8Sku']) } : {}),
     suchyPrzebieg: f['suchyPrzebieg'] !== false,
     rezerwacjeOd: f['rezerwacje'] === true ? od : null,
   }

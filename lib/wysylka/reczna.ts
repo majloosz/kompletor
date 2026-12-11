@@ -23,6 +23,7 @@
 import type { Carrier, Channel, OrderStatus, Prisma, PrismaClient, Shipment } from '@prisma/client'
 import { deriveReference } from '../adaptery/rejestr'
 import { organizationIdOf } from '../db'
+import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { CARRIER_LABEL } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
 import { przewoznicyFirmy } from '../praca/dane'
@@ -50,6 +51,7 @@ export const ZDARZENIE_RECZNEJ_POPRAWKA = 'PRZESYLKA_RECZNA_POPRAWIONA'
 export const ZDARZENIE_RECZNEJ_WYCOFANIE = 'PRZESYLKA_RECZNA_WYCOFANA'
 
 export const ZLY_NUMER = 'Numer nadania: same litery, cyfry i myślnik, od 4 do 40 znaków.'
+const NUMER_Z_ETYKIETY_ZK = 'ZK: użyj „Utwórz przesyłkę” i pobierz etykietę przewoźnika. Kompletor zapisze numer nadania.'
 const JUZ_WYSLANE = 'Zamówienie jest już wysłane.'
 export const ZLY_PRZEWOZNIK = 'Przewoźnik paczki: wybierz z listy albo „inny przewoźnik”.'
 const AKTYWNE = ['TWORZENIE', 'UTWORZONA', 'NIEJEDNOZNACZNA'] as const
@@ -120,7 +122,10 @@ export async function bramkaRecznej(db: Db, orderId: string, deps: DepsNadania =
       domyslny,
       wymagaWyboru,
     }
-  return { powod: await bramkaTrybu(db, z, deps, 'nadawanie'), nieDotyczy: false, wStatusie: true, przewoznicy, domyslny, wymagaWyboru }
+  const tryb = await bramkaTrybu(db, z, deps, 'nadawanie')
+  const zk = !tryb && await stanObieguZk(db, orderId)
+  const reczna = zk && await db.shipment.findFirst({ where: { orderId, extraNo: 0, state: 'UTWORZONA', adapterKey: RECZNA_KEY }, select: { id: true } })
+  return { powod: tryb ?? (zk && !reczna ? NUMER_Z_ETYKIETY_ZK : null), nieDotyczy: false, wStatusie: true, przewoznicy, domyslny, wymagaWyboru }
 }
 
 /**
@@ -173,6 +178,7 @@ export async function zapiszReczna(tx: Tx, z: { orderId: string; numer: string; 
   if (!o) return { wynik: 'ODMOWA', powod: 'Nie ma takiego zamówienia.' }
   const akt = await tx.shipment.findFirst({ where: { orderId: o.id, packageNo: o.packageNo, extraNo: 0, state: { in: [...AKTYWNE] } }, orderBy: { createdAt: 'desc' } })
   if (akt) return akt.trackingNumber === z.numer && akt.state === 'UTWORZONA' ? { wynik: 'ZAPISANA', przesylka: akt, istniala: true } : { wynik: 'ODMOWA', powod: komunikatIstniejacej(akt) }
+  if (await stanObieguZk(tx, o.id)) return { wynik: 'ODMOWA', powod: NUMER_Z_ETYKIETY_ZK }
   const inne = await numerInnegoZamowienia(tx, o.id, z.numer)
   if (inne && !z.wspolnaPaczka) return { wynik: 'POTWIERDZ', powod: ostrzezenieWspolnejPaczki(z.numer, inne), zamowienie: inne }
   const now = z.now ?? new Date()

@@ -409,3 +409,34 @@ describe('wiadomość do kupującego (POST /messaging/messages)', () => {
     expect(() => assertAllegroWritePath('DELETE', '/messaging/messages/abc')).toThrow(ReadOnlyViolation)
   })
 })
+
+describe('Dokumenty sprzedaży Allegro', () => {
+  it('wysyła plik PDF multipart, link paragonu i odczytuje listę w tym samym zamówieniu', async () => {
+    const fake = fakeNow()
+    const seen: string[] = []
+    fake.fetch = async (url, init) => {
+      const path = new URL(url).pathname
+      seen.push(`${init?.method} ${path}`)
+      if (path.endsWith('/files')) {
+        const body = init?.body as FormData
+        expect(body.get('invoiceNumber')).toBe('FV 1')
+        expect(await (body.get('file') as Blob).text()).toBe('%PDF-fikcyjny')
+        expect(new Headers(init?.headers).get('content-type')).toBeNull()
+        return Response.json({ id: 'fv' }, { status: 201 })
+      }
+      if (path.endsWith('/links')) {
+        expect(JSON.parse(String(init?.body))).toEqual({ url: 'https://test.invalid/p.pdf' })
+        return new Response(null, { status: 201 })
+      }
+      return Response.json({ invoices: [], links: [] })
+    }
+    const a = make(fake)
+    expect((await a.dodajDokument(FORM, { numer: 'FV 1', pdf: Buffer.from('%PDF-fikcyjny') })).status).toBe(201)
+    expect((await a.dodajDokument(FORM, { url: 'https://test.invalid/p.pdf' })).status).toBe(201)
+    expect(await a.dokumentyZamowienia(FORM)).toEqual({ invoices: [], links: [] })
+    expect(seen).toEqual([`POST /order/${FORM}/billing-documents/files`, `POST /order/${FORM}/billing-documents/links`, `GET /order/checkout-forms/${FORM}/invoices`])
+  })
+  it('blokuje zapis dla konta tylko do odczytu', async () => {
+    await expect(make(fakeNow(), { zapisWlaczony: false }).dodajDokument(FORM, { url: 'https://test.invalid/p.pdf' })).rejects.toThrow(ReadOnlyViolation)
+  })
+})

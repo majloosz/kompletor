@@ -202,6 +202,10 @@ describe('pomocnicze', () => {
     expect(isPermanentItemError(new AdapterError('x', 'PRZEJSCIOWY'))).toBe(false)
     expect(isPermanentItemError(new Error('baza'))).toBe(false)
   })
+  it('przekazuje kwotę, walutę i chwilę zapłaty do rdzenia', () => {
+    const platnosc = { paidAt: new Date('2026-10-25T10:00:00Z'), paidAmount: 12.35, paidCurrency: 'PLN' }
+    expect(toIncoming({ channel: 'ALLEGRO', channelAccountId: 'allegro' }, fakeOrder({ externalId: '5', ...platnosc, paymentState: 'PAID' }))).toMatchObject(platnosc)
+  })
   it('zamówienie kanału → wejście rdzenia (źródło per konto, anulowane, rewizja)', () => {
     const i = toIncoming({ channel: 'WOO', channelAccountId: 'sd' }, fakeOrder({ externalId: '5', lifecycle: 'CANCELLED', revision: '2026-10-25T10:00:00.000Z' }))
     expect(i).toMatchObject({ source: 'poll:WOO:sd', externalId: '5', externalRevision: '2026-10-25T10:00:00.000Z', cancelled: true })

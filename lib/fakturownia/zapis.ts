@@ -7,6 +7,12 @@ import { identyfikatorFakturowni, normalizujSku, parseUstawieniaFakturowni, FAKT
 export class UstawieniaFakturowniError extends Error {}
 
 export interface FormularzFakturowni {
+  obiegZk?: boolean
+  vatZKartySku?: string
+  paragonVat8Sku?: string
+  dzialId?: string
+  miejsceWystawienia?: string
+  wysylkaProduktId?: string
   magazynId: string
   cennikId: string
   cennikKlucz: string
@@ -25,18 +31,21 @@ export function fakturowniaZFormularza(form: FormData): FormularzFakturowni | un
   const s = (key: string) => String(form.get(`fakturownia.${key}`) ?? '').trim()
   const b = (key: string) => s(key) === 'tak'
   return {
-    magazynId: s('magazynId'), cennikId: s('cennikId'), cennikKlucz: s('cennikKlucz'), klientRezerwacjiId: s('klientRezerwacjiId'),
+    vatZKartySku: s('vatZKartySku'), paragonVat8Sku: s('paragonVat8Sku'),
+    miejsceWystawienia: s('miejsceWystawienia'),
+    obiegZk: b('obiegZk'), dzialId: s('dzialId'), magazynId: s('magazynId'), cennikId: s('cennikId'), cennikKlucz: s('cennikKlucz'), klientRezerwacjiId: s('klientRezerwacjiId'),
+    ...(form.has('fakturownia.wysylkaProduktId') ? { wysylkaProduktId: s('wysylkaProduktId') } : {}),
     produkty: s('produkty'), subdomena: s('subdomena'), token: s('token'), stany: b('stany'), ceny: b('ceny'), rezerwacje: b('rezerwacje'),
     suchyPrzebieg: s('tryb') !== 'zapis',
   }
 }
 
-const aktywneRezerwacje = (tx: Prisma.TransactionClient) => tx.fakturowniaRezerwacja.count({
+const aktywneRezerwacje = async (tx: Prisma.TransactionClient) => await tx.fakturowniaRezerwacja.count({
   where: { OR: [
     { stan: { in: ['TWORZENIE', 'AKTYWNA', 'ZWALNIANIE'] } },
     { stan: 'BLAD', OR: [{ docId: { not: null } }, { pozycje: { not: {} } }] },
   ] },
-})
+}) || await tx.fakturowniaDokument.count({ where: { completedAt: null, saleStartedAt: { not: null }, order: { status: { not: 'ANULOWANE' } } } })
 
 export async function sprawdzZmianeProgramuFakturowni(tx: Prisma.TransactionClient, odchodzimy: boolean): Promise<void> {
   if (await tx.invoiceAttempt.count({ where: { state: { in: ['SENDING', 'UNKNOWN'] } } })) {
@@ -56,18 +65,30 @@ export async function zapiszFakturownieTx(
     return n
   }
   const przed = parseUstawieniaFakturowni(ctx.dotychczasowe)
+  const dzialId = id(input.dzialId ?? '', 'Dział Fakturowni')
+  const wysylkaProduktId = input.wysylkaProduktId === undefined ? przed.wysylkaProduktId
+    : id(input.wysylkaProduktId, 'Karta usługi dostawy w Fakturowni')
+  const obiegZk = input.obiegZk === true
+  if (obiegZk && !input.rezerwacje) throw new UstawieniaFakturowniError('Włącz rezerwacje dla obiegu ZK.')
   const magazynId = id(input.magazynId, 'Magazyn Fakturowni')
   const cennikId = id(input.cennikId, 'Cennik Fakturowni')
   const klientRezerwacjiId = id(input.klientRezerwacjiId, 'Klient rezerwacji')
-  const produkty = [...new Set(input.produkty.split(/[,\n]+/).map(normalizujSku).filter(Boolean))]
-  if (produkty.length > 2000 || produkty.some((sku) => sku.length > 100)) throw new UstawieniaFakturowniError('Wpisz do 2000 kodów SKU, po najwyżej 100 znaków.')
-  if ((input.stany || input.ceny || input.rezerwacje) && !produkty.length) throw new UstawieniaFakturowniError('Podaj kody SKU produktów do synchronizacji lub rezerwacji.')
+  const lista = (v = '') => {
+    const sku = [...new Set(v.split(/[,\n]+/).map(normalizujSku).filter(Boolean))]
+    if (sku.length > 2000 || sku.some(k => k.length > 100)) throw new UstawieniaFakturowniError('Wpisz do 2000 kodów SKU, po najwyżej 100 znaków.')
+    return sku
+  }
+  const produkty = lista(input.produkty)
+  const vatZKartySku = lista(input.vatZKartySku)
+  const paragonVat8Sku = lista(input.paragonVat8Sku)
+  if ((input.stany || input.ceny || (input.rezerwacje && !obiegZk)) && !produkty.length) throw new UstawieniaFakturowniError('Podaj kody SKU produktów do synchronizacji lub rezerwacji.')
   if ((input.stany || input.ceny || input.rezerwacje) && !magazynId) throw new UstawieniaFakturowniError('Podaj numer magazynu Fakturowni, zanim włączysz synchronizację lub rezerwacje.')
   const cennikKlucz = input.cennikKlucz || null
   if (input.ceny && (!cennikId || !cennikKlucz || !(await tx.priceList.count({ where: { key: cennikKlucz, source: 'KOMPLETOR', currency: 'PLN' } })))) {
     throw new UstawieniaFakturowniError('Synchronizacja cen wymaga numeru cennika Fakturowni i cennika Kompletora w PLN.')
   }
-  const zmianaRezerwacji = magazynId !== przed.magazynId || (przed.rezerwacje && !input.rezerwacje) || przed.produkty.some((sku) => !produkty.includes(sku))
+  const zmianaObiegu = obiegZk !== !!przed.obiegZk || (obiegZk && przed.suchyPrzebieg !== input.suchyPrzebieg)
+  const zmianaRezerwacji = zmianaObiegu || magazynId !== przed.magazynId || (przed.rezerwacje && !input.rezerwacje) || przed.produkty.some((sku) => !produkty.includes(sku))
   if (zmianaRezerwacji && await aktywneRezerwacje(tx)) throw new UstawieniaFakturowniError('Rozlicz otwarte rezerwacje, zanim zmienisz magazyn, usuniesz ich kody SKU lub wyłączysz rezerwacje Fakturowni.')
 
   const subdomena = input.subdomena ? normalizujSubdomene(input.subdomena) : null
@@ -87,11 +108,16 @@ export async function zapiszFakturownieTx(
     await tx.auditLog.create({ data: { entity: 'IntegrationSecret', entityId: name, actorId: ctx.actorId, after: { zmiana: 'zapisano' } } })
   }
   const rezerwacjeOd = input.rezerwacje
-    ? (ctx.tenSamProgram && przed.rezerwacje && przed.suchyPrzebieg === input.suchyPrzebieg && przed.rezerwacjeOd) || (await ctx.teraz()).toISOString()
+    ? (ctx.tenSamProgram && !zmianaObiegu && przed.rezerwacje && przed.suchyPrzebieg === input.suchyPrzebieg && przed.rezerwacjeOd) || (await ctx.teraz()).toISOString()
     : null
   const ustawienia: UstawieniaFakturowni = {
     magazynId, cennikId, cennikKlucz, klientRezerwacjiId, produkty,
-    stany: input.stany, ceny: input.ceny, rezerwacje: input.rezerwacje, dokumenty: false, suchyPrzebieg: input.suchyPrzebieg, rezerwacjeOd,
+    ...(vatZKartySku.length ? { vatZKartySku } : {}),
+    ...(paragonVat8Sku.length ? { paragonVat8Sku } : {}),
+    stany: input.stany, ceny: input.ceny, rezerwacje: input.rezerwacje, dokumenty: obiegZk, ...(obiegZk ? { obiegZk } : {}), ...(dzialId ? { dzialId } : {}),
+    ...(input.miejsceWystawienia ? { miejsceWystawienia: input.miejsceWystawienia } : {}),
+    ...(wysylkaProduktId ? { wysylkaProduktId } : {}),
+    suchyPrzebieg: input.suchyPrzebieg, rezerwacjeOd,
   }
   const zmiana = JSON.stringify(przed) !== JSON.stringify(ustawienia)
   if (zmiana) await tx.auditLog.create({ data: { entity: 'Organization.fakturownia', entityId: ctx.organizationId, actorId: ctx.actorId, before: { ...przed }, after: { ...ustawienia } } })

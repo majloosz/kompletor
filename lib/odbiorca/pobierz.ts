@@ -34,6 +34,7 @@ export interface PobierzOdbiorceDeps {
   /** Kto czyta (User.id albo nazwa procesu); trafia do AuditLog. */
   actorId: string
   powod: PowodOdczytu
+  emailFakturowni?: boolean
   fetch?: FetchLike
   now?: () => Date
   /** Limiter odstępu odczytów konta (testy wstrzykują własny); domyślnie wspólny dla procesu. */
@@ -170,7 +171,7 @@ export async function pobierzOdbiorce(db: PrismaClient, orderId: string, deps: P
   }
   // ślad przed zwrotem: bez zapisanego śladu dane nie wychodzą
   await slad(db, order.id, deps, kanal, 'OK', { problemy: odbiorca.problemy.length })
-  return { zrodlo: 'KANAL', kanal, odbiorca: deps.powod === 'ZAPIS' ? odbiorca : przytnijDoPowodu(odbiorca, deps.powod) }
+  return { zrodlo: 'KANAL', kanal, odbiorca: deps.powod === 'ZAPIS' ? odbiorca : przytnijDoPowodu(odbiorca, deps.powod, deps.emailFakturowni) }
 }
 
 const PROBLEMY_FAKTURY: ReadonlySet<string> = new Set(['nip_klucz_nieustawiony', 'brak_nip', 'nip_niedostepny_w_kanale', 'faktura_klucz_nieustawiony'])
@@ -180,7 +181,7 @@ const PROBLEMY_FAKTURY: ReadonlySet<string> = new Set(['nip_klucz_nieustawiony',
  * celu z `powod`. PRZESYLKA: bez danych faktury (i ich problemów). FAKTURA: bez punktu odbioru, telefonu i e-maila;
  * adres dostawy zostaje, bo przy braku danych faktury proces może wystawić ją na adres dostawy.
  */
-export function przytnijDoPowodu(rIn: OrderRecipient, powod: Exclude<PowodOdczytu, 'ZAPIS'>): OrderRecipient {
+export function przytnijDoPowodu(rIn: OrderRecipient, powod: Exclude<PowodOdczytu, 'ZAPIS'>, emailFakturowni = false): OrderRecipient {
   // login, numer konta i uwagi klienta są tylko do zapisu rekordu (karta, szukanie), przesyłce ani fakturze niepotrzebne
   const { login: _login, idKupujacego: _id, uwagi: _uwagi, ...r } = rIn
   void _login
@@ -189,7 +190,7 @@ export function przytnijDoPowodu(rIn: OrderRecipient, powod: Exclude<PowodOdczyt
   if (powod === 'PRZESYLKA') return { ...r, faktura: null, problemy: r.problemy.filter((p) => !PROBLEMY_FAKTURY.has(p)) }
   return {
     ...r,
-    dostawa: r.dostawa ? { ...r.dostawa, telefon: null, email: null } : null,
+    dostawa: r.dostawa ? { ...r.dostawa, telefon: null, email: emailFakturowni ? r.dostawa.email : null } : null,
     punktOdbioru: null,
     problemy: r.problemy.filter((p) => p !== 'punkt_nieznany' && p !== 'brak_telefon' && p !== 'brak_email'),
   }

@@ -15,6 +15,7 @@ import { zamknijAlertySciezki } from './sciezka-alerty'
 import { blokadaPakowaniaFakturaBl, brakiJakoWydanePoFakturzeBlInTx, fakturaZBl, kontoWPodgladzie, odmowaPakowaniaFakturaBl, oznaczPominietaFaktureBl, PRZED_SPAKOWANIEM, zglosDwieFaktury, zglosFaktureBlPoSpakowaniu, zglosFaktureBlWKolejce, zglosTowarPoFakturzeBl } from './faktura-bl'
 import { chwilaAutomatuWz, programFaktur } from '../dokumenty/ustawienia'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
+import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { zwolnijKoszykPoStatusie } from '../koszyki/zwolnienie'
 import { blokadaFakturyWaluta, FAKTURA_OBCA_WALUTA, FAKTURA_WALUTA_PONOWIONA, walutaCzekaNaPonowienie } from './waluta'
 import type { Ctx } from './zamowienia'
@@ -157,6 +158,8 @@ export async function packOrderInTx(tx: Tx, orderId: string, ctx: Ctx = {}): Pro
   const now = ctx.now ?? new Date()
   const o = await lockOrder(tx, orderId)
   if (!['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE'].includes(o.status)) throw new PackError(`Nie można spakować zamówienia w statusie ${o.status}`)
+  const zk = await stanObieguZk(tx, orderId)
+  if (zk?.powod) throw new PackError(zk.powod)
   // flaga `kartaNieaktualna` (zmiana po wydruku karty) to tylko informacja: wydruk nie warunkuje spakowania, pakuje się według pozycji z systemu
   // konto w trybie pracy, zamówienie z fakturą BL = kończy je BaseLinker; pakowanie tylko po świadomej
   // decyzji z karty („Pakuj mimo faktury z BaseLinkera”). Podgląd i firma bez BL: bez zmian (null).

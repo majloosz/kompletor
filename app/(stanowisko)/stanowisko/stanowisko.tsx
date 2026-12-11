@@ -27,7 +27,7 @@ import { StanDrukarek } from '@/app/(panel)/_komponenty/stan-drukarek'
 import { NadaniePrzesylki, zapamietaneStanowisko } from '@/app/(panel)/_komponenty/nadanie-przesylki'
 import { ogloszPrzeliczeniePrzesylki } from '@/app/(panel)/_komponenty/przeliczenie-przesylki-zdarzenie'
 import { useStanowiskaDruku } from '@/app/(panel)/_komponenty/druk'
-import { etykietaOdbioruPoSpakowaniu, stanNadania, utworzPrzesylkeAkcja } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
+import { etykietaOdbioruPoSpakowaniu, stanNadania, utworzPrzesylkeAkcja, type StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { PrzyciskiRegulStanowiska } from './przyciski-regul'
 import { opcjeTekst } from '@/lib/zamowienia/opcje-pozycji'
 
@@ -63,6 +63,7 @@ interface Okno {
   zajety: boolean
   /** gabaryt wybrany przy „Spakowane” — przycisk „Utwórz przesyłkę” na ekranie zapisu bierze go od razu. */
   gabaryt?: Gabaryt | null
+  stanNadania?: StanNadania
   spakowane?: boolean
   /** 19.11.2026: okno otwarte ponownie dla już spakowanego zamówienia: sam podgląd, bez zapisu. */
   podglad?: boolean
@@ -795,17 +796,11 @@ export function Stanowisko({
     }
   }
 
-  /**
-   * Poprawka z 19.11.2026: po „Spakowane” na koncie w pracy przesyłka i druk etykiety ruszają same, bez przycisku
-   * (w sesji ekran „zapisane” z przyciskiem jest pomijany). Domyślne wymiary i waga firmy są tu potwierdzone z góry,
-   * jak w ustawieniach przewoźnika. Błąd idzie na pasek; przesyłkę da się wtedy utworzyć z karty zamówienia.
-   */
-  function nadajPoSpakowaniu(orderId: string, numer: string, gabaryt: Gabaryt | null) {
+  /** Przy zamówieniach bez przycisków paczek po spakowaniu stanowisko nadaje i drukuje etykietę automatycznie. */
+  function nadajPoSpakowaniu(orderId: string, numer: string, gabaryt: Gabaryt | null, stan: StanNadania) {
     const blad = (powod: string) => ustawEtykiete(orderId, numer, 'blad', `etykieta nie wyszła: ${powod}`)
     void (async () => {
       try {
-        const stan = await stanNadania(orderId)
-        if (!stan) return
         if (stan.nieDotyczy) {
           // odbiór osobisty — etykieta odbioru do naklejenia na paczkę, tym samym torem druku
           const w = await etykietaOdbioruPoSpakowaniu(orderId, zapamietaneStanowisko(stanowiskaDruku))
@@ -902,20 +897,31 @@ export function Stanowisko({
       // w nakładce pasek widać tylko w widoku listy, gdzie komunikat o poprzednim zamówieniu byłby nieaktualny
       if (!wNakladce) setPasek({ tekst, ton: 'ok' })
       const nadaj = wynik === 'SPAKOWANE' && o.z.tryb !== 'CIEN'
+      const stanPrzesylki = nadaj ? await stanNadania(o.z.id).catch(() => {
+        ustawEtykiete(o.z.id, o.z.numer, 'blad', 'etykieta nie wyszła: nie udało się odczytać stanu przesyłki')
+        return null
+      }) : null
+      const wyborProfilu = stanPrzesylki && !stanPrzesylki.powod && !stanPrzesylki.nieDotyczy && !stanPrzesylki.reczna?.zeZdarzenia
+        && (!stanPrzesylki.przesylka || stanPrzesylki.przesylka.stan === 'BLAD' || stanPrzesylki.przesylka.stan === 'ANULOWANA')
+        && stanPrzesylki.gabaryty.some((p) => p.kod.startsWith('profil_'))
       if (g !== generacja.current) {
         // zapis się udał, ale okno już zamknięte albo zmienione: nie otwieramy go z powrotem, tylko zdejmujemy „zajęte”
         setOkno((x) => (x && x.z.id === o.z.id ? zapisane : x))
-        if (nadaj) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt)
+        if (stanPrzesylki && !wyborProfilu) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt, stanPrzesylki)
+        return
+      }
+      if (wyborProfilu && stanPrzesylki) {
+        setOkno({ ...zapisane, stanNadania: stanPrzesylki })
+        setOdliczanie(null)
         return
       }
       if (poZapisie(lista, o.z.id) !== 'zapisane') {
         await poZapisieWSesji(lista, zapisane, tekst)
-        if (nadaj) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt)
       } else {
         setOkno(zapisane)
         setOdliczanie(ustawienia.powrotDoSkanu ? ustawienia.powrotPoSekundach : null)
-        if (nadaj) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt)
       }
+      if (stanPrzesylki) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt, stanPrzesylki)
     } catch {
       setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: 'Brak połączenia z serwerem — wynik niezapisany, spróbuj jeszcze raz.', ton: 'blad' } } : x))
     }
@@ -935,6 +941,7 @@ export function Stanowisko({
   }
 
   const wrocNapis = wNakladce ? 'Wróć do kolejki' : 'Wróć do skanu'
+  const podsumowaniePoWyborze = !!okno?.stanNadania && poZapisie(sesja, okno.z.id) === 'podsumowanie'
   const spakowanych = sesja.filter((x) => x.stan === 'spakowane').length
   const zKolejki = !wNakladce && sesjaStart.length > 0
 
@@ -1115,13 +1122,13 @@ export function Stanowisko({
                     naSucho={okno.z.tryb === 'CIEN'}
                     odliczanie={odliczanie}
                     onZostan={() => setOdliczanie(null)}
-                    onWroc={zamknijOkno}
-                    wrocNapis={wrocNapis}
+                    onWroc={podsumowaniePoWyborze ? () => setOkno({ ...okno, krok: 'podsumowanie' }) : zamknijOkno}
+                    wrocNapis={podsumowaniePoWyborze ? 'Podsumowanie sesji' : wrocNapis}
                     onDalej={nastepneWSesji(sesja, okno.z.id) ? () => poZapisieWSesji(sesjaTeraz.current, okno, okno.zapisano ?? '') : undefined}
                   />
                   {/* po „Spakowane” przesyłka z gabarytem z pakowania i druk etykiety na tym stanowisku; konto w cieniu widzi przycisk nieaktywny z powodem */}
                   {/* akcja przesyłki zatrzymuje odliczanie powrotu do skanu, okno nie zamknie się w trakcie */}
-                  {okno.spakowane && <NadaniePrzesylki orderId={okno.z.id} gabarytZPakowania={okno.gabaryt ?? null} onStart={() => setOdliczanie(null)} podzialAdresu />}
+                  {okno.spakowane && <NadaniePrzesylki orderId={okno.z.id} poczatkowy={okno.stanNadania} gabarytZPakowania={okno.gabaryt ?? null} onStart={() => setOdliczanie(null)} podzialAdresu />}
                   {/* przyciski automatycznych akcji firmy (Ustawienia → Automatyczne akcje) */}
                   {okno.spakowane && <PrzyciskiRegulStanowiska orderId={okno.z.id} onStart={() => setOdliczanie(null)} />}
                 </>

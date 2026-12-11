@@ -10,7 +10,7 @@
 // na inny towar niż w paczce byłyby gorsze niż ręczna robota.
 //
 // Dane kontrahenta żyją tylko w pamięci tego wywołania (`odbiorca`): nie trafiają do logu, alertu ani komunikatu błędu.
-import type { Order, PrismaClient } from '@prisma/client'
+import type { Order, OrderPayment, PrismaClient } from '@prisma/client'
 import type { OrderRecipient } from '../adaptery/kontrakt'
 import { kontrahentDoWystawienia } from '../odbiorca/przejscia'
 import { type FakturyWfirma, type InvoiceLine, type IssueResult, validateFound, WfirmaLimitError } from '../rdzen/rozchod'
@@ -142,7 +142,10 @@ export async function daneDokumentuZamowienia(
 ): Promise<
   | {
       kind: 'OK'
-      o: Pick<Order, 'id' | 'parentOrderId' | 'paymentMethod' | 'paymentState' | 'wantInvoiceNip'>
+      o: Pick<Order, 'id' | 'parentOrderId' | 'paymentMethod' | 'paymentState' | 'wantInvoiceNip' | 'flags'> & {
+        lines: { channelName: string | null; productId: string | null }[]
+        payments: Pick<OrderPayment, 'kind' | 'amount' | 'paidAt'>[]
+      }
       cfg: ReturnType<typeof parseKonfiguracjaFaktur>
       pozycje: ReturnType<typeof pozycjeZamowienia>
       /** Kontrahent w kształcie wFirmy (`name`, `nip`, `street`, `zip`, `city`, `country`). */
@@ -160,12 +163,12 @@ export async function daneDokumentuZamowienia(
 > {
   const program = opcje.program ?? 'wFirmy'
   // braki po spakowaniu tej paczki (zwrot, mniejsze pobranie): faktura obejmuje to, co wyszło w paczce
-  const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { lines: true, payments: { select: { kind: true, amount: true } }, shortages: WYBOR_BRAKOW_POZA_DOKUMENTEM } })
+  const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { lines: true, payments: { select: { kind: true, amount: true, paidAt: true } }, shortages: WYBOR_BRAKOW_POZA_DOKUMENTEM } })
   // waluta z kopii kanału (paczka dodatkowa dziedziczy walutę zamówienia głównego). Obca tylko przy włączonym
   // „Faktury w walucie zamówienia” (druga warstwa za bezpiecznikiem rdzenia: faktura robocza próby idzie tą samą drogą)
   const waluta = await walutaZamowienia(db, o)
   if (obcaWaluta(waluta)) {
-    if (!(await fakturyWWalucie(db))) return { kind: 'ERROR', message: powodFakturyRecznej(waluta) }
+    if (program !== 'Fakturowni' && !(await fakturyWWalucie(db))) return { kind: 'ERROR', message: powodFakturyRecznej(waluta) }
     if (!KOD_WALUTY.test(waluta)) return { kind: 'ERROR', message: `Nieczytelny kod waluty zamówienia („${waluta.slice(0, 12)}”): faktura nie została wysłana do ${program}. Wystaw ją ręcznie.` }
   }
   const org = await db.organization.findFirst({ select: { settings: true } })

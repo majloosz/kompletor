@@ -1,6 +1,6 @@
 # Fakturownia
 
-Kompletor prowadzi magazyn i może aktualizować stany i ceny wybranych produktów z Fakturowni. Obsługuje ich rezerwacje i pobiera PDF dokumentu po zapisanym identyfikatorze. **Nie wystawia nowych dokumentów sprzedaży w Fakturowni.** Spakowanie, numer przesyłki i utworzenie etykiety nie potwierdzają przekazania paczki przewoźnikowi.
+Kompletor prowadzi magazyn i może aktualizować stany i ceny wybranych produktów z Fakturowni. [Obieg ZK](../plan-obiegu-zamowien.md) pozwala wystawiać faktury i paragony po zapisaniu etykiety oraz numeru przesyłki dla całego zamówienia WooCommerce lub Allegro. Jest domyślnie wyłączony. W tym obiegu status „Wysłane” oznacza zakończenie obsługi dokumentów. Fizyczne przekazanie paczki sprawdź u przewoźnika.
 
 ## Ustawienia firmy
 
@@ -12,10 +12,10 @@ Kompletor prowadzi magazyn i może aktualizować stany i ceny wybranych produkt�
 
 - Worker budzi się co 2 minuty. Odczytuje stany co 10 minut i ceny co 90 minut od ostatnich udanych odczytów w danym procesie. Zmiana konfiguracji lub restart może uruchomić odczyt wcześniej. Dopasowanie wymaga jednoznacznego SKU i kodu z kartoteki. Nieobecny na liście magazynu towar ma stan zero dopiero po odczytaniu kompletnej listy. Niepełny odczyt nie zmienia stanu. Cennik procentowy albo kilka pozycji tego samego towaru nie daje ceny brutto do importu.
 - Stan zmienia się korektą rdzenia, więc przy niezależnie włączonym zapisie do kanału może trafić do sklepu. Towar związany z niepotwierdzoną próbą sprzedaży, lokalną lub nierozliczoną zewnętrzną rezerwacją jest pomijany. W szczególności po lokalnym wydaniu odczyt sprzed rozliczenia nie przywróci wydanych sztuk.
-- Rezerwacje `REZ/<id>` dotyczą nowych zamówień z aktywnych kont i tylko wybranych towarów. Worker zapisuje próbę przed żądaniem i po utracie odpowiedzi tylko szuka rezerwacji po numerze. Pusta lista nie jest powodem do kolejnego zapisu. Nie przenosi zaległości sprzed włączenia zapisu.
+- Rezerwacje `REZ/<id>` dotyczą nowych zamówień z aktywnych kont. W obiegu ZK dla WooCommerce i Allegro obejmują cały towar wraz ze składnikami zestawów. Poza tym obiegiem dotyczą tylko wybranych SKU. Worker zapisuje próbę przed żądaniem i po utracie odpowiedzi tylko szuka rezerwacji po numerze. Pusta lista nie jest powodem do kolejnego zapisu. Nie przenosi zaległości sprzed włączenia zapisu.
 - Przy anulowaniu worker sprawdza zamówienie, rodzaj i numer dokumentu, magazyn, ilości z czasu rezerwacji i brak wydania lub powiązań ze sprzedażą. Potwierdza zwolnienie odczytem po identyfikatorze, nie pustym wynikiem wyszukiwania. Duplikat, zmieniona ilość, nieznany skutek lub anulowanie po wydaniu wymagają sprawdzenia przez obsługę. Nie usuwaj dokumentu tylko dlatego, że wcześniej nie był widoczny na liście.
 - Niejasną próbę sprzedaży worker sprawdza tylko przez odczyt. Zgodność potwierdza na podstawie referencji zapisanej próby, migawki treści i odpowiedniego powiązanego WZ. Stara próba bez wystarczającej migawki wymaga ręcznego uzgodnienia. Pusty wynik, kilka dokumentów lub rozbieżność nie tworzą nowej próby. Numer i PDF już potwierdzonego dokumentu są dostępne z karty zamówienia i listy faktur dla osób z uprawnieniami. Ponowienie pobrania PDF nie ponawia sprzedaży.
-- Korekty i zwroty pozostają w programie, który wystawił dokument. Przypadki walut innych niż PLN, fiskalizacja, serie, działy i automatyczna zmiana kart kontrahentów są poza pilotem.
+- Korekty i zwroty pozostają w programie, który wystawił dokument. W obiegu ZK sprzedaż w walucie obcej wymaga FS. Można wskazać dział i miejsce wystawienia. Fiskalizacja, serie i automatyczna zmiana kart kontrahentów pozostają poza pilotem.
 
 ## Sprawdzenie przed uruchomieniem
 

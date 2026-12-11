@@ -23,7 +23,7 @@ import { problemKraju } from './kraj'
 import { problemUbezpieczeniaPobrania } from './zlecenie'
 import { obiekt } from '../pomocniki/json'
 import { profilePaczki } from './profile-paczki-baza'
-import { miesciSieWLimicie } from './profil-paczki'
+import { miesciSieWLimicie, profilDlaModulu } from './profil-paczki'
 
 type Db = PrismaClient
 
@@ -165,7 +165,7 @@ export async function prepareForOrder(
   const profilId = gabaryt?.startsWith('profil_') ? gabaryt.slice('profil_'.length) : null
   const profil = profilId ? (await profilePaczki(db)).find((p) => p.id === profilId) : null
   if (profilId && !profil) throw new BladPrzesylki('Profil paczki nie istnieje albo jest niepoprawny.')
-  if (profil && !regula.adapterKey.startsWith('allegro.wysylam') && !regula.adapterKey.startsWith('inpost.shipx')) throw new BladPrzesylki('Profil paczki nie jest obsługiwany przez ten moduł wysyłki.')
+  if (profil && !profilDlaModulu(profil, regula.adapterKey)) throw new BladPrzesylki('Przycisk paczki jest ukryty lub niedostępny dla modułu wysyłki tego zamówienia.')
   if (profil && regula.adapterKey.startsWith('inpost.shipx')) {
     const metoda = (z.metodaDostawy ?? '').toLocaleLowerCase('pl-PL')
     const paczkomat = metoda.includes('paczkomat')
@@ -173,9 +173,9 @@ export async function prepareForOrder(
     if (!metoda.includes('inpost') || paczkomat === kurier || (z.carrier === 'PACZKOMATY' ? !paczkomat : z.carrier === 'INPOST_KURIER' ? !kurier : true)) throw new BladPrzesylki('Metoda dostawy zamówienia nie potwierdza jednoznacznie usługi InPost.')
   }
   let gabarytProfilu: Gabaryt | null = null
-  if (profil && z.carrier === 'ALLEGRO') gabarytProfilu = 'ALLEGRO_A'
-  if (profil && z.carrier === 'INPOST_KURIER') gabarytProfilu = 'INPOST_KURIER'
-  if (profil && z.carrier === 'PACZKOMATY') {
+  if (profil && regula.adapterKey.startsWith('allegro.wysylam')) gabarytProfilu = 'ALLEGRO_A'
+  else if (profil && z.carrier === 'INPOST_KURIER') gabarytProfilu = 'INPOST_KURIER'
+  else if (profil && z.carrier === 'PACZKOMATY') {
     const limity = [
       { kod: 'INPOST_A' as const, length: 64, width: 38, height: 8 },
       { kod: 'INPOST_B' as const, length: 64, width: 38, height: 19 },
@@ -184,7 +184,7 @@ export async function prepareForOrder(
     gabarytProfilu = limity.find((limit) => miesciSieWLimicie(profil, limit))?.kod ?? null
   }
   if (profil && !gabarytProfilu) throw new BladPrzesylki('Paczka nie mieści się w dostępnych gabarytach lub moduł nie obsługuje tego przewoźnika.')
-  const wybrany = await wybierzGabaryt(db, z, profil ? gabarytProfilu : gabaryt)
+  const wybrany = gabarytProfilu ? { gabaryt: gabarytProfilu, zPodpowiedzi: false } : await wybierzGabaryt(db, z, gabaryt)
   const waga = profil ? { gramy: profil.weightG, pelna: true } : wagaZeSkladu(z.pozycje)
   const podzielone = o.parentOrderId !== null || (await db.order.count({ where: { parentOrderId: orderId } })) > 0
   // runda 2 (wariant 2): pieniądze rodziny są na zamówieniu głównym (kwota paczki dodatkowej 0,
