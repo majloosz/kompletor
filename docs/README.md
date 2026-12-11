@@ -43,6 +43,7 @@ Zacznij od [Pierwszych kroków](pierwsze-kroki.md) i listy tego, czego system je
 | [Zwroty i reklamacje](zwroty-i-reklamacje.md) | Stwórz zwrot z karty albo z listy, pięć statusów jak w BL, odbiór na stan albo uszkodzone, korekta faktury, zwroty z Allegro. |
 | [Karta zamówienia: co biuro robi z karty](karta-zamowienia.md) | Pozycje, płatność, wysyłka, faktura, zwroty, notatki i historia na karcie zamówienia; czego karta nie robi. |
 | [Pakowanie: kolejka, lista zbierania, koszyki i stanowisko](pakowanie.md) | Kolejka po kurierach, „Pakuj” przy zamówieniu i kurierze, lista zbierania po półkach ze zdjęciami, koszyki A–J z kodami, skan koszyka na stanowisku. |
+| [Obieg ZK i Fakturownia](plan-obiegu-zamowien.md) | Rezerwacja, nadanie paczki, paragon lub faktura i przekazanie PDF do Allegro. |
 | [Przesyłki: utworzenie, numer nadania i etykieta](przesylki.md) | Przycisk „Utwórz przesyłkę” z gabarytem na karcie i stanowisku, etykieta od przewoźnika, druk, poprawka adresu, podwójne kliknięcie. |
 | [Poczta: maile do klientów i biura](poczta.md) | Serwer poczty firmy, kiedy mail wychodzi, szablony, błędy i odbicia, reset hasła. |
 | [Powiadomienia na Zulip](powiadomienia.md) | Alerty na Zulip: włączenie, strumienie i tematy, wiadomość próbna. |
