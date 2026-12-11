@@ -231,6 +231,9 @@ describe('mapowanie formularza', () => {
 
   it('płatność: pobranie COD, niedopłata PARTIAL; pozycje, dostawa, faktura; bez danych kupującego', () => {
     expect(allegroOrderFromApi(checkoutForm({ id: 'x', paymentType: 'CASH_ON_DELIVERY', updatedAt: iso(0) })).paymentState).toBe('COD')
+    expect(allegroOrderFromApi(checkoutForm({ id: 'x', total: 10, paid: 11, updatedAt: iso(0) }))).toMatchObject({
+      paymentState: 'PAID', paidAt: NOW, paidAmount: 11, paidCurrency: 'PLN',
+    })
     const o = allegroOrderFromApi(checkoutForm({ id: 'x', updatedAt: iso(0), paid: 5, invoice: true, lines: [{ id: 'l1', offerId: '777', qty: 2, price: '19.99' }] }))
     expect(o).toMatchObject({ paymentState: 'PARTIAL', totalGross: 39.98, deliveryMethod: 'Allegro Paczkomaty InPost', wantInvoiceNip: true })
     expect(o.lines).toEqual([{ externalLineId: 'l1', offerExternalId: '777', qty: 2, unitPriceGross: 19.99, vatRate: '23.00', name: 'Przyprawa testowa' }])

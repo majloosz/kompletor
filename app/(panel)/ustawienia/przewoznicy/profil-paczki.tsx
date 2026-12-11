@@ -1,22 +1,56 @@
 'use client'
 
 import { useActionState } from 'react'
-import { Karta } from '@/app/ui'
-import type { ProfilPaczki } from '@/lib/wysylka/profil-paczki'
+import { Karta, PoleLiczbowe, PoleTekstowe, Przelacznik, Przycisk, Wybor } from '@/app/ui'
+import { LIMIT_PROFILI_PACZEK, OPERATORZY_PROFILU, type ProfilPaczki } from '@/lib/wysylka/profil-paczki'
 import { zapiszProfil } from './akcje-profilu'
 
-export function FormularzProfiluPaczki({ profil }: { profil: ProfilPaczki | null }) {
-  const [stan, akcja, trwa] = useActionState(zapiszProfil, { komunikat: '' })
+const operatorzy = [
+  { wartosc: '', etykieta: 'InPost ShipX lub Wysyłam z Allegro' },
+  ...Object.entries(OPERATORZY_PROFILU).map(([wartosc, etykieta]) => ({ wartosc, etykieta })),
+]
+const pola = [
+  { nazwa: 'lengthCm', etykieta: 'Długość', jednostka: 'cm' },
+  { nazwa: 'widthCm', etykieta: 'Szerokość', jednostka: 'cm' },
+  { nazwa: 'heightCm', etykieta: 'Wysokość', jednostka: 'cm' },
+  { nazwa: 'weightG', etykieta: 'Waga', jednostka: 'g' },
+] as const
+
+export function FormularzProfiluPaczki({ profile }: { profile: ProfilPaczki[] }) {
   return (
-    <Karta tytul="Profil paczki" opis="Zapisz wymiary i wagę rzeczywistej paczki. Profil nie wybiera przewoźnika ani pobrania.">
-      <form action={akcja} aria-label="Profil paczki">
-        <label>Długość (cm) <input name="lengthCm" type="number" min="0.01" step="0.01" required defaultValue={profil?.lengthCm ?? 25} /></label>{' '}
-        <label>Szerokość (cm) <input name="widthCm" type="number" min="0.01" step="0.01" required defaultValue={profil?.widthCm ?? 25} /></label>{' '}
-        <label>Wysokość (cm) <input name="heightCm" type="number" min="0.01" step="0.01" required defaultValue={profil?.heightCm ?? 8} /></label>{' '}
-        <label>Waga (g) <input name="weightG" type="number" min="1" step="1" required defaultValue={profil?.weightG ?? ''} /></label>{' '}
-        <button type="submit" disabled={trwa}>Zapisz profil</button>
-        <p role="status">{stan.komunikat}</p>
-      </form>
+    <Karta tytul="Przyciski paczek" opis="Na karcie zamówienia i stanowisku pakowania pojawią się przyciski zgodne z regułą wysyłki zamówienia. Każdy przycisk używa zapisanych wymiarów i wagi.">
+      {profile.map((profil) => (
+        <details key={profil.id} className="ui-zaawansowane">
+          <summary>{profil.nazwa} · {profil.lengthCm}×{profil.widthCm}×{profil.heightCm} cm · {profil.weightG} g{profil.ukryty ? ' · ukryty' : ''}</summary>
+          <FormularzProfilu profil={profil} />
+        </details>
+      ))}
+      {profile.length < LIMIT_PROFILI_PACZEK && (
+        <details className="ui-zaawansowane" open={profile.length === 0}>
+          <summary>Dodaj przycisk paczki</summary>
+          <FormularzProfilu />
+        </details>
+      )}
     </Karta>
+  )
+}
+
+function FormularzProfilu({ profil }: { profil?: ProfilPaczki }) {
+  const [stan, akcja, trwa] = useActionState(zapiszProfil, { komunikat: '' })
+  const id = `profil-paczki-${profil?.id ?? 'nowy'}`
+  return (
+    <form action={akcja} aria-label={profil ? `Edytuj przycisk ${profil.nazwa}` : 'Dodaj przycisk paczki'} className="stack">
+      {profil && <input type="hidden" name="id" value={profil.id} />}
+      <PoleTekstowe id={`${id}-nazwa`} name="nazwa" etykieta="Nazwa przycisku" required maxLength={60} defaultValue={profil?.nazwa} />
+      <Wybor id={`${id}-operator`} name="operator" etykieta="Pokaż dla modułu" opcje={operatorzy} defaultValue={profil?.operator ?? ''} />
+      {pola.map(({ nazwa, etykieta, jednostka }) => (
+        <PoleLiczbowe key={nazwa} id={`${id}-${nazwa}`} name={nazwa} etykieta={etykieta} jednostka={jednostka} min={0.01} max={100_000} step="any" required defaultValue={profil?.[nazwa]} />
+      ))}
+      {profil && <Przelacznik id={`${id}-ukryty`} name="ukryty" etykieta="Ukryj przycisk" defaultChecked={profil.ukryty} />}
+      <div>
+        <Przycisk type="submit" ladowanie={trwa}>{profil ? 'Zapisz przycisk' : 'Dodaj przycisk'}</Przycisk>
+      </div>
+      {stan.komunikat && <p role="status">{stan.komunikat}</p>}
+    </form>
   )
 }

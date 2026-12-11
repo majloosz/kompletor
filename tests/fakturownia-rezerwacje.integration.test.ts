@@ -3,7 +3,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { parseUstawieniaFakturowni } from '@/lib/fakturownia/ustawienia'
 import { BladRezerwacji, numerRezerwacji, zarezerwuj, zwolnij } from '@/lib/fakturownia/rezerwacje'
-import { KlientFakturowni } from '@/lib/fakturownia/klient'
+import { KlientFakturowni, kluczKontaFakturowni } from '@/lib/fakturownia/klient'
 import { cancelOrder, ingestOrder } from '@/lib/rdzen/zamowienia'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { testDb, truncateAll } from './db'
@@ -39,7 +39,7 @@ describe('Fakturownia: rezerwacje', () => {
     expect(api.dokumenty).toHaveLength(1)
     expect(api.dokumenty[0]).toMatchObject({ kind: 'res', number: numerRezerwacji(id), warehouse_id: 30115, warehouse_actions: [{ product_id: 101, quantity: 2 }, { product_id: 105, quantity: 1.5 }] })
     const w = await db.fakturowniaRezerwacja.findFirstOrThrow({ where: { orderId: id } })
-    expect(w).toMatchObject({ stan: 'AKTYWNA', docId: String(api.dokumenty[0]!['id']) })
+    expect(w).toMatchObject({ stan: 'AKTYWNA', docId: String(api.dokumenty[0]!['id']), providerAccountKey: kluczKontaFakturowni(api.klient()) })
     const n = api.zadania.length
     expect(await zarezerwuj(db, api.klient(), id, u(), indeks)).toBe('JUZ_JEST')
     expect(api.zadania.length).toBe(n)
@@ -51,7 +51,19 @@ describe('Fakturownia: rezerwacje', () => {
     api.dokumenty.push({ id: 77, kind: 'res', number: numerRezerwacji(id), warehouse_id: 30115, warehouse_actions: [{ product_id: 101, quantity: '2.0' }, { product_id: 105, quantity: '1.5' }] })
     expect(await zarezerwuj(db, api.klient(), id, u(), indeks)).toBe('ZNALEZIONA')
     expect(api.zadania.filter((z) => z.metoda === 'POST')).toHaveLength(0)
-    expect(await db.fakturowniaRezerwacja.findFirstOrThrow({ where: { orderId: id } })).toMatchObject({ stan: 'AKTYWNA', docId: '77' })
+    expect(await db.fakturowniaRezerwacja.findFirstOrThrow({ where: { orderId: id } })).toMatchObject({ stan: 'AKTYWNA', docId: '77', providerAccountKey: null })
+  })
+
+  it('KOMP-16: inne konto nie przejmuje zapisanej rezerwacji', async () => {
+    const id = await zamowienie()
+    await zarezerwuj(db, api.klient(), id, u(), indeks)
+    const przed = await db.fakturowniaRezerwacja.findFirstOrThrow({ where: { orderId: id } })
+    const zadania = api.zadania.length
+    const inneKonto = new KlientFakturowni({ subdomena: 'inny-sklep', token: 't', minIntervalMs: 0, fetch: (url, init) => api.fetch(url, init) })
+    expect(await zarezerwuj(db, inneKonto, id, u(), indeks)).toBe('WSTRZYMANA')
+    expect(await zwolnij(db, inneKonto, id, u(), indeks)).toBe('WSTRZYMANA')
+    expect(api.zadania).toHaveLength(zadania)
+    expect(await db.fakturowniaRezerwacja.findFirstOrThrow({ where: { orderId: id } })).toMatchObject({ providerAccountKey: przed.providerAccountKey, docId: przed.docId })
   })
 
   it('KOMP-11: po utracie odpowiedzi i restarcie pusta lista nie zezwala na drugi POST', async () => {

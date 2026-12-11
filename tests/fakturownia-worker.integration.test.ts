@@ -90,9 +90,9 @@ describe('Dokończenie integracji Fakturowni: ustawienia i okresowa synchronizac
     expect(await db.stockMovement.count({ where: { actorId: 'system:fakturownia', source: 'OWN_CORRECTION' } })).toBe(2)
   })
 
-  it('nie można włączyć dokumentów Fakturowni ani blokady wydania przez formularz', async () => {
-    await expect(zapisz(ustawienia({ fakturyWlaczone: 'tak' }))).rejects.toThrow('nie potwierdza jeszcze przekazania')
-    await expect(zapisz(ustawienia({ przedWysylka: 'tak' }))).rejects.toThrow('nie potwierdza jeszcze przekazania')
+  it('zwykłe przełączniki wystawiania nie omijają obiegu ZK', async () => {
+    await expect(zapisz(ustawienia({ fakturyWlaczone: 'tak' }))).rejects.toThrow('wymaga obiegu ZK')
+    await expect(zapisz(ustawienia({ przedWysylka: 'tak' }))).rejects.toThrow('wymaga obiegu ZK')
     expect(await db.integrationSecret.count()).toBe(0)
   })
 

@@ -43,6 +43,26 @@ describe('profil paczki i nadanie ShipX według KOMP-9', () => {
     expect(w.wynik).toBe('UTWORZONA')
     expect(shipx.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ service: 'inpost_locker_standard', parcels: [{ template: 'small', dimensions: { length: 250, width: 250, height: 80, unit: 'mm' }, weight: { amount: 0.6, unit: 'kg' } }], custom_attributes: { target_point: 'POZ08M' } })
   })
+  it('pokazuje profile dla reguły ShipX, wybiera parametry klikniętego przycisku i odrzuca obcy profil', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    const wiekszy = { id: 'flakon', nazwa: 'Karton na flakon', operator: 'shipx' as const, lengthCm: 32, widthCm: 24, heightCm: 12, weightG: 1300 }
+    await zapiszProfilePaczek(db, (profile) => [...profile, wiekszy, { ...wiekszy, id: 'allegro', operator: 'allegro' }, { ...wiekszy, id: 'ukryty', ukryty: true }], 'u')
+    const shipx = inpostAtrapa()
+    const deps = { fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true } }
+    expect((await bramkaNadania(db, id, deps))?.gabaryty.filter((g) => g.kod.startsWith('profil_'))).toEqual([
+      { kod: 'profil_mala', nazwa: '25×25×8 cm' },
+      { kod: 'profil_flakon', nazwa: 'Karton na flakon' },
+    ])
+    const nadaj = (gabaryt: string) => utworzPrzesylke(db, { orderId: id, gabaryt, userId: 'u' }, deps)
+    expect(await nadaj('profil_allegro')).toMatchObject({ wynik: 'ODMOWA' })
+    expect(await nadaj('profil_ukryty')).toMatchObject({ wynik: 'ODMOWA' })
+    expect(shipx.calls.filter((c) => c.method === 'POST')).toEqual([])
+    expect(await nadaj('profil_flakon')).toMatchObject({ wynik: 'UTWORZONA' })
+    expect(shipx.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+      service: 'inpost_locker_standard',
+      parcels: [{ template: 'medium', dimensions: { length: 320, width: 240, height: 120, unit: 'mm' }, weight: { amount: 1.3, unit: 'kg' } }],
+    })
+  })
   it('odmawia, gdy profil zmienił się w czasie przygotowania nadania', async () => {
     const id = await zamowienie('Paczkomaty InPost')
     const shipx = inpostAtrapa()

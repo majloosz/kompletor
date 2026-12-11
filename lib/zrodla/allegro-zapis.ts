@@ -39,6 +39,8 @@ const WRITE_PATHS: readonly { method: Method; re: RegExp }[] = [
   // zakończenie oferty przy stanie 0 i wznowienie oferty zakończonej przez Kompletor (END / ACTIVATE)
   { method: 'PUT', re: new RegExp(`^/sale/offer-publication-commands/${UUID}$`) },
   { method: 'GET', re: new RegExp(`^/sale/offer-publication-commands/${UUID}(/tasks)?$`) },
+  { method: 'GET', re: new RegExp(`^/order/checkout-forms/${FORM}/invoices$`) },
+  { method: 'POST', re: new RegExp(`^/order/${FORM}/billing-documents/(files|links)$`) },
   { method: 'PUT', re: new RegExp(`^/order/checkout-forms/${FORM}/fulfillment$`) },
   { method: 'POST', re: new RegExp(`^/order/checkout-forms/${FORM}/shipments$`) },
   { method: 'POST', re: /^\/shipment-management\/shipments\/(create|cancel)-commands$/ },
@@ -166,14 +168,14 @@ export class AllegroWriter {
       Accept: o.binary ? 'application/octet-stream' : ALLEGRO_ACCEPT,
       'User-Agent': this.userAgent,
     }
-    if (method !== 'GET') headers['Content-Type'] = ALLEGRO_ACCEPT
+    if (method !== 'GET' && !(body instanceof FormData)) headers['Content-Type'] = ALLEGRO_ACCEPT
     const qs = o.query ? new URLSearchParams(o.query) : null
     let res: Response
     try {
       res = await fetchWithTimeout(
         this.fetchImpl,
         `${this.base}${path}${qs && qs.size ? `?${qs}` : ''}`,
-        { method, headers, ...(method !== 'GET' && body !== undefined ? { body: JSON.stringify(body) } : {}) },
+        { method, headers, ...(method !== 'GET' && body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}) },
         o.timeoutMs ?? WRITE_TIMEOUT_MS,
       )
     } catch {

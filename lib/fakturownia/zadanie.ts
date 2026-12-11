@@ -3,7 +3,7 @@
 //   1. katalog: stany co 10 min, ceny co 90 min;
 //   2. rezerwacje `res` dla zamówień przyjętych po włączeniu rezerwacji (konta w trybie Aktywny);
 //   3. zwolnienie rezerwacji anulowanych zamówień (dokument sprzedaży już jest = błąd dla obsługi, nie usuwanie);
-//   4. odczyt wyniku prób wystawienia sprzed blokady; bez potwierdzenia nadania nie ma nowych prób.
+//   4. sprzedaż w obiegu ZK po etykiecie oraz odczyt wcześniejszych prób.
 // Suchy przebieg nie zmienia bazy ani Fakturowni.
 // Błąd jednego zamówienia zostaje przy nim (alert, stan BLAD), reszta przebiegu idzie dalej.
 import type { Prisma, PrismaClient } from '@prisma/client'
@@ -11,10 +11,16 @@ import { parseUstawieniaDokumentow } from '../dokumenty/ustawienia'
 import { resolveUnknownInvoices } from '../rdzen/rozchod'
 import { resolveSecrets, type SecretSource } from '../sekrety'
 import type { FetchLike } from '../zrodla/http'
+import { zakonczDokument } from './finalizacja'
+import { BladPrzekazania } from './allegro'
+import { BladTresci } from './dokument'
+import { sprzedaj } from './sprzedaz'
 import { FakturyFakturowni } from './faktury'
+import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
 import { KlientFakturowni } from './klient'
-import { BladRezerwacji, oznaczBladRezerwacji, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
+import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
+import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_JOB, FAKTUROWNIA_KEY, katalogNalezny, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from './ustawienia'
 
 
@@ -24,7 +30,7 @@ export interface WynikPrzebiegu {
   katalog?: Pick<WynikKatalogu, 'zapisane' | 'suchy'> & { zmian: { stany: number; ceny: number }; pominiete: number }
   rezerwacje?: Record<string, number>
   zwolnienia?: Record<string, number>
-  dokumenty?: { wystawione: 0; blokada: string; odzyskane?: number }
+  dokumenty?: { wystawione: number; blokada?: string; odzyskane?: number; oczekujace?: number }
   bledy: string[]
 }
 
@@ -79,31 +85,45 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
     }
   }
 
+  const konta = u.rezerwacje && u.rezerwacjeOd
+    ? await db.channelConfig.findMany({ where: { statusMode: 'PRACA' }, select: { channel: true, channelAccountId: true } })
+    : []
   if (u.rezerwacje && u.rezerwacjeOd) {
+    const zk = obiegZkWlaczony(u)
     wynik.rezerwacje = {}
     wynik.zwolnienia = {}
-    const konta = await db.channelConfig.findMany({ where: { statusMode: 'PRACA' }, select: { channel: true, channelAccountId: true } })
-    const zPodzbioru = (await db.product.findMany({ where: { kind: 'STOCKED', sku: { in: u.produkty, mode: 'insensitive' } }, select: { id: true } })).map((p) => p.id)
+    const zPodzbioru = u.produkty.length
+      ? (await db.product.findMany({ where: { kind: 'STOCKED', sku: { in: u.produkty, mode: 'insensitive' } }, select: { id: true } })).map((p) => p.id)
+      : []
     const kwalifikacja: Prisma.OrderWhereInput = {
       status: { in: [...STATUSY_REZERWACJI] },
-      OR: konta,
+      OR: konta.map((konto) => ({
+        ...konto,
+        reservations: { some: { state: 'ACTIVE', ...(!(zk && kanalObieguZk(konto.channel)) ? { productId: { in: zPodzbioru } } : {}) } },
+      })),
       events: { some: { kind: 'PRZYJETE', createdAt: { gte: new Date(u.rezerwacjeOd) } } },
-      reservations: { some: { state: 'ACTIVE', productId: { in: zPodzbioru } } },
       invoices: { none: { state: { in: ['SENDING', 'UNKNOWN', 'ISSUED'] } } },
     }
     const wToku = u.suchyPrzebieg ? [] : await db.fakturowniaRezerwacja.findMany({
       where: { stan: 'TWORZENIE', order: kwalifikacja }, orderBy: [{ updatedAt: 'asc' }, { orderId: 'asc' }], take: 25, select: { orderId: true },
     })
     const nowe = await db.order.findMany({
-      where: { ...kwalifikacja, fakturowniaRezerwacje: { none: {} } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 50 - wToku.length, select: { id: true },
+      where: { ...kwalifikacja, fakturowniaRezerwacje: { none: {} } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: (zk ? 45 : 50) - wToku.length, select: { id: true },
     })
-    for (const id of [...wToku.map((r) => r.orderId), ...nowe.map((r) => r.id)]) {
+    const doPonowienia = zk ? await db.fakturowniaRezerwacja.findMany({
+      where: { stan: 'BLAD', docId: null, providerAccountKey: null, pozycje: { equals: {} }, order: { ...kwalifikacja, channel: { in: [...KANALY_OBIEGU_ZK] } } },
+      orderBy: [{ updatedAt: 'asc' }, { orderId: 'asc' }],
+      take: 50 - wToku.length - nowe.length,
+      select: { orderId: true },
+    }) : []
+    for (const id of [...wToku.map((r) => r.orderId), ...nowe.map((r) => r.id), ...doPonowienia.map((r) => r.orderId)]) {
       deps.signal?.throwIfAborted()
       try {
         licz(wynik.rezerwacje, await zarezerwuj(db, api, id, u, await towary(), { now }))
       } catch (e) {
         licz(wynik.rezerwacje, 'BLAD')
-        if (e instanceof BladRezerwacji && e.trwaly && !u.suchyPrzebieg) await oznaczBladRezerwacji(db, id, e)
+        if (e instanceof BladRezerwacji && zk && await db.order.count({ where: { id, channel: { in: [...KANALY_OBIEGU_ZK] } } })) await oznaczBladZk(db, id, e)
+        else if (e instanceof BladRezerwacji && e.trwaly && !u.suchyPrzebieg) await oznaczBladRezerwacji(db, id, e)
         else wynik.bledy.push(`rezerwacja ${id}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300))
       }
     }
@@ -126,7 +146,63 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
     }
   }
 
-  if (u.dokumenty || proby) wynik.dokumenty = { wystawione: 0, blokada: FAKTUROWNIA_BRAK_NADANIA }
+  const obieg = obiegZkWlaczony(u) && u.dokumenty
+  const zamowieniaZk: Prisma.OrderWhereInput = obieg ? {
+    status: 'SPAKOWANE', OR: konta.filter(k => kanalObieguZk(k.channel)),
+    events: { some: { kind: 'PRZYJETE', createdAt: { gte: new Date(u.rezerwacjeOd!) } } },
+  } : { status: { not: 'ANULOWANE' } }
+  if (u.dokumenty || proby) wynik.dokumenty = { wystawione: 0, ...(!obieg ? { blokada: FAKTUROWNIA_BRAK_NADANIA } : {}) }
+  if (u.dokumenty && !u.suchyPrzebieg && wynik.dokumenty) {
+    const magazynId = u.magazynId
+    const paczki = await db.fakturowniaRezerwacja.findMany({
+      where: { stan: 'AKTYWNA', providerAccountKey: { not: null }, order: {
+        ...zamowieniaZk, fakturowniaDokument: { is: null },
+        carrierShipments: { some: { state: 'UTWORZONA', extraNo: 0, labelFetchedAt: { not: null }, trackingNumber: { not: null } } },
+      } },
+      select: { orderId: true },
+    })
+    wynik.dokumenty.oczekujace = 0
+    for (const { orderId } of paczki) {
+      deps.signal?.throwIfAborted()
+      try {
+        if (await zapiszOczekiwanieNaDokument(db, api, orderId, magazynId, u.produkty, await towary())) {
+          wynik.dokumenty.oczekujace++
+          continue
+        }
+        if (!obieg) continue
+      } catch {
+        if (!obieg) {
+          wynik.bledy.push(`dokument ${orderId}: nie udało się potwierdzić gotowości paczki`)
+          continue
+        }
+      }
+      const lastError = 'Wstrzymano dokument. Sprawdź kompletność paczki, etykietę z numerem i zgodność rezerwacji RES w Fakturowni.'
+      wynik.bledy.push(`dokument ${orderId}: ${lastError}`)
+      await db.fakturowniaRezerwacja.updateMany({ where: { orderId, stan: 'AKTYWNA', lastError: null }, data: { lastError } })
+    }
+  }
+  if (obieg && wynik.dokumenty) {
+    const zadania = await db.fakturowniaDokument.findMany({
+      where: { completedAt: null, state: { in: ['OCZEKUJE_NA_WZ', 'UZGODNIONY'] }, order: zamowieniaZk },
+      select: { id: true, orderId: true, state: true }, orderBy: { updatedAt: 'asc' }, take: 50,
+    })
+    for (const { id, orderId, state } of zadania) {
+      deps.signal?.throwIfAborted()
+      let powod = 'Sprawdź kompletność zamówienia, rezerwację i ustawienia konta.'
+      try {
+        const stan = state === 'UZGODNIONY' ? state : await sprzedaj(db, api, orderId, u, await towary(), now, fetchApi, deps.secrets)
+        if (stan === 'UZGODNIONY') {
+          if (state !== stan) wynik.dokumenty.wystawione++
+          if (await zakonczDokument(db, api, id, deps, now)) continue
+        }
+        if (stan === 'CZEKA') powod = 'Oczekiwanie na potwierdzenie sprzedaży, WZ lub KSeF w Fakturowni.'
+      } catch (e) {
+        powod = e instanceof BladPrzekazania || e instanceof BladTresci ? e.message : 'Sprawdź dokument, WZ, dostęp do PDF i połączenie z operatorem.'
+      }
+      wynik.bledy.push(`dokument ${orderId}: ${powod}`)
+      await db.fakturowniaDokument.updateMany({ where: { id, completedAt: null }, data: { deliveryError: powod } })
+    }
+  }
   if (proby && !u.suchyPrzebieg && wynik.dokumenty) {
     const budget = { left: 50, take() { deps.signal?.throwIfAborted(); return this.left-- > 0 } }
     try {

@@ -41,7 +41,7 @@ export function PolaFakturowni({ u, wybrana, subdomena, token, cenniki }: {
         </div>
       </div>
       <div className="field" style={{ marginTop: 16 }}>
-        <label htmlFor="fw-sku">Kody SKU do synchronizacji i rezerwacji</label>
+        <label htmlFor="fw-sku">Kody SKU do synchronizacji i rezerwacji poza obiegiem ZK</label>
         <textarea className="input" id="fw-sku" name="fakturownia.produkty" rows={3} defaultValue={u.produkty.join('\n')} aria-describedby="fw-sku-pomoc" />
         <span className="small muted" id="fw-sku-pomoc">Wpisz po jednym kodzie w wierszu. Pozostałe produkty zachowują dotychczasowe źródła stanów i cen.</span>
       </div>
@@ -57,6 +57,34 @@ export function PolaFakturowni({ u, wybrana, subdomena, token, cenniki }: {
         <input type="checkbox" name="fakturownia.rezerwacje" value="tak" defaultChecked={wybrana && u.rezerwacje} />
         <span>Zakładaj i zwalniaj rezerwacje<span className="sub">Tylko dla nowych zamówień z aktywnych kont. Przed wyłączeniem rozlicz otwarte rezerwacje.</span></span>
       </label>
+      <label className="checkrow">
+        <input type="checkbox" name="fakturownia.obiegZk" value="tak" defaultChecked={wybrana && u.obiegZk} />
+        <span>Obieg ZK i automatyczna sprzedaż po nadaniu
+          <span className="sub">Dla nowych zamówień WooCommerce i Allegro. Rezerwuj wszystkie pozycje magazynowe przed zbieraniem. Po spakowaniu całości, pobraniu etykiety i numeru przesyłki wystaw paragon lub fakturę. Zapisz PDF i przekaż dokument do Allegro dla zamówień z tego kanału.</span>
+        </span>
+      </label>
+      <div className="field">
+        <label htmlFor="fw-miejsce">Miejsce wystawienia faktur</label>
+        <input className="input" id="fw-miejsce" name="fakturownia.miejsceWystawienia" maxLength={100} defaultValue={u.miejsceWystawienia} />
+      </div>
+      <div className="field">
+        <label htmlFor="fw-dzial">Numer działu Fakturowni</label>
+        <input className="input" type="number" min="1" id="fw-dzial" name="fakturownia.dzialId" defaultValue={u.dzialId ?? ''} />
+      </div>
+      <div className="field">
+        <label htmlFor="fw-wysylka">Numer karty usługi dostawy w Fakturowni</label>
+        <input className="input" id="fw-wysylka" name="fakturownia.wysylkaProduktId" inputMode="numeric" maxLength={16} defaultValue={u.wysylkaProduktId ?? ''} aria-describedby="fw-wysylka-pomoc" />
+        <span className="small muted" id="fw-wysylka-pomoc">Wymagany przy płatnej dostawie w obiegu ZK. Stawka VAT pochodzi z ustawień pozycji wysyłki.</span>
+      </div>
+      <div className="field">
+        <span className="small muted">W obiegu ZK dla zamówień zagranicznych stawki towarów od 17% do 27% są przeliczane na 23% zgodnie z dotychczasowym obiegiem Base. Pierwszeństwo mają stawki z kart wskazanych poniżej oraz rozliczenie VAT UE po potwierdzeniu w VIES.</span>
+        <label htmlFor="fw-vat-karta">SKU ze stawką VAT z karty Fakturowni</label>
+        <textarea className="input" id="fw-vat-karta" name="fakturownia.vatZKartySku" rows={2} defaultValue={u.vatZKartySku?.join('\n')} />
+      </div>
+      <div className="field">
+        <label htmlFor="fw-vat-pa">SKU ze zmianą VAT z 23% na 8% na paragonie</label>
+        <textarea className="input" id="fw-vat-pa" name="fakturownia.paragonVat8Sku" rows={2} defaultValue={u.paragonVat8Sku?.join('\n')} />
+      </div>
       <div className="field">
         <label htmlFor="fw-tryb">Tryb Fakturowni</label>
         <select className="input" id="fw-tryb" name="fakturownia.tryb" defaultValue={!wybrana || u.suchyPrzebieg ? 'suchy' : 'zapis'} aria-describedby="fw-tryb-pomoc">

@@ -105,6 +105,7 @@ export function celAkcji(akcja: AkcjaPracy, o: Pick<ZamowienieEkranu, 'carrier'>
 
 /** Ten sam warunek co `packOrderInTx` (lib/rdzen/rozchod.ts), bez zmiany rozchodu. */
 function powodSpakowania(o: ZamowienieEkranu, f: FaktyEkranu): string | null {
+  if (f.blokadaZk) return f.blokadaZk
   if (f.fakturaBl) return `Zamówienie ma fakturę ${f.fakturaBl} z BaseLinkera: kończy je BaseLinker. Pakowanie w Kompletorze tylko po „Pakuj mimo faktury z BaseLinkera”.`
   if (!f.aktywne && !(f.otwarteBraki === 0 && f.uslugi > 0)) return f.otwarteBraki ? 'Nic do spakowania: towar czeka na dostawę.' : 'Nic do spakowania: brak zarezerwowanych pozycji.'
   return null

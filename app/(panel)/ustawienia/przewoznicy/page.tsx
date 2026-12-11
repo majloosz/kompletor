@@ -64,7 +64,7 @@ export default async function Przewoznicy() {
           </>
         }
       />
-      <FormularzProfiluPaczki profil={profile.find((p) => p.id === 'mala') ?? null} />
+      <FormularzProfiluPaczki profile={profile} />
       <FormularzPrzewoznikow
         odbiory={odbiory.map((s) => ({ carrier: s.carrier, nazwa: CARRIER_SHORT[s.carrier], opis: CARRIER_LABEL[s.carrier], weekdays: s.weekdays, od: formatHm(s.pickupMinute), wyslemy: formatHm(s.promiseUntilMinute), active: s.active, example: !!s.example }))}
         reguly={reguly}

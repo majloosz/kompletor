@@ -15,6 +15,7 @@ const wej = (o: Partial<WejscieDokumentu> = {}): WejscieDokumentu => ({
   towary: new Map([['bombka-1', 101], ['szyszki-kg', 105]]),
   platnosc: 'transfer',
   zaplaconoGr: 8598,
+  dataWplaty: '2026-12-07',
   data: '2026-12-08',
   ...o,
 })
@@ -54,6 +55,12 @@ describe('zlozDokumentFakturowni', () => {
   it('usługa i niezapłacone pobranie: same usługi bez magazynu, status issued', () => {
     const t = zlozDokumentFakturowni(wej({ linie: [linia({ usluga: true, sku: 'EBOOK' })], platnosc: 'cod', zaplaconoGr: 0 }))
     expect(t.body.invoice).toMatchObject({ exclude_from_stock_level: true, status: 'issued', payment_type: 'cod', paid: '0.00' })
+  })
+
+  it('nie obcina nadpłaty i nie podstawia dnia wystawienia za dzień zapłaty', () => {
+    expect(zlozDokumentFakturowni(wej()).body.invoice.paid_date).toBe('2026-12-07')
+    expect(() => zlozDokumentFakturowni(wej({ zaplaconoGr: 8599 }))).toThrow('Kwota wpłat')
+    expect(() => zlozDokumentFakturowni(wej({ dataWplaty: undefined }))).toThrow('daty wpłaty')
   })
 
   it('nieobsługiwana stawka albo pusta treść = błąd', () => {

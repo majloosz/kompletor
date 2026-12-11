@@ -6,6 +6,7 @@
 // (`wydajZMagazynuWlasnegoInTx`, blokady Stock po blokadzie zamówienia, jak w całym rdzeniu).
 import type { Order, OrderStatus } from '@prisma/client'
 import { dokumentPrzedWydaniem, parseUstawieniaDokumentow } from '../dokumenty/ustawienia'
+import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { czekaNaPrzedsprzedaz, hintAllocate, mergeFlags } from './rezerwacja'
 import { wydajZMagazynuWlasnegoInTx } from './rozchod'
 import { advisoryLock, type Db, DEFAULT_WAREHOUSE, orderLockKey, runTx, type Tx } from './stan'
@@ -57,6 +58,8 @@ const SCREEN_TARGETS: OrderStatus[] = ['ZBIERANIE', 'ZEBRANE', 'DO_WYSLANIA', 'D
  * zamówienia) i — te same — przez ekran „Co dalej” (lib/praca), żeby przycisk i rdzeń mówiły jednym głosem.
  */
 export interface FaktyPrzejscia {
+  blokadaWysylkiZk?: boolean
+  blokadaZk?: string
   /** Rezerwacje ACTIVE: towar przed fakturą. */
   aktywne: number
   /** Rezerwacje CONSUMING: faktura w drodze. */
@@ -101,6 +104,11 @@ export async function faktyPrzejscia(db: DbLike, o: Pick<Order, 'id' | 'packageN
   // sprzed włączenia (reguła w waluta.ts: wraca do kolejki dopiero po „Ponów fakturę”)
   const bezDokumentu =
     zasady.wydanieWlasne && zasady.dokumentWymagany !== false && obcaWaluta(await walutaZamowieniaPoId(db, o.id)) && (!(await fakturyWWalucie(db)) || (await walutaCzekaNaPonowieniePoId(db, o.id)))
+  const zk = await stanObieguZk(db, o.id)
+  const czekaNaDokument = zk && !await db.fakturowniaDokument.count({
+    where: { orderId: o.id, packageNo: o.packageNo, state: 'UZGODNIONY', pdfSavedAt: { not: null }, completedAt: { not: null },
+      OR: [{ order: { channel: 'WOO' } }, { order: { channel: 'ALLEGRO' }, allegroDocumentId: { not: null } }] },
+  })
   return {
     aktywne: ile('ACTIVE'),
     wFakturze: ile('CONSUMING'),
@@ -109,6 +117,8 @@ export async function faktyPrzejscia(db: DbLike, o: Pick<Order, 'id' | 'packageN
     otwarteBraki: await db.shortage.count({ where: { orderId: o.id, state: { in: ['OPEN', 'SHIP_LATER'] } } }),
     fakturaWystawiona: (await db.invoiceAttempt.count({ where: { orderId: o.id, packageNo: o.packageNo, state: 'ISSUED' } })) > 0,
     ...zasady,
+    ...(czekaNaDokument ? { blokadaWysylkiZk: true } : {}),
+    ...(zk?.powod ? { blokadaZk: zk.powod } : {}),
     ...(bezDokumentu ? { dokumentWymagany: false } : {}),
   }
 }
@@ -151,6 +161,8 @@ export const bezPaczki = (f: FaktyPrzejscia): boolean => f.aktywne + f.wFakturze
  */
 export function powodOdmowy(o: Pick<Order, 'status' | 'carrier' | 'pendingAction'>, to: OrderStatus, f: FaktyPrzejscia): string | null {
   if (o.pendingAction && to !== 'DO_REALIZACJI') return 'Anulowanie w toku (faktura w drodze) — poczekaj na rozstrzygnięcie'
+  if ((to === 'DO_WYSLANIA' || to === 'WYSLANE') && f.blokadaWysylkiZk) return 'Obieg ZK czeka na dokument sprzedaży i przekazanie PDF'
+  if ((to === 'ZBIERANIE' || to === 'ZEBRANE') && f.blokadaZk) return f.blokadaZk
   if (to === 'ZBIERANIE' && !f.aktywne) {
     if (bezPaczki(f)) return 'Zamówienie bez wysyłki: zostaje sama usługa (np. e-book), towaru nie ma albo odrzucono go w całości — bez zbierania, zamówienie przejdzie do faktury automatem'
     return 'Nic do zbierania: brak zarezerwowanych pozycji'

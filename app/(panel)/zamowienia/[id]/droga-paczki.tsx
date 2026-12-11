@@ -6,12 +6,14 @@
 // listy Przesyłki, po id przesyłki) i „Pobierz etykietę” (plik); te same bramki i uprawnienie co lista. Dodatkowa
 // przesyłka bez pobranej etykiety ma „Pobierz etykietę od przewoźnika” (ta sama akcja co przy głównej, po id przesyłki).
 import { Odznaka } from '@/app/ui'
+import { kluczAutomatycznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { EtykietaPrzesylki } from './etykieta-przesylki'
 import { kluczKonta, kontaPrzewoznikow } from '@/lib/wysylka/lista'
 import { powodKontaWylaczonego } from '@/lib/wysylka/masowo'
 import { POWOD_BEZ_ETYKIETY_DODATKOWEJ, powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
 import { automatyWysylki } from '@/lib/wysylka/automaty'
 import { drogaPaczek, type DrogaPrzesylki } from '@/lib/wysylka/droga-paczki'
+import { stanDrukuEtykiety } from '@/lib/wysylka/stan-druku-etykiety'
 import { dodatkowaDoWyjasnienia, RECZNA_KEY } from '@/lib/wysylka/nadanie'
 import { when } from '@/lib/panel/format'
 import type { PanelContext } from '@/lib/panel/kontekst'
@@ -20,6 +22,9 @@ import { DodajPrzesylke } from './dodaj-przesylke'
 export async function BlokDrogiPaczek({ ctx, orderId }: { ctx: PanelContext; orderId: string }) {
   const [przesylki, automaty, doWyjasnienia] = await Promise.all([drogaPaczek(ctx.db, orderId), automatyWysylki(ctx.db), dodatkowaDoWyjasnienia(ctx.db, orderId)])
   if (!przesylki.length && !doWyjasnienia) return null
+  const kluczeDruku = przesylki.filter((p) => !p.dodatkowa && p.etykieta).map((p) => kluczAutomatycznejEtykiety(p.id))
+  const zlecenia = kluczeDruku.length ? await ctx.db.printJob.findMany({ where: { idempotencyKey: { in: kluczeDruku } }, select: { idempotencyKey: true, status: true } }) : []
+  const druk = new Map(zlecenia.map((z) => [z.idempotencyKey, z.status]))
   const now = new Date()
   const wiele = przesylki.length > 1
   const moze = ctx.permissions.has('pakowanie.stanowisko')
@@ -31,7 +36,7 @@ export async function BlokDrogiPaczek({ ctx, orderId }: { ctx: PanelContext; ord
     <div className="kz-przesylka" role="group" aria-labelledby="h-przesylki">
       <h3 id="h-przesylki">Przesyłki</h3>
       {przesylki.map((p, i) => (
-        <Przesylka key={p.id} p={p} now={now} tytul={tytulPrzesylki(p, i, przesylki.length, wiele)}>
+        <Przesylka key={p.id} p={p} now={now} tytul={tytulPrzesylki(p, i, przesylki.length, wiele)} druk={!p.dodatkowa && p.etykieta ? stanDrukuEtykiety(druk.get(kluczAutomatycznejEtykiety(p.id)) ?? null) : null}>
           {/* anulowana przesyłka nie ma czego drukować; osoba bez dostępu do pakowania nie widzi przycisków (jak „Dodaj przesyłkę”) */}
           {moze && !p.anulowana && <EtykietaPrzesylki id={p.id} powod={powodEtykiety(p)} pobierzZ={powodEtykiety(p) === POWOD_BEZ_ETYKIETY_DODATKOWEJ ? orderId : undefined} />}
         </Przesylka>
@@ -50,7 +55,7 @@ function tytulPrzesylki(p: DrogaPrzesylki, i: number, n: number, wiele: boolean)
   return wiele ? `Przesyłka główna${anul}` : null
 }
 
-function Przesylka({ p, now, tytul, children }: { p: DrogaPrzesylki; now: Date; tytul: string | null; children?: React.ReactNode }) {
+function Przesylka({ p, now, tytul, druk, children }: { p: DrogaPrzesylki; now: Date; tytul: string | null; druk: string | null; children?: React.ReactNode }) {
   return (
     <div className="kz-droga" role={tytul ? 'group' : undefined} aria-label={tytul ?? undefined}>
       {tytul && <p className="kz-droga-tytul small muted">{tytul}</p>}
@@ -83,6 +88,7 @@ function Przesylka({ p, now, tytul, children }: { p: DrogaPrzesylki; now: Date; 
         <dd>
           <Odznaka ton={p.ton}>{p.stanOpis}</Odznaka>
         </dd>
+        {druk && <><dt>Stan druku etykiety</dt><dd>{druk}</dd></>}
         <dt>{p.etykietaDaty}</dt>
         <dd>
           <time dateTime={p.odKiedy.toISOString()}>{when(p.odKiedy, now)}</time>

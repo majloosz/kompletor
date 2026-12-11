@@ -13,6 +13,7 @@ import { zwolnijKoszykPoStatusie } from '../koszyki/zwolnienie'
 import { ALERT_LINK_NIEPRZYWROCONY, przywrocLinki, uniewaznij } from '../cyfrowe/dostarczenia'
 import { fakturaZBl } from './faktura-bl'
 import { BEZ_CELU_SCIEZKI, zamknijSciezkeTx } from './sciezka-cel'
+import { wydajZMagazynuWlasnegoInTx } from './rozchod'
 import { forcePushForOrder } from './propagacja'
 import { loadCarrierRules } from './przewoznicy'
 import { alertyPrzedsprzedazyPoTerminie } from './przydzial'
@@ -116,8 +117,9 @@ export interface IncomingOrder {
   paymentOnlineConfirming?: boolean
   /** Kanał: metoda offline (przelew tradycyjny, czek, pobranie); zdejmuje krótką rezerwację po nieudanej płatności. */
   paymentOffline?: boolean
-  /** Kwota częściowej wpłaty z kanału (ChannelOrder.paidAmount); opisowa, do powodu i rozliczenia karty. */
   paidAmount?: number | null
+  paidAt?: Date
+  paidCurrency?: string
   totalGross: number
   /**
    * Waluta kwot (kod z kanału albo z API; normalizacja jak przy odczycie: wielkie litery, pusty = PLN). Brak pola przy
@@ -165,6 +167,13 @@ export class OrderExistsError extends Error {
 
 const PAID_STATES: PaymentState[] = ['PAID', 'COD']
 export const isPaid = (p: PaymentState) => PAID_STATES.includes(p)
+
+function platnoscKanalu(o: IncomingOrder): Flags['platnoscKanalu'] {
+  if ((o.channel !== 'WOO' && o.channel !== 'ALLEGRO') || (o.paymentState !== 'PAID' && o.paymentState !== 'PARTIAL')) return
+  if (!o.paidAt && o.paidAmount == null) return
+  const kwota = o.paidAmount ?? (o.channel === 'WOO' && o.paymentState === 'PAID' ? o.totalGross : undefined)
+  return { data: o.paidAt?.toISOString(), kwota: kwota?.toFixed(2), waluta: o.paidCurrency ?? o.currency ?? undefined }
+}
 
 /** Walidacja na wejściu: śmieci nie wchodzą do transakcji (zasada 5 roli soft). */
 export function validateIncoming(o: IncomingOrder): void {
@@ -650,6 +659,11 @@ export async function ingestOrder(db: Db, input: IncomingOrder, ctx: Ctx = {}): 
     // ceny pozycji tą samą drogą; przy zamkniętych kwotach zmiana ceny w kanale = „Do wyjaśnienia”.
     if (existing && res.orderId && res.outcome !== 'PRZESTARZALE') {
       const id = res.orderId
+      const platnosc = platnoscKanalu(input)
+      if (platnosc) {
+        const obecne = await tx.order.findUniqueOrThrow({ where: { id }, select: { flags: true, paymentState: true } })
+        if (obecne.paymentState === input.paymentState) await tx.order.update({ where: { id }, data: { flags: mergeFlags(obecne, { platnoscKanalu: platnosc }) } })
+      }
       const op = await zapiszOpisICeny(tx, id, opisZWejscia(input), { platnoscPrzed: existing.paymentState, actorId: `system:${input.source}`, ceny: 'wyjasnienie' })
       if (op.doWyjasnienia) res = { ...res, status: 'DO_WYJASNIENIA' }
       // waluta z kanału jak każda kopia opisowa: najnowsza rewizja wygrywa, paczki dodatkowe idą za zamówieniem głównym;
@@ -765,6 +779,7 @@ async function createOrder(tx: Tx, input: IncomingOrder, now: Date, wh: string):
         ...withReasons(reasons),
         niedoplata: input.paymentState === 'PARTIAL' || undefined,
         wplataKanalu: wplataZKanalu(input),
+        platnoscKanalu: platnoscKanalu(input),
         nieudanaPlatnoscOnline: failedOnline || undefined,
         potwierdzanieOnlineOd: potwierdzanieOd?.toISOString(),
       },
@@ -1795,6 +1810,16 @@ export async function cancelInTx(
   opts: { zGlownym?: string } = {},
 ): Promise<OrderStatus> {
   if (order.status === 'ANULOWANE') return 'ANULOWANE'
+  const sprzedazZk = await tx.fakturowniaDokument.findFirst({
+    where: { orderId: order.id, saleStartedAt: { not: null }, completedAt: null },
+    select: { id: true, packageNo: true },
+  })
+  if (sprzedazZk) {
+    const powod = 'Anulowano zamówienie po rozpoczęciu sprzedaży. Sprawdź PA lub FS, WZ i KSeF w Fakturowni przed zwrotem towaru na stan.'
+    await wydajZMagazynuWlasnegoInTx(tx, { id: order.id, packageNo: sprzedazZk.packageNo }, now, actorId)
+    await tx.fakturowniaDokument.update({ where: { id: sprzedazZk.id }, data: { state: 'DO_WYJASNIENIA', reviewReason: powod, deliveryError: powod } })
+    await alert(tx, 'FAKTUROWNIA_REZERWACJA', order.id, powod, `fakturownia-anulowanie:${order.id}`)
+  }
   // faktura samej usługi (zamówienie bez wysyłki) nie ma rezerwacji: w drodze i po fakturze liczy próba faktury
   const consuming =
     (await tx.reservation.count({ where: { orderId: order.id, state: 'CONSUMING' } })) +

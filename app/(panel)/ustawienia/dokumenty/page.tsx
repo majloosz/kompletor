@@ -8,7 +8,7 @@ import { Karta, NaglowekStrony, PasekZapisu, ToastZAdresuZapisu } from '@/app/ui
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { ETYKIETA_MOMENTU, ETYKIETA_PROGRAMU, MOMENTY_WYSTAWIENIA } from '@/lib/dokumenty/ustawienia'
 import { programyDoWyboru, widokDokumentow } from '@/lib/dokumenty/zapis'
-import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
+import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from '@/lib/fakturownia/ustawienia'
 import { produkcjaOtwarta } from '@/lib/ksef/api/bramka'
 import { ETYKIETA_SRODOWISKA, SRODOWISKA_FIRMY, parseKonfiguracjaKsef } from '@/lib/ksef/konfiguracja'
 import { OKRESY_RESETU } from '@/lib/ksef/numeracja'
@@ -90,7 +90,7 @@ export default async function DokumentySprzedazy() {
 
         <Karta
           tytul="Wystawianie z Kompletora"
-          opis={fakturownia ? FAKTUROWNIA_BRAK_NADANIA : u.fakturyWlaczone && u.fakturyWlaczoneOd ? `Włączone od ${new Date(u.fakturyWlaczoneOd).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}` : undefined}
+          opis={fakturownia ? 'Automatyczne wystawianie ustaw w sekcji obiegu ZK powyżej.' : u.fakturyWlaczone && u.fakturyWlaczoneOd ? `Włączone od ${new Date(u.fakturyWlaczoneOd).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' })}` : undefined}
         >
           <input type="hidden" name="fakturyWlaczonePole" value="tak" />
           <label className="checkrow">
@@ -102,7 +102,7 @@ export default async function DokumentySprzedazy() {
               </span>
             </span>
           </label>
-          {!!v.spakowaneBezFaktury && (
+          {!fakturownia && !!v.spakowaneBezFaktury && (
             <p className="muted small" role="note">
               Spakowane zamówienia bez faktury: {v.spakowaneBezFaktury}. Po włączeniu zostaną bez faktury z Kompletora (Kompletor wystawia tylko dla zamówień spakowanych po włączeniu): wystaw je jak dotąd i kliknij na karcie „Wyślij bez faktury”.
             </p>
@@ -115,7 +115,7 @@ export default async function DokumentySprzedazy() {
               <label htmlFor="d-kiedy">Dokument powstaje</label>
               {fakturownia && <input type="hidden" name="wystawiajPrzy" value="WYSLANE" />}
               <select className="input" id="d-kiedy" name="wystawiajPrzy" defaultValue={u.wystawiajPrzy} disabled={fakturownia}>
-                {fakturownia ? <option value="WYSLANE">Niedostępne — brak potwierdzenia nadania</option> : MOMENTY_WYSTAWIENIA.map((m) =>
+                {fakturownia ? <option value="WYSLANE">Po pobraniu etykiety i numeru przesyłki w obiegu ZK</option> : MOMENTY_WYSTAWIENIA.map((m) =>
                   // „po opłaceniu” tylko przy programie wbudowanym (zapis i odczyt i tak zamieniają je na „po spakowaniu” przy innym)
                   m === 'OPLACONE' && !ksef ? (
                     <option key={m} value={m} disabled>
@@ -134,10 +134,8 @@ export default async function DokumentySprzedazy() {
               <label htmlFor="d-rodzaj">Rodzaj dokumentu</label>
               {fakturownia && <input type="hidden" name="rodzaj" value="faktura" />}
               <select className="input" id="d-rodzaj" name="rodzaj" defaultValue={fakturownia ? 'faktura' : u.rodzaj} disabled={fakturownia}>
-                <option value="faktura">faktura</option>
-                <option value="paragon" disabled>
-                  paragon (wystawianie niedostępne)
-                </option>
+                <option value="faktura">{fakturownia ? 'Paragon lub faktura według danych zamówienia' : 'faktura'}</option>
+                {!fakturownia && <option value="paragon" disabled>paragon (wystawianie niedostępne)</option>}
               </select>
             </div>
           </div>
@@ -149,7 +147,7 @@ export default async function DokumentySprzedazy() {
             <input type="checkbox" name="przedWysylka" value="tak" defaultChecked={u.przedWysylka} disabled={fakturownia} />
             <span>
               Dokument przed wysyłką
-              <span className="sub">{fakturownia ? 'Wydanie z magazynu nie czeka na dokument Fakturowni.' : 'Towar nie wyjdzie, dopóki dokument nie jest wystawiony. Wymaga programu do faktur. Przy stanie z wFirmy faktura jest zawsze przed wysyłką.'}</span>
+              <span className="sub">{fakturownia ? 'W obiegu ZK zamówienie przechodzi do Wysłanych po zapisaniu PDF i przekazaniu dokumentu do Allegro, jeśli dotyczy.' : 'Towar nie wyjdzie, dopóki dokument nie jest wystawiony. Wymaga programu do faktur. Przy stanie z wFirmy faktura jest zawsze przed wysyłką.'}</span>
             </span>
           </label>
           <label className="checkrow">
@@ -173,6 +171,7 @@ export default async function DokumentySprzedazy() {
               </span>
             </span>
           </label>
+          {fakturownia ? <p className="small muted">W obiegu ZK zamówienia w walucie obcej otrzymują fakturę w walucie zamówienia.</p> : <>
           <input type="hidden" name="walutaZamowieniaPole" value="tak" />
           <label className="checkrow">
             <input type="checkbox" name="walutaZamowienia" value="tak" defaultChecked={v.walutaZamowienia} disabled={u.program !== 'wfirma'} />
@@ -184,9 +183,10 @@ export default async function DokumentySprzedazy() {
               </span>
             </span>
           </label>
+          </>}
         </Karta>
 
-        <Karta tytul="Pozycja wysyłki na dokumencie" opis="Nazwa i stawka VAT kosztu wysyłki na fakturze (w każdym programie)">
+        <Karta tytul="Pozycja wysyłki na dokumencie" opis={fakturownia ? 'W obiegu ZK nazwa dostawy pochodzi z karty usługi w Fakturowni. Stawkę VAT wybierzesz poniżej.' : 'Nazwa i stawka VAT kosztu wysyłki na fakturze'}>
           <div className="grid g2">
             <div className="field">
               <label htmlFor="d-wys">Nazwa pozycji wysyłki</label>

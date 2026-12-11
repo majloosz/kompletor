@@ -193,7 +193,7 @@ export async function przebiegKatalogu(db: PrismaClient, api: KlientFakturowni, 
       { state: { in: ['ACTIVE', 'CONSUMING'] } },
       { order: { fakturowniaRezerwacje: { some: { OR: [
         { stan: { not: 'ZWOLNIONA' } },
-        { stan: 'ZWOLNIONA', order: { status: { not: 'ANULOWANE' } } },
+        { stan: 'ZWOLNIONA', order: { status: { not: 'ANULOWANE' }, OR: [{ fakturowniaDokument: { is: null } }, { fakturowniaDokument: { is: { completedAt: null } } }] } },
       ] } } } },
       { order: { invoices: { some: { program: FAKTUROWNIA_KEY, state: { in: ['SENDING', 'UNKNOWN'] } } } } },
     ] },

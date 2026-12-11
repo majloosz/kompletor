@@ -289,6 +289,8 @@ describe('woo: mapowanie zamówienia', () => {
   it('płatność: pobranie, opłacone (date_paid albo processing), nieopłacone on-hold', () => {
     expect(wooOrderFromApi(base({ payment_method: 'cod', status: 'processing' })).paymentState).toBe('COD')
     expect(wooOrderFromApi(base({ status: 'processing', date_paid_gmt: null })).paymentState).toBe('PAID')
+    expect(wooOrderFromApi(base({ status: 'processing', date_paid_gmt: null })).paidAt).toBeUndefined()
+    expect(wooOrderFromApi(base({ date_paid_gmt: '2026-10-13T23:15:00' })).paidAt?.toISOString()).toBe('2026-10-13T23:15:00.000Z')
     expect(wooOrderFromApi(base({ status: 'on-hold', date_paid_gmt: null, payment_method: 'bacs' })).paymentState).toBe('UNPAID')
   })
 

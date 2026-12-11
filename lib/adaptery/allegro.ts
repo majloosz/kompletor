@@ -217,8 +217,7 @@ function paymentOf(raw: Record<string, unknown>, total: number, id: string): { s
   const recRaw = obiekt(p['reconciliation'])['amount']
   const paid = paidOnly + (recRaw === undefined || recRaw === null ? 0 : readNumber(recRaw, `kwota wyrównania zamówienia ${id}`))
   if (paid <= 0) return { state: 'UNPAID', method }
-  // kwota częściowej wpłaty idzie do rdzenia (powód „niedopłata”, rozliczenie karty)
-  return paid + 0.005 >= total ? { state: 'PAID', method } : { state: 'PARTIAL', method, paid: round2(paid) }
+  return { state: paid + 0.005 >= total ? 'PAID' : 'PARTIAL', method, paid: round2(paid) }
 }
 
 function lineOf(l: Record<string, unknown>, i: number, orderId: string, warnings: string[]): ChannelOrderLine {
@@ -257,6 +256,8 @@ export function allegroOrderFromApi(raw: Record<string, unknown>): ChannelOrder 
   const toPay = obiekt(obiekt(raw['summary'])['totalToPay'])
   const totalGross = readNumber(toPay['amount'], `kwota zamówienia ${externalId}`)
   const pay = paymentOf(raw, totalGross, externalId)
+  const payment = obiekt(raw['payment'])
+  const paidCurrency = str(obiekt(payment['paidAmount'])['currency'])
   let lifecycle: OrderLifecycle = known?.lifecycle ?? 'OPEN'
   if (lifecycle === 'OPEN' && f?.lifecycle) lifecycle = f.lifecycle
   // kolejność: BOUGHT < FILLED_IN < READY_FOR_PROCESSING (realizacja NEW…PICKED_UP); nieznany = bez kolejności
@@ -272,6 +273,8 @@ export function allegroOrderFromApi(raw: Record<string, unknown>): ChannelOrder 
     paymentState: pay.state,
     paymentMethod: pay.method,
     ...(pay.paid !== undefined ? { paidAmount: pay.paid } : {}),
+    ...(pay.state !== 'COD' && str(payment['finishedAt']) ? { paidAt: readDate(payment['finishedAt'], 'data wpłaty Allegro') } : {}),
+    ...(paidCurrency ? { paidCurrency } : {}),
     totalGross,
     currency: str(toPay['currency']) ?? 'PLN',
     deliveryMethod: str(obiekt(obiekt(raw['delivery'])['method'])['name']),

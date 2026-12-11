@@ -19,6 +19,7 @@ export type Flags = {
   niedoplata?: boolean
   /** Kwota częściowej wpłaty podana przez kanał („12.34”); brak = kanał nie podał albo wpłaty nie ma. */
   wplataKanalu?: string
+  platnoscKanalu?: { data?: string; kwota?: string; waluta?: string }
   /**
    * Automat wygaszania zobaczył wpłatę klienta po terminie płatności i przeniósł zamówienie do „Do wyjaśnienia”
    * zamiast anulować (termin płatności zdjęty); chwila (ISO). „Wyjaśnione” bez dopłaty daje nowy termin od teraz i zdejmuje

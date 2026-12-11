@@ -33,7 +33,19 @@ function opisWylacznika(u: UstawieniaDokumentow): string | null {
   return 'Wystawianie faktur z Kompletora jest wyłączone: fakturę wystawia BaseLinker albo biuro ręcznie w wFirmie.'
 }
 
-export async function Faktura({ d, ctx }: { d: DaneKarty; ctx: PanelContext }) {
+export async function Faktura({ d, ctx, zk }: { d: DaneKarty; ctx: PanelContext; zk?: { numer?: string | null; pdf: boolean } }) {
+  if (zk) {
+    const pokazPdf = zk.pdf && ctx.permissions.has('zamowienia.faktury') && ctx.permissions.has('klienci.dane')
+    return (
+      <Sekcja tytul="Dokument sprzedaży" id="dokument" akcje={pokazPdf ?
+        <PrzyciskLink href={`/api/wydruki/faktura?z=${d.o.id}`} wariant="drugorzedny" rozmiar="sm" target="_blank" rel="noopener" prefetch={false}>PDF dokumentu</PrzyciskLink> : undefined}>
+        <ListaOpisowa pozycje={[
+          { etykieta: 'Fakturownia', wartosc: zk.numer ?? (d.o.status === 'ANULOWANE' ? 'Zamówienie anulowane' : 'Po spakowaniu całości i pobraniu etykiety z numerem przesyłki') },
+          { etykieta: 'PDF', wartosc: zk.pdf ? 'Zapisany w zamówieniu' : 'Brak załącznika' },
+        ]} />
+      </Sekcja>
+    )
+  }
   const u = await ustawieniaDokumentowFirmy(ctx.db)
   // firma bez programu do faktur — zamówienie zamyka się bez dokumentu, bez bloku wFirmy i KSeF
   if (u.program === 'brak')

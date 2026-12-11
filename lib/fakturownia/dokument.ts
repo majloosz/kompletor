@@ -35,9 +35,11 @@ export interface WejscieDokumentu {
   magazynId: number
   /** Kod towaru → id towaru Fakturowni (jednoznaczne kody). */
   towary: ReadonlyMap<string, number>
+  wysylka?: { id: number; nazwa: string }
   /** `cod` (pobranie) albo `transfer`. */
   platnosc: string
   zaplaconoGr: number
+  dataWplaty?: string
   waluta?: string
   /** Data wystawienia RRRR-MM-DD (czas Warszawy). */
   data: string
@@ -75,13 +77,16 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
   const positions = w.linie.map((l) => {
     const tax = w.vatUe ? '0' : l.stawkaVat.toLowerCase()
     if (!STAWKI.has(tax)) throw new BladTresci(`Stawka VAT „${l.stawkaVat}” wymaga decyzji księgowej (pozycja ${l.sku ?? l.nazwa})`)
-    if (!l.nazwa.trim()) throw new BladTresci('Pozycja bez nazwy')
+    const wysylka = l.wysylka ? w.wysylka : undefined
+    const nazwa = wysylka?.nazwa ?? l.nazwa
+    if (!nazwa.trim()) throw new BladTresci('Pozycja bez nazwy')
     bruttoGr += l.bruttoGr
     const towar = !l.usluga && !l.wysylka && l.sku ? w.towary.get(normalizujSku(l.sku)) : undefined
     if (towar) towarZMagazynu = true
+    const productId = towar ?? wysylka?.id
     return {
-      ...(towar ? { product_id: towar } : {}),
-      name: l.nazwa,
+      ...(productId ? { product_id: productId } : {}),
+      name: nazwa,
       quantity: String(Math.round(l.ilosc * 1000) / 1000),
       quantity_unit: l.jednostka,
       tax,
@@ -89,7 +94,9 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
     }
   })
   if (bruttoGr <= 0) throw new BladTresci('Kwota dokumentu musi być dodatnia')
-  const zaplacono = Math.max(0, Math.min(w.zaplaconoGr, bruttoGr))
+  const zaplacono = w.zaplaconoGr
+  if (!Number.isSafeInteger(zaplacono) || zaplacono < 0 || zaplacono > bruttoGr || (w.platnosc === 'cod' && zaplacono)) throw new BladTresci('Kwota wpłat nie odpowiada zamówieniu')
+  if (zaplacono && !/^\d{4}-\d{2}-\d{2}$/.test(w.dataWplaty ?? '')) throw new BladTresci('Brak potwierdzonej daty wpłaty')
   const invoice: Record<string, unknown> = {
     kind: rodzaj,
     oid: w.oid,
@@ -104,7 +111,7 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
     payment_to_kind: 'off',
     paid: zl(zaplacono),
     status: zaplacono === bruttoGr ? 'paid' : zaplacono ? 'partial' : 'issued',
-    ...(zaplacono ? { paid_date: w.data } : {}),
+    ...(zaplacono ? { paid_date: w.dataWplaty } : {}),
     buyer_name: w.kontrahent.name,
     buyer_company: doKsef || !!nip,
     buyer_tax_no: nip,

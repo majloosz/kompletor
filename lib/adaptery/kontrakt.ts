@@ -472,11 +472,10 @@ export interface ChannelOrder {
   paymentOnlineConfirming?: boolean
   /** Metoda płatności offline (przelew tradycyjny, czek, pobranie) wg identyfikatora metody z kanału, nie nazwy. */
   paymentOffline?: boolean
-  /**
-   * Kwota wpłaty brutto podana przez kanał przy częściowej wpłacie (`paymentState` PARTIAL); brak = kanał
-   * kwoty nie podaje. Opisowa: rdzeń pokazuje ją w powodzie „niedopłata” i w rozliczeniu karty, stanu z niej nie liczy.
-   */
+  /** Kwota wpłaty brutto z kanału, także przy nadpłacie. */
   paidAmount?: number | null
+  paidAt?: Date
+  paidCurrency?: string
   totalGross: number
   currency: string
   deliveryMethod: string | null

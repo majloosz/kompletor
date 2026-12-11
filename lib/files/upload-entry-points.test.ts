@@ -17,6 +17,7 @@ const ROOT = join(__dirname, '..', '..')
 
 /** Wyjątki: plik → powód. Nowy wpis = świadoma decyzja z powodem w przeglądzie. */
 const ALLOWED: Record<string, string> = {
+  'lib/zrodla/allegro-zapis.ts': 'transport wychodzący do Allegro wysyła zatwierdzony PDF faktury jako multipart, bez formularza od użytkownika',
   'lib/files/upload-guard.ts': 'sama osłona: tu jest jedyne `entry.arrayBuffer()` po sprawdzeniu rozmiaru',
   'lib/zrodla/mirakl.ts': 'klient Mirakl sam buduje FormData z CSV stanów (STO01) i wysyła je do Empiku; nie czyta pliku od użytkownika',
   'lib/siec/przypiete.ts': 'transport wychodzący: serializuje FormData zbudowane przez nasz kod do treści multipart żądania; nie czyta pliku od użytkownika',

@@ -27,6 +27,7 @@ import { createAccountAdapter } from '../adaptery/konta'
 import { AdapterConfigError, deriveReference, type AdapterRegistry } from '../adaptery/rejestr'
 import { executeWrite } from '../adaptery/zapis'
 import { organizationIdOf } from '../db'
+import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { ETYKIETA_USUNIETA, zaszyfrujEtykiete } from '../klienci/etykieta'
 import { BladSzyfruKlienta, KOMUNIKAT_BRAK_KLUCZA } from '../klienci/szyfr'
 import { odbiorcaPrzesylki } from '../klienci/wejscia'
@@ -59,7 +60,7 @@ import { odciskGls } from './gls'
 import { konfiguracjaZKontem } from './ustawienia-konta'
 import { problemTelefonu } from './telefon'
 import { profilePaczki } from './profile-paczki-baza'
-import { odczytajProfile } from './profil-paczki'
+import { odczytajProfile, profilDlaModulu } from './profil-paczki'
 import { obiekt } from '../pomocniki/json'
 import { CARRIER_LABEL, numerDoPokazaniaPelny } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
@@ -225,6 +226,13 @@ export async function bramkaTrybu(
   return null
 }
 
+async function powodNadaniaZk(db: Db | Tx, orderId: string, status: OrderStatus): Promise<string | null> {
+  const zk = await stanObieguZk(db, orderId)
+  if (!zk) return null
+  if (zk.powod) return zk.powod
+  return status === 'SPAKOWANE' ? null : 'ZK: przed nadaniem spakuj zamówienie.'
+}
+
 /** Czy i dlaczego nie wolno utworzyć przesyłki zamówienia. Tylko odczyt, bez sieci. */
 export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania = {}): Promise<BramkaNadania | null> {
   organizationIdOf(db)
@@ -239,7 +247,9 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
   const key = kluczReguly(regula)
   if (!key) return wynik('Reguła przewoźnika nie ma modułu wysyłki: ustaw moduł w Ustawienia → Wysyłka i druk → Przewoźnicy.')
   if (WYSYLAM_KEY_RE.test(key) || key.startsWith('inpost.shipx')) {
-    for (const profil of await profilePaczki(db)) gabaryty.push({ kod: `profil_${profil.id}`, nazwa: profil.nazwa })
+    for (const profil of await profilePaczki(db)) {
+      if (profilDlaModulu(profil, key)) gabaryty.push({ kod: `profil_${profil.id}`, nazwa: profil.nazwa })
+    }
   }
   const def = (deps.registry ?? defaultRegistry()).get(key)
   const modul = def?.manifest.displayName ?? key
@@ -250,6 +260,8 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
   if (!STATUSY_NADANIA.includes(z.status)) return zRegula(z.status === 'NOWE' ? 'Zamówienie czeka na płatność: przesyłkę tworzy się po opłaceniu.' : 'W tym statusie zamówienia przesyłki się nie tworzy.')
   const tryb = await bramkaTrybu(db, z, deps, 'nadawanie')
   if (tryb) return zRegula(tryb)
+  const zk = await powodNadaniaZk(db, orderId, z.status)
+  if (zk) return zRegula(zk)
   if (regula.config['zapisWlaczony'] !== true)
     return zRegula(`Nadawanie przez „${modul}” jest wyłączone w ustawieniach przewoźnika. Włącza je właściciel firmy po teście na koncie testowym przewoźnika.`)
   return zRegula(null)
@@ -421,13 +433,15 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     if ((await wersjaKlienta(tx, o.id)) !== wersjaOdbiorcy) return { zmiana: true as const }
     // zmiana sposobu wysyłki (lib/wysylka/zmiana-sposobu.ts, ta sama blokada przesyłki) po bramce, także
     // bez zmiany danych odbiorcy (odbiór osobisty, Wysyłam z Allegro, inny moduł): bramka liczyła starego przewoźnika
-    const swiezy = await tx.order.findUnique({ where: { id: o.id }, select: { carrier: true, shippingModule: true, flags: true, deliveryMethod: true, paymentMethod: true, currency: true } })
+    const swiezy = await tx.order.findUnique({ where: { id: o.id }, select: { status: true, carrier: true, shippingModule: true, flags: true, deliveryMethod: true, paymentMethod: true, currency: true } })
     if (!swiezy || swiezy.carrier !== b.carrier || sposobWysylki(swiezy) !== sposobWysylki(o) || (p.parcel.profilPaczkiId && swiezy.deliveryMethod !== o.deliveryMethod)) return { zmianaSposobu: true as const }
+    const zk = await powodNadaniaZk(tx, o.id, swiezy.status)
+    if (zk) return { blokadaZk: zk }
     if (p.parcel.profilPaczkiId && (swiezy.paymentMethod !== o.paymentMethod || swiezy.currency !== o.currency)) return { zmianaPlatnosci: true as const }
     if (p.parcel.profilPaczkiId) {
       const rows = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`SELECT settings FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
       const aktualny = odczytajProfile(obiekt(rows[0]?.settings)['profilePaczek']).find((profil) => profil.id === p.parcel.profilPaczkiId)
-      if (!aktualny || aktualny.lengthCm !== p.parcel.sideZCm || aktualny.widthCm !== p.parcel.sideYCm || aktualny.heightCm !== p.parcel.sideXCm || aktualny.weightG !== Math.round((p.parcel.weightKg ?? 0) * 1000)) return { zmianaSposobu: true as const }
+      if (!aktualny || !profilDlaModulu(aktualny, b.regula!.adapterKey) || aktualny.lengthCm !== p.parcel.sideZCm || aktualny.widthCm !== p.parcel.sideYCm || aktualny.heightCm !== p.parcel.sideXCm || aktualny.weightG / 1000 !== p.parcel.weightKg) return { zmianaSposobu: true as const }
     }
     // zmiana pozycji (lib/rdzen/edycja.ts, ta sama blokada przesyłki) po odczycie: kwota pobrania i zawartość są sprzed niej
     if ((await podpisPozycji(tx, o.id)) !== pozycjePrzed) return { zmianaPozycji: true as const }
@@ -464,6 +478,7 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     throw e
   })
   if ('istniala' in rez && rez.istniala) return wynikIstniejacej(rez.istniala)
+  if ('blokadaZk' in rez && rez.blokadaZk) return { wynik: 'ODMOWA', powod: rez.blokadaZk }
   if ('zmiana' in rez) return { wynik: 'ODMOWA', powod: ZMIANA_ODBIORCY }
   if ('zmianaSposobu' in rez) return { wynik: 'ODMOWA', powod: ZMIANA_SPOSOBU }
   if ('zmianaPozycji' in rez) return { wynik: 'ODMOWA', powod: ZMIANA_POZYCJI }
@@ -672,7 +687,8 @@ async function zakonczUtworzona(
   const info: string[] = []
   // dodatkowa przesyłka nie zmienia statusu zamówienia
   // procedura firmy „Po utworzeniu etykiety” (lib/wysylka/po-etykiecie.ts); NIC = dawne „Do wysłania”
-  const proc = s.extraNo > 0 ? null : await poUtworzeniuEtykiety(db, { orderId: s.orderId, actorId, numer: numer.numer, now })
+  const zk = s.extraNo === 0 && await stanObieguZk(db, s.orderId)
+  const proc = s.extraNo > 0 || zk ? null : await poUtworzeniuEtykiety(db, { orderId: s.orderId, actorId, numer: numer.numer, now })
   const st = proc === null ? null : proc.obsluzone ? proc.info : await doWyslania(db, s.orderId, actorId, numer.numer)
   if (st) info.push(st)
   const e = await pobierzEtykiete(db, w.id, { ...o.deps, adapter })
@@ -1314,6 +1330,8 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
   if (s.state !== 'UTWORZONA' || !s.externalRef) return { wynik: 'ODMOWA', komunikat: 'Anuluje się tylko utworzoną przesyłkę.' }
   const ord = await db.order.findUnique({ where: { id: s.orderId }, select: { status: true, channel: true, channelAccountId: true } })
   if (s.extraNo === 0 && ord && (ord.status === 'WYSLANE' || ord.status === 'ODEBRANE')) return { wynik: 'ODMOWA', komunikat: 'Paczka jest już wysłana: anulowanie tylko w panelu przewoźnika.' }
+  if (s.extraNo === 0 && ord?.status === 'SPAKOWANE' && await db.fakturowniaDokument.count({ where: { shipmentId } }))
+    return { wynik: 'ODMOWA', komunikat: 'Przesyłka jest powiązana z dokumentem Fakturowni. Najpierw rozlicz sprzedaż lub anulowanie zamówienia.' }
   // ta sama bramka trybu co przy nadaniu; konto przełączone z powrotem na cień nie wysyła nic do przewoźnika
   const odmowaTrybu = await bramkaTrybu(db, ord, deps, 'anulowanie')
   if (odmowaTrybu) return { wynik: 'ODMOWA', komunikat: odmowaTrybu }

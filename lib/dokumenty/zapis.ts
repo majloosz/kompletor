@@ -61,7 +61,7 @@ export function programyDoWyboru(manifesty: readonly AdapterManifest[]): Program
   for (const m of manifesty) {
     if (m.kind !== 'invoicing' || programZWartosci(m.adapterKey) === 'ksef') continue
     if (m.adapterKey === FAKTUROWNIA_KEY) {
-      out.push({ program: m.adapterKey, nazwa: m.displayName, opis: 'Synchronizacja wybranych produktów, rezerwacje i PDF wcześniej wystawionych dokumentów. Wystawianie jest zablokowane.' })
+      out.push({ program: m.adapterKey, nazwa: m.displayName, opis: 'Synchronizacja produktów, rezerwacje i dokumenty sprzedaży. W obiegu ZK Kompletor wystawia paragon lub fakturę po pobraniu etykiety i numeru przesyłki.' })
       continue
     }
     const umie = [m.capabilities.includes('invoice.issue') && 'wystawia', m.capabilities.includes('invoice.correct') && 'koryguje', m.capabilities.includes('invoice.pdf') && 'daje PDF'].filter(Boolean)
