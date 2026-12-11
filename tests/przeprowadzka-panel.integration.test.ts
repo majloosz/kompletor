@@ -24,6 +24,7 @@ const kontekstDb: { db: unknown } = { db: null }
 
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { firmaPrzechodziZBl, ODMOWA_KATALOG_PRZED } from '@/lib/kanaly/firma'
+import { wylaczKonto } from '@/lib/kanaly/konta'
 import { blokadaInstancji, zmienTrybKonta } from '@/lib/kanaly/tryb'
 import { listaStartu } from '@/lib/start/lista'
 import { cofnijZakonczenie, ENCJA_ZAKONCZENIA, stanZakonczenia, zakonczPrzejscie } from '@/lib/przeprowadzka/zakonczenie'
@@ -240,6 +241,8 @@ describe('„Przejście z BaseLinkera zakończone” (bramka trybu pracy po prze
     const konto = await db.channelConfig.findFirstOrThrow({ where: { channel: 'WOO' } })
     await db.channelAccountStatus.create({ data: { channel: 'WOO', channelAccountId: konto.channelAccountId, testOk: true } })
     const ref = { channel: konto.channel, channelAccountId: konto.channelAccountId }
+    expect(konto.active).toBe(false)
+    await wylaczKonto(db, ref, true, { actorId: 'u-test' })
     expect(await zmienTrybKonta(db, ref, 'PRACA', { actorId: 'u-test', env: ENV, registry, firmaZBl: await firmaPrzechodziZBl(db, SEKRETY) })).toBe('ZMIENIONO')
     // lista startu: krok przełączenia pokazuje zakończone przejście
     const lista = await listaStartu(db, { firmaZBl: false, kluczBl: true, trybPracyZablokowany: false })

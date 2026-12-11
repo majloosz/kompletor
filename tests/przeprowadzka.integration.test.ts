@@ -116,6 +116,7 @@ describe('przeprowadzka z BL', () => {
     const s1 = await stan()
     expect(s1).toMatchObject({ konta: 4, produkty: 3, stany: 2, reguly: 4 })
     const konta = await db.channelConfig.findMany()
+    expect(konta.filter((k) => k.active)).toEqual([])
     expect(konta.every((k) => k.stockMode === 'CIEN' && k.statusMode === 'CIEN' && k.trackingMode === 'CIEN' && k.publishMode === 'CIEN')).toBe(true)
     // magazyn z przeprowadzki ma jawne źródło KOMPLETOR (przeprowadzka z BL nie ma magazynu wFirmy)
     expect(await db.warehouse.findFirstOrThrow({ select: { stockSource: true, wfirmaWarehouseId: true } })).toEqual({ stockSource: 'KOMPLETOR', wfirmaWarehouseId: null })

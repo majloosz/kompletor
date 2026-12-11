@@ -1,6 +1,6 @@
 # Allegro: połączenie, stany, statusy, numery nadania i Wysyłam z Allegro
 
-> **Stan na 06.11.2026: przygotowane, sprawdzone na symulowanym koncie Allegro.** Zapis do prawdziwego konta włącza się dopiero po decyzji właściciela firmy. Nowe konto Allegro startuje w trybie „Tylko podgląd” i z wyłączonym zapisem: czyta zamówienia i niczego w Allegro nie zmienia.
+> **Stan na 06.11.2026: przygotowane, sprawdzone na symulowanym koncie Allegro.** Nowe konto Allegro jest nieaktywne i nie pobiera zamówień. Przed włączeniem wyklucz je w aktywnych regułach automatycznych. Tryb „Tylko podgląd” i zapis do Allegro pozostają osobnymi ustawieniami.
 
 Ten opis jest dla osoby, która sprzedaje na Allegro i chce podłączyć konto do Kompletora bez terminala, a potem, gdy będzie gotowa, pozwolić Kompletorowi aktualizować stany ofert, status realizacji, numery nadania i nadawać paczki Wysyłam z Allegro (to samo, co robi BaseLinker albo inny system do zamówień).
 
@@ -18,9 +18,9 @@ Ten opis jest dla osoby, która sprzedaje na Allegro i chce podłączyć konto d
 ## Połączenie konta krok po kroku
 
 1. Na stronie Allegro dla programistów (`apps.developer.allegro.pl`) zarejestruj aplikację **bez dostępu do przeglądarki** (logowanie kodem z urządzenia, „device flow”) `[do potwierdzenia]`. Skopiuj Client ID i Client Secret. Użyj **osobnej** aplikacji dla Kompletora, nie tej, z której korzysta BaseLinker albo inny program: Allegro unieważnia stary token po odświeżeniu, więc dwa programy na jednej parze tokenów psują sobie dostęp.
-2. W Kompletorze: **Dodaj sklep** → **Allegro**, wklej Client ID i Client Secret, kliknij **Zapisz i połącz z Allegro**. Pola „Nazwa aplikacji (User-Agent)”, adresy API i autoryzacji są w „Zaawansowane” i mają wartości domyślne; sandbox Allegro wpisujesz tam (`https://api.allegro.pl.allegrosandbox.pl`, `https://allegro.pl.allegrosandbox.pl`). Kreator zakłada od razu wersję konta z zapisem, ale z **wyłączonym** zapisem i w trybie „Tylko podgląd”, więc później nie trzeba niczego przełączać, a do tego czasu nic nie wychodzi.
+2. W Kompletorze: **Dodaj sklep** → **Allegro**, wklej Client ID i Client Secret, kliknij **Zapisz konto**, a następnie na ekranie konta wybierz połączenie z Allegro. Pola „Nazwa aplikacji (User-Agent)”, adresy API i autoryzacji są w „Zaawansowane” i mają wartości domyślne; sandbox Allegro wpisujesz tam (`https://api.allegro.pl.allegrosandbox.pl`, `https://allegro.pl.allegrosandbox.pl`). Kreator zakłada od razu wersję konta z zapisem, ale z **wyłączonym** zapisem i w trybie „Tylko podgląd”, więc później nie trzeba niczego przełączać, a do tego czasu nic nie wychodzi.
 3. Ekran konta pokaże przycisk **Otwórz Allegro i zatwierdź** i kod (np. `ABC-123`). Właściciel konta Allegro loguje się, sprawdza, że kod się zgadza, i klika „Zezwól”. Na innym urządzeniu można wejść na podany adres i wpisać kod ręcznie. Link jest ważny ok. godziny.
-4. Ekran sam sprawdza wynik co kilka sekund. Po zatwierdzeniu pokazuje „Połączone” i od razu zleca „Sprawdź połączenie”. Odmowa w Allegro albo wygaśnięcie linku niczego nie zapisuje; wtedy klikasz „Połącz z Allegro” jeszcze raz. „Anuluj” przerywa czekanie.
+4. Ekran sam sprawdza wynik co kilka sekund. Po zatwierdzeniu pokazuje „Połączone”; nieaktywne konto nie zleca automatycznego testu połączenia. Odmowa w Allegro albo wygaśnięcie linku niczego nie zapisuje; wtedy klikasz „Połącz z Allegro” jeszcze raz. „Anuluj” przerywa czekanie.
 
 Administrator może połączyć konto także poleceniem na serwerze (to samo co przycisk, przydatne bez dostępu do panelu):
 

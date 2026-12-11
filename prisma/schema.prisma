@@ -380,6 +380,7 @@ model ChannelConfig {
   goRef               String?
   // konfiguracja konta w bazie zamiast stałych w kodzie
   active              Boolean             @default(true)
+  automationIsolation  Boolean             @default(false)
   // Zgoda człowieka na masowe wyłączenie ofert przez import do tej chwili (bezpiecznik drobna 3)
   allowMassOffUntil   DateTime?
   blStorageId         String? // magazyn zewnętrzny sklepu w BL (np. „shop_1234567”): import ofert z BL

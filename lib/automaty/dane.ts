@@ -3,6 +3,7 @@
 // włączanie, duplikowanie, usuwanie (reguła z historią wykonań = wyłączona i ukryta), kolejność i grupy. Każdy zapis
 // zostawia wpis w AuditLog. Klient bazy firmy (RLS).
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { naruszaIzolacje, zablokujZmianyIzolacji } from '@/lib/kanaly/izolacja-automatow'
 import { organizationIdOf } from '@/lib/db'
 import { maileZwrotowWlaczone } from '@/lib/akcje/maile-zwrotow'
 import { mailDosylkiWlaczony } from '@/lib/akcje/mail-dosylki'
@@ -216,7 +217,7 @@ export interface WejscieReguly {
 
 /** Zapis reguły (nowa albo zmiana). Błędy walidacji = AutomatyError z listą pól. Zwraca id i ostrzeżenia po zapisie. */
 export async function zapiszRegule(db: Db, w: WejscieReguly, userId: string): Promise<{ id: string; ostrzezenia: Ostrzezenie[] }> {
-  organizationIdOf(db)
+  const organizationId = organizationIdOf(db)
   const sf = (await statusyFirmy(db)).statusy
   const p = parsujRegule(w.regula, kontekstZ(sf))
   if (!p.ok) throw new AutomatyError(p.bledy[0]?.komunikat ?? 'Popraw regułę', p.bledy)
@@ -232,42 +233,58 @@ export async function zapiszRegule(db: Db, w: WejscieReguly, userId: string): Pr
     description: r.description ?? null,
     groupId: w.groupId ?? null,
   }
-  let id: string
-  if (w.id) {
-    const przed = await db.automationRule.findFirst({ where: { id: w.id, hidden: false } })
-    if (!przed) throw new AutomatyError('Tej reguły już nie ma: odśwież ekran.')
-    const zmianaGrupy = (przed.groupId ?? null) !== (w.groupId ?? null)
-    await db.automationRule.update({ where: { id: w.id }, data: { ...dane, ...(w.enabled !== undefined ? { enabled: w.enabled } : {}), ...(zmianaGrupy ? { sortOrder: await nastepnaKolejnosc(db, w.groupId ?? null) } : {}) } })
-    await audyt(db, w.id, userId, { name: przed.name, event: przed.event, conditions: przed.conditions, actions: przed.actions, enabled: przed.enabled, description: przed.description }, dane)
-    id = w.id
-  } else {
-    if ((await db.automationRule.count({ where: { hidden: false } })) >= LIMITY.regul) throw new AutomatyError(`Najwyżej ${LIMITY.regul} reguł.`)
-    // nowa reguła startuje wyłączona, chyba że ekran wprost prosi o włączenie (po podglądzie na sucho)
-    const n = await db.automationRule.create({ data: { ...dane, enabled: w.enabled === true, sortOrder: await nastepnaKolejnosc(db, w.groupId ?? null) }, select: { id: true } })
-    await audyt(db, n.id, userId, null, dane)
-    id = n.id
-  }
+  const id = await db.$transaction(async (tx) => {
+    await zablokujZmianyIzolacji(tx)
+    if (w.id) {
+      const przed = await tx.automationRule.findFirst({ where: { id: w.id, hidden: false } })
+      if (!przed) throw new AutomatyError('Tej reguły już nie ma: odśwież ekran.')
+      await sprawdzIzolacjeReguly(tx, organizationId, w.enabled ?? przed.enabled, r.conditions)
+      const zmianaGrupy = (przed.groupId ?? null) !== (w.groupId ?? null)
+      await tx.automationRule.update({ where: { id: w.id }, data: { ...dane, ...(w.enabled !== undefined ? { enabled: w.enabled } : {}), ...(zmianaGrupy ? { sortOrder: await nastepnaKolejnosc(tx, w.groupId ?? null) } : {}) } })
+      await audyt(tx, w.id, userId, { name: przed.name, event: przed.event, conditions: przed.conditions, actions: przed.actions, enabled: przed.enabled, description: przed.description }, dane)
+      return w.id
+    } else {
+      if ((await tx.automationRule.count({ where: { hidden: false } })) >= LIMITY.regul) throw new AutomatyError(`Najwyżej ${LIMITY.regul} reguł.`)
+      // nowa reguła startuje wyłączona, chyba że ekran wprost prosi o włączenie (po podglądzie na sucho)
+      await sprawdzIzolacjeReguly(tx, organizationId, w.enabled === true, r.conditions)
+      const n = await tx.automationRule.create({ data: { ...dane, enabled: w.enabled === true, sortOrder: await nastepnaKolejnosc(tx, w.groupId ?? null) }, select: { id: true } })
+      await audyt(tx, n.id, userId, null, dane)
+      return n.id
+    }
+  })
   const lista = await regulyWKolejnosci(db)
   const nazwy = new Map(lista.map((x) => [x.id, x.name]))
   return { id, ostrzezenia: ostrzezenia(lista.map((x, i) => ({ ...x, pozycja: i })), (x) => nazwy.get(x) ?? x).filter((o) => o.regulaId === id) }
 }
 
-async function nastepnaKolejnosc(db: Db, groupId: string | null): Promise<number> {
+async function nastepnaKolejnosc(db: Prisma.TransactionClient, groupId: string | null): Promise<number> {
   const m = await db.automationRule.aggregate({ where: { groupId, hidden: false }, _max: { sortOrder: true } })
   return (m._max.sortOrder ?? 0) + 10
 }
 
+async function sprawdzIzolacjeReguly(tx: Prisma.TransactionClient, organizationId: string, enabled: boolean, conditions: unknown): Promise<void> {
+  if (enabled && await naruszaIzolacje(tx, organizationId, conditions)) {
+    throw new AutomatyError('Aktywna reguła musi wykluczać każde aktywne konto objęte izolacją.')
+  }
+}
+
 /** Włączenie / wyłączenie. Włączenie sprawdza regułę od nowa (status mógł zniknąć z ustawień). */
 export async function przelaczRegule(db: Db, id: string, enabled: boolean, userId: string): Promise<void> {
-  const r = await db.automationRule.findFirst({ where: { id, hidden: false } })
-  if (!r) throw new AutomatyError('Tej reguły już nie ma: odśwież ekran.')
-  if (enabled) {
-    const p = parsujRegule({ name: r.name, event: r.event, conditions: r.conditions, actions: r.actions, buttonLabel: r.buttonLabel, buttonPlaces: r.buttonPlaces }, kontekstZ((await statusyFirmy(db)).statusy))
-    if (!p.ok) throw new AutomatyError(`Nie da się włączyć: ${p.bledy[0]?.komunikat ?? 'popraw regułę'}`, p.bledy)
-  }
-  if (r.enabled === enabled) return
-  await db.automationRule.update({ where: { id }, data: { enabled } })
-  await audyt(db, id, userId, { enabled: r.enabled }, { enabled })
+  const organizationId = organizationIdOf(db)
+  const kontekst = enabled ? kontekstZ((await statusyFirmy(db)).statusy) : undefined
+  await db.$transaction(async (tx) => {
+    await zablokujZmianyIzolacji(tx)
+    const r = await tx.automationRule.findFirst({ where: { id, hidden: false } })
+    if (!r) throw new AutomatyError('Tej reguły już nie ma: odśwież ekran.')
+    if (kontekst) {
+      const p = parsujRegule({ name: r.name, event: r.event, conditions: r.conditions, actions: r.actions, buttonLabel: r.buttonLabel, buttonPlaces: r.buttonPlaces }, kontekst)
+      if (!p.ok) throw new AutomatyError(`Nie da się włączyć: ${p.bledy[0]?.komunikat ?? 'popraw regułę'}`, p.bledy)
+    }
+    await sprawdzIzolacjeReguly(tx, organizationId, enabled, r.conditions)
+    if (r.enabled === enabled) return
+    await tx.automationRule.update({ where: { id }, data: { enabled } })
+    await audyt(tx, id, userId, { enabled: r.enabled }, { enabled })
+  })
 }
 
 /** Kopia reguły tuż pod oryginałem, wyłączona. */

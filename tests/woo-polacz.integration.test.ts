@@ -6,7 +6,7 @@ import type { PrismaClient } from '@prisma/client'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { filtrujPolaWp } from '@/lib/adaptery/suita-kontraktowa'
 import { kontoEkran } from '@/lib/kanaly/dane'
-import { dodajKonto, KontoError, uzyjPolaMeta } from '@/lib/kanaly/konta'
+import { dodajKonto, KontoError, uzyjPolaMeta, wylaczKonto } from '@/lib/kanaly/konta'
 import { ustawZapisKonta } from '@/lib/kanaly/tryb'
 import { anulujWooAuth, powrotWoo, przyjmijKluczeWoo, rozpocznijWooAuth, stanWoo, WOO_AUTORYZACJA } from '@/lib/kanaly/woo-autoryzacja'
 import { KANAL_TEST_JOB, wykonajTestPolaczenia } from '@/lib/kanaly/zadania'
@@ -60,8 +60,9 @@ function postZeSklepu(link: string, over: Record<string, unknown> = {}) {
 }
 
 describe('Połącz z WooCommerce', () => {
-  it('link do sklepu, klucze ze sklepu zapisane zaszyfrowane, test zlecony, drugi POST z tym samym linkiem odrzucony', async () => {
+  it.each([{ active: false, jobs: 0 }, { active: true, jobs: 1 }])('link do sklepu, klucze zaszyfrowane, test tylko aktywnego konta (active=$active), drugi POST odrzucony', async ({ active, jobs }) => {
     const a = await konto()
+    if (active) await wylaczKonto(db, a, true, OPTS)
     const link = await rozpocznijWooAuth(db, a, 'read', { ...OPTS, now: T })
     const u = new URL(link)
     expect(u.origin + u.pathname).toBe('https://sklep.example/wc-auth/v1/authorize')
@@ -74,7 +75,8 @@ describe('Połącz z WooCommerce', () => {
     // w bazie tylko szyfrogram
     const rows = await db.integrationSecret.findMany({ where: SCOPE(a) })
     expect(JSON.stringify(rows.map((r) => Buffer.from(r.ciphertext).toString('latin1')))).not.toContain(CK)
-    expect(await db.job.count({ where: { kind: KANAL_TEST_JOB } })).toBe(1)
+    expect(await db.job.count({ where: { kind: KANAL_TEST_JOB } })).toBe(jobs)
+    expect(await db.channelConfig.findFirstOrThrow({ where: SCOPE(a) })).toMatchObject({ active })
     expect((await stanWoo(db, a, { env: ENV, registry, now: T })).trwa).toBeNull()
     // historia zmian bez wartości kluczy
     const log = JSON.stringify(await db.auditLog.findMany({ where: { entityId: `WOO/${a.channelAccountId}` } }))
@@ -146,6 +148,7 @@ describe('Połącz z WooCommerce', () => {
 
   it('awaria wpisu historii po zapisie kluczy = dalej 200, klucze zapisane, w logu bez treści kluczy', async () => {
     const a = await konto()
+    await wylaczKonto(db, a, true, OPTS)
     const link = await rozpocznijWooAuth(db, a, 'read', { ...OPTS, now: T })
     await new Promise((r) => setTimeout(r, 5)) // POST ze sklepu przychodzi po rozpoczęciu (znacznik czasu historii)
     // wpis historii zmian ze sklepu pada (np. zerwane połączenie po commicie transakcji)
@@ -170,6 +173,7 @@ describe('Połącz z WooCommerce', () => {
 
   it('dwa równoczesne POST z tym samym linkiem = dokładnie jedno 200 (blokada wiersza znacznika)', async () => {
     const a = await konto()
+    await wylaczKonto(db, a, true, OPTS)
     const link = await rozpocznijWooAuth(db, a, 'read', { ...OPTS, now: T })
     const wyniki = await Promise.all([
       przyjmijKluczeWoo(postZeSklepu(link), { env: ENV, now: T, db: dbFor }),

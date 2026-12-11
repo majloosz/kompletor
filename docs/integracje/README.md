@@ -56,7 +56,7 @@ Czego to nie robi: nie kasuje konta ani jego ustawień i nie zmienia trybu „Ty
 
 ## Gdzie wpisujesz klucze
 
-- Sklepy (WooCommerce, Shoper, PrestaShop, IdoSell, Allegro, Empik): Ustawienia → Sprzedaż i kanały → Kanały sprzedaży → „Dodaj sklep” (albo „Podłącz” na ekranie Integracje) → kafel platformy. Formularz pokazuje tylko adres i klucze, rzadkie ustawienia są w „Zaawansowane” z wartościami domyślnymi. Po zapisie Kompletor od razu sprawdza połączenie i pokazuje wynik na ekranie konta. Allegro zamiast kluczy konta ma przycisk „Połącz z Allegro”, a WooCommerce przycisk „Połącz z WooCommerce” (klucze zapisują się same, ręczne wklejenie zostaje jako druga droga).
+- Sklepy (WooCommerce, Shoper, PrestaShop, IdoSell, Allegro, Empik): Ustawienia → Sprzedaż i kanały → Kanały sprzedaży → „Dodaj sklep” (albo „Podłącz” na ekranie Integracje) → kafel platformy. Formularz pokazuje tylko adres i klucze, rzadkie ustawienia są w „Zaawansowane” z wartościami domyślnymi. Nowe konto jest nieaktywne. Przed włączeniem wyklucz je w każdej aktywnej regule automatycznej. Allegro ma przycisk „Połącz z Allegro”, a WooCommerce przycisk „Połącz z WooCommerce” (klucze zapisują się same, ręczne wklejenie zostaje jako druga droga).
 - BaseLinker, wFirma i Base Courier: poleceniem w kontenerze. Wartość podajesz na wejściu polecenia, więc nie zostaje w historii powłoki:
 
   ```
@@ -64,6 +64,14 @@ Czego to nie robi: nie kasuje konta ani jego ustawień i nie zmienia trybu „Ty
   ```
 
   Skrót firmy pokaże `docker compose exec web kompletor org list`. Listę zapisanych kluczy (same nazwy, bez wartości) pokaże `--lista`. Po wpisaniu usuń plik z kluczem.
+
+### Kolejność przed włączeniem nowego konta
+
+1. Zapisz konto bez uruchamiania jego odczytu.
+2. W ustawieniach automatycznych akcji wyklucz to konto w każdej aktywnej regule i sprawdź zapisane warunki.
+3. Włącz konto dopiero po sprawdzeniu innych ustawień zapisów, poczty i nadawania. Sama blokada konta nie wyłącza tych funkcji.
+
+Konta dodane przez przeprowadzkę z BaseLinkera również startują nieaktywne. Po aktywacji konto pozostaje wykluczone: zapis lub włączenie aktywnej reguły bez wymaganego wykluczenia zostanie odrzucone. Istniejące aktywne konta nie zostają automatycznie objęte izolacją.
 
 ## WooCommerce
 
