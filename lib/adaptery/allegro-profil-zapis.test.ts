@@ -43,6 +43,15 @@ describe('profil Allegro: Packeta z pobraniem zgodnie z KOMP-9', () => {
     expect(input.cashOnDelivery).toEqual({ amount: '59.90', currency: 'CZK' })
     expect(input).not.toHaveProperty('deliveryMethodId')
   })
+  it('obraca profil do limitów pól Allegro bez zmniejszania boków', async () => {
+    const { fake, adapter, req } = przygotuj()
+    fake.wys.proposals.get(ORDER)!.deliveryOptions = [defaultOption({ destinationCountry: 'CZ', limits: { dimensions: { length: 50, width: 40, height: 20 }, weight: 10, cashOnDelivery: { amount: '5000.00', currency: 'CZK' } } })]
+    req.parcel.sideXCm = 25
+    req.parcel.sideZCm = 8
+    expect((await adapter.createShipment(req, REF)).kind).toBe('OK')
+    const input = fake.createCommands.get(commandIdUtworzenia(REF, 1))!.input
+    expect(input.packages).toEqual([{ type: 'PACKAGE', length: { value: 25, unit: 'CENTIMETER' }, width: { value: 25, unit: 'CENTIMETER' }, height: { value: 8, unit: 'CENTIMETER' }, weight: { value: 0.6, unit: 'KILOGRAMS' } }])
+  })
   it('zachowuje e-mail kupującego z propozycji, gdy karta ma inny adres', async () => {
     const { fake, adapter, req } = przygotuj()
     expect((await adapter.createShipment({ ...req, recipient: { ...req.recipient, email: 'zmieniony@example.test' } }, REF)).kind).toBe('OK')

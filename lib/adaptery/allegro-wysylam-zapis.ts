@@ -33,7 +33,7 @@ import { LIMITY_POL_MAX, LIMITY_POL_RE, opisOdmowyPolAllegro } from '../wysylka/
 import { KOD_ZALEGLOSCI_RE } from '../wysylka/kurier-regula'
 import { buildCreateCommandPayload } from '../wysylka/zlecenie-allegro'
 import { sprawdzPropozycjeProfilu } from '../wysylka/allegro-profil'
-import { type AllegroDeliveryOption, dopasujWymiaryDoLimitu, parseDeliveryOptions } from '../wysylka/allegro'
+import { type AllegroDeliveryOption, type WymiaryPaczkiCm, dopasujWymiaryDoLimitu, parseDeliveryOptions } from '../wysylka/allegro'
 import { telefonBezPrefiksu, telefonZPrefiksem } from '../wysylka/telefon'
 import { asOutcome, sleep, writeWithToken } from './allegro-zapis'
 import { ALLEGRO_WYSYLAM_MANIFEST, AllegroWysylamAdapter } from './allegro-wysylam'
@@ -749,9 +749,11 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       const pr = await this.call<unknown>(`/shipment-management/delivery-proposals/${order}`, ZAKRES)
       if (pr.status === 404) return { kind: 'TRWALY', reference, message: `${what}: Allegro nie ma propozycji dostawy dla tego zamówienia (inna metoda dostawy niż Wysyłam z Allegro?)` }
       if (pr.status < 200 || pr.status >= 300) return { kind: 'TRWALY', reference, message: `${what}: propozycja dostawy HTTP ${pr.status}` }
+      let wymiaryProfilu: WymiaryPaczkiCm | null = null
       if (req.parcel.profilPaczkiId) {
-        const blad = sprawdzPropozycjeProfilu(pr.body, req.parcel, { orderId: order, metoda: req.metodaDostawy ?? null, kraj: req.recipient.kraj, punkt: req.punktOdbioru ?? null, waluta: req.waluta ?? null })
-        if (blad) return { kind: 'TRWALY', reference, message: `${what}: ${blad}` }
+        const profil = sprawdzPropozycjeProfilu(pr.body, req.parcel, { orderId: order, metoda: req.metodaDostawy ?? null, kraj: req.recipient.kraj, punkt: req.punktOdbioru ?? null, waluta: req.waluta ?? null })
+        if (!profil.ok) return { kind: 'TRWALY', reference, message: `${what}: ${profil.blad}` }
+        wymiaryProfilu = profil.wymiary
       }
       const suggested = obj(obj(pr.body)['suggestedInput'])
       const proposedReceiver = obj(suggested['receiver'])
@@ -767,10 +769,10 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       // roboczy); nieczytelne limity nie blokują nadania: idą wymiary gabarytu, a odmowę Allegro pokaże komunikat.
       // Przycinane są tylko wymiary robocze gabarytu (ostrzeżenie `wymiary_domyslne`), nigdy wpisane przez człowieka.
       let dop: ReturnType<typeof dopasujWymiaryDoLimitu> | null = null
-      let wyslane: { length: number; width: number; height: number } | null = null
+      let wyslane: WymiaryPaczkiCm | null = wymiaryProfilu
       let limitNieczytelny = false
       const g = req.parcel
-      if (g.sideXCm !== null && g.sideYCm !== null && g.sideZCm !== null) {
+      if (!wymiaryProfilu && g.sideXCm !== null && g.sideYCm !== null && g.sideZCm !== null) {
         let opcjeDostawy: AllegroDeliveryOption[] = []
         try {
           opcjeDostawy = parseDeliveryOptions(pr.body)
