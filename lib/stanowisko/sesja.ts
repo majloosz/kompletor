@@ -57,8 +57,7 @@ export function poPrzelaczeniu(sesja: PozycjaSesji[], odlozoneId: string, nowa: 
 }
 
 /**
- * Komunikat po przełączeniu. Odhaczenia są tylko na ekranie i giną jak przy zamknięciu okna ✕, więc
- * komunikat mówi to wprost; braki „Na półce nie było” są zapisane na serwerze i zostają. `odlozone = null` albo już
+ * Komunikat po przełączeniu. Potwierdzone ilości i zgłoszone braki są zapisane na serwerze. `odlozone = null` albo już
  * zapisane (ekran „Zapisane”) = zwykłe otwarcie.
  */
 export function komunikatPrzelaczenia(nowy: string, odlozone: { numer: string; zapisane: boolean; odhaczone: boolean; braki: boolean } | null): string {
@@ -66,7 +65,7 @@ export function komunikatPrzelaczenia(nowy: string, odlozone: { numer: string; z
   const stary = odlozone.numer
   return [
     `Przełączono na ${nowy}; ${stary} zostaje niespakowane.`,
-    odlozone.odhaczone ? `Odhaczenia z ${stary} wyzerowane, po ponownym skanie zbierasz je od nowa.` : null,
+    odlozone.odhaczone ? `Zapisane ilości z ${stary} zobaczysz po ponownym otwarciu.` : null,
     odlozone.braki ? `Zapisane braki „Na półce nie było” zostają.` : null,
   ]
     .filter(Boolean)

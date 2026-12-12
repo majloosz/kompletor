@@ -20,6 +20,7 @@ import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
 import { KlientFakturowni } from './klient'
 import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
+import { CZEKA_NA_KSEF } from './oczekiwanie-ksef'
 import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_JOB, FAKTUROWNIA_KEY, katalogNalezny, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from './ustawienia'
 
@@ -191,11 +192,18 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
       let powod = 'Sprawdź kompletność zamówienia, rezerwację i ustawienia konta.'
       try {
         const stan = state === 'UZGODNIONY' ? state : await sprzedaj(db, api, orderId, u, await towary(), now, fetchApi, deps.secrets)
+        if (stan === 'CZEKA_KSEF') {
+          await db.fakturowniaDokument.updateMany({
+            where: { id, completedAt: null, OR: [{ deliveryError: null }, { deliveryError: { not: CZEKA_NA_KSEF } }] },
+            data: { deliveryError: CZEKA_NA_KSEF },
+          })
+          continue
+        }
         if (stan === 'UZGODNIONY') {
           if (state !== stan) wynik.dokumenty.wystawione++
           if (await zakonczDokument(db, api, id, deps, now)) continue
         }
-        if (stan === 'CZEKA') powod = 'Oczekiwanie na potwierdzenie sprzedaży, WZ lub KSeF w Fakturowni.'
+        if (stan === 'CZEKA') powod = 'Oczekiwanie na potwierdzenie rezerwacji, sprzedaży lub WZ w Fakturowni.'
       } catch (e) {
         powod = e instanceof BladPrzekazania || e instanceof BladTresci ? e.message : 'Sprawdź dokument, WZ, dostęp do PDF i połączenie z operatorem.'
       }

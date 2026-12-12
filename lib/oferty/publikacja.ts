@@ -85,7 +85,7 @@ export function powodyBlokadyWystawienia(konto: KontoPublikacji, podglad: Podgla
 /**
  * (3b-2b): ręczny wybór na ekranie „Publikacja” — kategoria z propozycji kanału i wartości brakujących
  * parametrów { numerParametru: wartość }. Dziś tylko Allegro (Empik i sklep biorą kategorię z katalogu i karty).
- * Wybór żyje w obrębie ekranu: nie zapisuje się przy produkcie.
+ * Karta produktu pozwala zapisać wybór dla konkretnego konta Allegro.
  */
 export interface WyborReczny {
   kategoriaId: string | null
@@ -140,6 +140,7 @@ export const wyborPusty =(w: WyborReczny | null | undefined): boolean => !w || (
 export type FragmentOpisu = { typ: 'tekst'; html: string } | { typ: 'zdjecie'; url: string }
 
 export interface KafelPublikacji {
+  skrotPublikacji?: string
   /** Kod konta albo `brak:<kanał>` (kafel bez konta). */
   klucz: string
   kod: string | null

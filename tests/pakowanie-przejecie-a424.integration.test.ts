@@ -14,6 +14,7 @@ import {
   komunikatStanowiska,
   naPolceNieBylo,
   otworzZSesji,
+  postepCwiczenia,
   rozpoznajSkan,
   ZDARZENIE_PRZEJECIA,
   zakonczCwiczenie,
@@ -71,6 +72,30 @@ async function otwartePrzezAnne() {
 }
 
 describe('Przejmij zamówienie', () => {
+  it('odczytuje utraconą odpowiedź, odrzuca spóźniony skan i nie otwiera okna po przejęciu', async () => {
+    const t = await otwartePrzezAnne()
+    const wersja = '155e1d78-82f6-4321-8871-02959146a801'
+    const limity = { [t.kl1]: 2, [t.kl2]: 1 }
+    const zebrane = { [t.kl1]: 1 }
+    const zapis = { typ: 'zapisz' as const, id: wersja, wersja: null, zebrane, limity }
+    await postepCwiczenia(a, t.drillAnny, t.anna.userId, zapis)
+    const wznowione = await postepCwiczenia(a, t.drillAnny, t.anna.userId, { typ: 'odczytaj', po: { id: wersja, wersja: null } })
+    expect(wznowione).toMatchObject({ typ: 'otwarte', postep: { wersja, ostatnia: wersja, zebrane } })
+    const otwarte = ok(await otworzZSesji(a, t.id, t.printId, t.anna))
+    expect(otwarte.cwiczenie.postep?.zebrane).toEqual(zebrane)
+    expect(await postepCwiczenia(a, t.drillAnny, t.bartek.userId, { typ: 'odczytaj' })).toMatchObject({ typ: 'blokada' })
+
+    const utracone = { id: '9557a2ae-3e89-491a-b162-a33705fe0f0b', wersja }
+    await postepCwiczenia(a, t.drillAnny, t.anna.userId, { typ: 'odczytaj', po: utracone })
+    expect(await postepCwiczenia(a, t.drillAnny, t.anna.userId, { ...zapis, ...utracone, zebrane: { [t.kl1]: 2 } })).toMatchObject({ typ: 'otwarte', postep: { ostatnia: wersja, zebrane } })
+    await expect(zakonczCwiczenie(a, { drillId: t.drillAnny, userId: t.anna.userId, wynik: 'NIE_SPAKOWANO', zebrane, wersjaPostepu: wersja })).rejects.toThrow('Zamówienie zmieniło się')
+
+    const nowe = ok(await otworzZSesji(a, t.id, t.printId, t.bartek, new Date(), { przejmij: t.drillAnny, sys }))
+    expect(nowe.cwiczenie.postep?.zebrane ?? {}).toEqual({})
+    expect(await postepCwiczenia(a, t.drillAnny, t.anna.userId, { typ: 'odczytaj' })).toMatchObject({ typ: 'blokada', tekst: expect.stringContaining('przejęte przez') })
+    expect(await postepCwiczenia(a, t.drillAnny, t.anna.userId, zapis)).toMatchObject({ typ: 'blokada' })
+  })
+
   it('bez uprawnienia: blokada z imieniem i godziną, bez propozycji przejęcia; id okna nic nie daje', async () => {
     const t = await otwartePrzezAnne()
     const bez: KtoPakuje = { userId: t.bartek.userId, mozePrzejac: false }

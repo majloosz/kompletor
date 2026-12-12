@@ -73,7 +73,7 @@ export async function enqueue(
  * test `tests/kolejka.integration.test.ts`; import stałych stąd dałby cykl, bo te moduły importują `enqueue`).
  */
 // masowe „Przygotuj oferty” (`OFERTY_MASOWO_JOB`) też w tle: sam odczyt kanałów, nie odsuwa dokumentów
-export const RODZAJE_TLA = ['produkt-zdjecia-z-oferty', 'produkty-zdjecia-z-feedu', 'produkt-packshot', 'oferty-przygotuj-masowo'] as const
+export const RODZAJE_TLA = ['produkt-zdjecia-z-oferty', 'produkty-zdjecia-z-feedu', 'produkt-packshot', 'oferty-przygotuj-masowo', 'oferty-publikuj-allegro'] as const
 
 /**
  * Wiersz-znacznik zapisu katalogu (`zapisNaWylacznosc`): import katalogu zakłada go na czas `persistImport`, żeby firma

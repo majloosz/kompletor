@@ -71,6 +71,7 @@ vi.mock('./akcje', () => ({
   zapiszWynik: vi.fn(),
 }))
 vi.mock('./przyciski-regul', () => ({ PrzyciskiRegulStanowiska: () => null }))
+vi.mock('./akcje-druku', () => ({ stanDrukuPaczki: async () => null, ponowDrukPaczki: vi.fn(), zapiszDecyzjeDruku: vi.fn() }))
 vi.mock('@/app/(panel)/_komponenty/stan-drukarek', () => ({ StanDrukarek: () => null }))
 vi.mock('@/app/(panel)/_komponenty/nadanie-przesylki', async () => {
   const { createElement } = await import('react')
@@ -86,6 +87,7 @@ let root: Root
 let kontener: HTMLDivElement
 
 beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   Element.prototype.scrollIntoView = function () {}
   otworzZListy.mockClear()
@@ -96,6 +98,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  window.sessionStorage.clear()
+  vi.unstubAllGlobals()
   act(() => root.unmount())
   kontener.remove()
 })

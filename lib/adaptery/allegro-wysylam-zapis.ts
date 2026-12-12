@@ -1258,6 +1258,10 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
     try {
       let k = await this.komenda('cancel', commandId)
       if (k.status === 'BRAK') {
+        const przesylka = await this.przesylka(externalRef)
+        if (!przesylka) return { kind: 'TRWALY', reference, message: `${what}: Allegro nie potwierdziło istnienia przesyłki.` }
+        if (przesylka.anulowana) return { kind: 'OK', reference, externalRef }
+        if (przesylka.carrier === 'ALLEGRO') return { kind: 'TRWALY', reference, message: `${what}: tej usługi Allegro nie można anulować przez API.` }
         let r: AllegroWriteResult | null = null
         try {
           r = await this.write('POST', '/shipment-management/shipments/cancel-commands', { commandId, input: { shipmentId: externalRef } })
@@ -1271,7 +1275,11 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
         }
         k = await this.czekaj('cancel', commandId)
       } else if (k.status === 'W_TOKU') k = await this.czekaj('cancel', commandId)
-      if (k.status === 'OK') return { kind: 'OK', reference, externalRef }
+      if (k.status === 'OK') {
+        const przesylka = await this.przesylka(externalRef)
+        if (przesylka?.anulowana) return { kind: 'OK', reference, externalRef }
+        return { kind: 'PRZEJSCIOWY', reference, message: `${what}: Allegro przetworzyło komendę, ale przesyłka nie ma potwierdzenia anulowania. Sprawdź ją w Allegro.` }
+      }
       if (k.status === 'BLAD') return { kind: 'TRWALY', reference, message: `${what}: Allegro odmówiło${k.kody.length ? ` (${k.kody.join(', ')})` : ''} — przesyłka mogła już zostać nadana` }
       // komenda anulowania z tym samym commandId jest bezpieczna do powtórki
       return { kind: 'PRZEJSCIOWY', reference, message: `${what}: Allegro jeszcze przetwarza anulowanie` }

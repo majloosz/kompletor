@@ -20,6 +20,7 @@ import { daneTerminowNaZadanie, type DaneTerminow } from './termin-wysylki-dane'
 import { WALUTA_DOMYSLNA, walutyZamowien } from '../rdzen/waluta'
 import { linkSledzeniaPanelu } from '@/lib/wysylka/link-sledzenia'
 import { kwotaZAdresu, warunekKwotyZFrazy, warunekZakresuKwot } from './kwota-szukania'
+import { sprawyObieguNaZadanie } from './sprawy-obiegu-dane'
 
 type Db = PrismaClient
 
@@ -100,6 +101,11 @@ function warunekWidoku(w: Widok, t?: DaneTerminow): Prisma.OrderWhereInput {
   return viewWhere(w as Parameters<typeof viewWhere>[0])
 }
 
+async function warunekWymaga(db: Db): Promise<Prisma.OrderWhereInput> {
+  const sprawy = await sprawyObieguNaZadanie(db)
+  return { OR: [viewWhere('wymaga'), { id: { in: [...sprawy.keys()] } }] }
+}
+
 /** Przewoźnicy w panelu; `BRAK` obejmuje też zamówienia bez ustalonego przewoźnika (null). */
 export const PRZEWOZNICY: readonly Carrier[] = ['PACZKOMATY', 'INPOST_KURIER', 'DPD', 'DPD_EMPIK', 'ALLEGRO', 'OSOBISTY', 'BEZ_WYSYLKI', 'BRAK']
 
@@ -166,7 +172,10 @@ export const licznikiPanelu = cache(async (db: Db): Promise<LicznikiPanelu> => {
   // jedno groupBy(status, carrier, companyStatus) na indeksie pokrywającym zamiast dwóch;
   // liczniki rdzenia sumują wiersze po `companyStatus`, statusy firmy biorą je wprost. Licznik „Po terminie” tylko
   // u firmy z aktywnym harmonogramem odbiorów.
-  const [rows, wymaga, sf, terminy, czeka] = await Promise.all([wierszeStatusow(db), db.order.count({ where: viewWhere('wymaga') }), statusyFirmyNaZadanie(db), daneTerminowNaZadanie(db), db.order.count({ where: CZEKA_NA_TOWAR })])
+  const [rows, wymaga, sf, terminy, czeka] = await Promise.all([
+    wierszeStatusow(db), warunekWymaga(db).then((where) => db.order.count({ where })),
+    statusyFirmyNaZadanie(db), daneTerminowNaZadanie(db), db.order.count({ where: CZEKA_NA_TOWAR }),
+  ])
   const out = zlozLiczniki(sumujPoStatusieIPrzewozniku(rows), wymaga)
   if (sf.statusy.length) out.firmy = { ...sf, ile: Object.fromEntries(zlozLicznikiStatusow(sf.statusy, rows)), przewoznicy: Object.fromEntries(zlozPrzewoznikowStatusow(sf.statusy, rows)) }
   if (terminy.harmonogramy.length) out.poTerminie = await db.order.count({ where: warunekPoTerminie(terminy.harmonogramy, terminy.przyjazdy, terminy.now, terminy.cien) })
@@ -298,7 +307,10 @@ export function warunkiNumeru(fraza: string): Prisma.OrderWhereInput[] {
 /** Warunek zapytania z filtrów (wyszukiwanie po produkcie i numerze nadania w osobnych krokach, z limitem). */
 /** `statusy`: statusy firmy już czytane na tym żądaniu (przeglądu: lista nie czyta ich drugi raz). */
 export async function warunekListy(db: Db, f: FiltryListy, accs: AccountRef[], statusy?: Promise<StatusyFirmy>): Promise<Prisma.OrderWhereInput> {
-  const and: Prisma.OrderWhereInput[] = [warunekWidoku(f.widok, f.widok === 'po_terminie' ? await daneTerminowNaZadanie(db) : undefined)]
+  const widok = f.widok === 'wymaga'
+    ? await warunekWymaga(db)
+    : warunekWidoku(f.widok, f.widok === 'po_terminie' ? await daneTerminowNaZadanie(db) : undefined)
+  const and: Prisma.OrderWhereInput[] = [widok]
   const q = f.q?.trim().slice(0, 100)
   if (q) {
     const [prods, przesylki] = await Promise.all([

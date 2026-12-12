@@ -30,7 +30,7 @@
 import { deriveReference } from './rejestr'
 import { ALLEGRO_API_URL, type AllegroResponse } from '../zrodla/allegro'
 import { etykietaFunkcji } from '../zrodla/allegro-zakresy'
-import { AllegroWriter, type AllegroWriteResult, kodyBledowAllegro, sciezkaBezId } from '../zrodla/allegro-zapis'
+import { AllegroWriter, type AllegroWriteMethod, type AllegroWriteResult, kodyBledowAllegro, sciezkaBezId } from '../zrodla/allegro-zapis'
 import { type FetchLike, ReadOnlyViolation, SourceError, Throttle } from '../zrodla/http'
 import { ALLEGRO_MANIFEST, AllegroAccountError, AllegroAdapter, AllegroTokens } from './allegro'
 import {
@@ -252,7 +252,7 @@ export function allegroWriteFailure(r: AllegroWriteResult, reference: string, wh
 export async function writeWithToken(
   writer: AllegroWriter,
   tokens: AllegroTokens,
-  method: 'GET' | 'PUT' | 'POST',
+  method: AllegroWriteMethod,
   path: string,
   body: unknown,
   o: { binary?: boolean; query?: Record<string, string>; timeoutMs?: number } = {},
@@ -328,7 +328,7 @@ export class AllegroZapisAdapter extends AllegroAdapter implements StockWriter, 
     return { kind: 'TRWALY', reference, message: ZAPIS_WYLACZONY }
   }
 
-  private write(method: 'GET' | 'PUT' | 'POST', path: string, body: unknown, query?: Record<string, string>): Promise<AllegroWriteResult> {
+  private write(method: AllegroWriteMethod, path: string, body: unknown, query?: Record<string, string>): Promise<AllegroWriteResult> {
     return writeWithToken(this.writer, this.tokens, method, path, body, query ? { query } : {})
   }
 
@@ -339,11 +339,22 @@ export class AllegroZapisAdapter extends AllegroAdapter implements StockWriter, 
    * `wystawianieOfertWlaczone` (niezależnie od `zapisWlaczony`); bez niego wyjątek przed jakimkolwiek żądaniem.
    * Brak odpowiedzi = wyjątek (wołający traktuje to jak NIEJEDNOZNACZNY).
    */
-  async zapisOfert(metoda: 'POST', sciezka: string, cialo: unknown, query?: Record<string, string>): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  async zapisOfert(metoda: 'POST', sciezka: string, cialo: unknown, query?: Record<string, string>): Promise<{ status: number; body: Record<string, unknown> | null; location?: string }> {
     if (!wystawianieOfertWlaczone(this.ctx.config)) throw new ReadOnlyViolation(WYSTAWIANIE_WYLACZONE)
     if (metoda !== 'POST' || sciezka !== '/sale/product-offers' || (query && Object.keys(query).length)) throw new ReadOnlyViolation('Allegro: wystawianie tylko przez POST /sale/product-offers')
     const r = await this.write('POST', sciezka, cialo)
-    return { status: r.status, body: r.body }
+    return { status: r.status, body: r.body, ...(r.location ? { location: r.location } : {}) }
+  }
+
+  async edytujOferte(id: string, zmiana: { name?: string; description?: unknown }) {
+    if (!wystawianieOfertWlaczone(this.ctx.config)) throw new ReadOnlyViolation(WYSTAWIANIE_WYLACZONE)
+    return this.write('PATCH', `/sale/product-offers/${id}`, zmiana)
+  }
+
+  async operacjaOferty(sciezka: string) {
+    if (!wystawianieOfertWlaczone(this.ctx.config)) throw new ReadOnlyViolation(WYSTAWIANIE_WYLACZONE)
+    if (!/^\/sale\/product-offers\/[0-9]{1,20}\/operations\/[a-f0-9-]{36}$/i.test(sciezka)) throw new ReadOnlyViolation('Allegro: zła ścieżka operacji oferty')
+    return this.write('GET', sciezka, undefined)
   }
 
   // ─── Stany ───────────────────────────────────────────────────────────────

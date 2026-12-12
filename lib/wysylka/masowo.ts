@@ -15,6 +15,7 @@ import { uprawnieniaOsoby } from '@/lib/klienci/odczyt'
 import { enqueue } from '@/lib/worker/kolejka'
 import { dopiszWynik, komunikatPrzerwania, maWynik, stanZWiersza, type ProbaZadania, type StanAkcji, type WynikPozycji } from '@/lib/zamowienia/masowo'
 import { etykietaPrzesylkiPoId } from './etykieta-przewoznika'
+import { prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { kluczKonta, kontaPrzewoznikow, type KontoListy } from './lista'
 import { anulujPrzesylke, type DepsNadania } from './nadanie'
 
@@ -80,7 +81,7 @@ export async function wykonajPrzesylke(
       const zrodloKlucza = o.akcja ?? p.klucz
       if (!zrodloKlucza) return wynik(false, 'Odśwież stronę i spróbuj jeszcze raz.')
       const e = await etykietaPrzesylkiPoId(db, s.id)
-      const klucz = `ety-${s.id}-${zrodloKlucza}`
+      const klucz = prefiksRecznejEtykiety(s.id) + zrodloKlucza
       const w = await utworzZlecenie(db, {
         stationId: String(p.stanowisko),
         typ: 'etykieta',

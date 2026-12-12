@@ -25,6 +25,9 @@ export default async function Publikacja({ params }: Props) {
   if (!p) notFound()
   const konta = await kontaPublikacji(ctx.db, { registry, src: { env: process.env, envFallback: appModeOf(process.env) === 'self-host' } })
   const bezKont = konta.every((k) => k.konto.kod === null)
+  const oferty = ctx.permissions.has('produkty.dodawanie') ? await ctx.db.channelOffer.findMany({
+    where: { productId: p.id, channel: 'ALLEGRO' }, select: { externalId: true, channelAccountId: true }, orderBy: { externalId: 'asc' },
+  }) : []
   return (
     <>
       <NaglowekStrony
@@ -45,7 +48,7 @@ export default async function Publikacja({ params }: Props) {
         </p>
       )}
       <div className="pub-kafele">
-        {konta.map(({ konto }) => (
+        {konta.map(({ konto, acc }) => (
           <KafelKanalu
             key={konto.kod ?? `brak:${konto.kanal}`}
             productId={p.id}
@@ -53,6 +56,7 @@ export default async function Publikacja({ params }: Props) {
             nazwaKanalu={NAZWA_KANALU[konto.kanal]}
             nazwaKonta={konto.kod ? konto.nazwa : null}
             mozeWystawiac={ctx.permissions.has('produkty.dodawanie')}
+            ofertyAllegro={konto.kanal === 'allegro' ? oferty.filter(o => o.channelAccountId === acc?.channelAccountId).map(o => o.externalId) : undefined}
           />
         ))}
       </div>

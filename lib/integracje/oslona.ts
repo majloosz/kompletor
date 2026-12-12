@@ -98,6 +98,8 @@ const METODY: Readonly<Record<string, { cap: Capability | null; zapis: boolean; 
   // więc 401/403 liczy się do licznika błędów po statusie (`http`), a 2xx zeruje go jak każdy sukces.
   odczytDoOfert: { cap: 'offers.prepare', zapis: false, http: true },
   zapisOfert: { cap: 'offers.publish', zapis: true, http: true },
+  edytujOferte: { cap: 'offers.publish', zapis: true, http: true },
+  operacjaOferty: { cap: 'offers.publish', zapis: false, http: true },
   sendOrderMessage: { cap: 'order.message', zapis: true, bezZdrowia: true },
 }
 

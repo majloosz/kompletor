@@ -262,6 +262,15 @@ export function allegroOrderFromApi(raw: Record<string, unknown>): ChannelOrder 
   if (lifecycle === 'OPEN' && f?.lifecycle) lifecycle = f.lifecycle
   // kolejność: BOUGHT < FILLED_IN < READY_FOR_PROCESSING (realizacja NEW…PICKED_UP); nieznany = bez kolejności
   const statusRank = !known || known.rank === null ? null : status === 'READY_FOR_PROCESSING' && fStatus ? (f?.rank ?? null) : known.rank
+  const dispatch = obiekt(obiekt(obiekt(raw['delivery'])['time'])['dispatch'])
+  const due = dispatch['to']
+  const dueText = typeof due === 'string' ? due : ''
+  const dueDay = /^\d{4}-\d{2}-\d{2}$/.test(dueText)
+  const dueMs = Date.parse(dueText)
+  const dueIso = Number.isFinite(dueMs) ? new Date(dueMs).toISOString() : ''
+  const dispatchDue = dueDay
+    ? dueIso.startsWith(dueText) ? dueText : null
+    : /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(dueText) ? dueIso || null : null
   return {
     externalId,
     number: null,
@@ -279,6 +288,7 @@ export function allegroOrderFromApi(raw: Record<string, unknown>): ChannelOrder 
     currency: str(toPay['currency']) ?? 'PLN',
     deliveryMethod: str(obiekt(obiekt(raw['delivery'])['method'])['name']),
     shippingCostGross: optAmount(obiekt(obiekt(raw['delivery'])['cost'])['amount']),
+    ...(due === null || dispatchDue ? { dispatchDue } : {}),
     wantInvoiceNip: obiekt(raw['invoice'])['required'] === true,
     lines,
     warnings,

@@ -19,7 +19,8 @@ import { zamowieniaZFakturaBl } from '@/lib/rdzen/faktura-bl'
 import type { ListaWysylkowaDane, NumerZamowienia } from '@/lib/wydruki/typy'
 import { dayLabel, nextPickup, PICKUP_CARRIERS, PICKUP_CARRIERS_NA_ZADANIE, validateSchedule, warsawMinute, type NextPickup, type PickupArrivalT, type PickupCarrier, type PickupScheduleT } from './harmonogram'
 import { raportyPrzyjazdow, zlecWyslanePoPrzyjezdzie } from './wyslane-po-przyjezdzie'
-import { buildQueue, pageOfQueue, QUEUE_STATUSES, type QueueGroup, type QueueOrder } from './kolejka'
+import { buildQueue, pageOfQueue, porownajPilnosc, QUEUE_STATUSES, terminKolejki, type QueueGroup, type QueueOrder, type TerminKolejki } from './kolejka'
+import { cienTerminow } from '../panel/termin-wysylki-dane'
 import { idsKurieraPozaStrona } from './zaznaczenie'
 import { matchesZone, orderZone, parseZoneFilter, productZone, sortZones, zoneCounts, type ZoneCounts, type ZoneDefT, type ZoneFilter, type ZoneOfProduct, type ZoneRuleT } from './strefy'
 import { WALUTA_DOMYSLNA, walutyZamowien } from '../rdzen/waluta'
@@ -82,6 +83,10 @@ export interface QueueRow extends QueueOrder {
   externalId: string
   mode: 'PRACA' | 'CIEN'
   paymentState: PaymentState
+  channelDispatchDue: string | null
+  blOrderId: number | null
+  pinnedAt: Date | null
+  termin: TerminKolejki | null
   totalGross: number
   /** waluta zamówienia (`Order.currency`) (lib/rdzen/waluta.ts); `totalGross` jest w tej walucie. */
   waluta: string
@@ -104,6 +109,7 @@ export interface PackingQueue {
   /** strefy firmy (kolejność filtrów); pusta lista = firma bez stref, bez filtrów. */
   zones: ZoneDefT[]
   groups: QueueGroup<QueueRow>[]
+  najpilniejsze: QueueRow[] | null
   page: number
   pages: number
   /** Zamówień w widoku (po filtrze strefy). */
@@ -198,6 +204,8 @@ export async function queueRows(
         status: true,
         carrier: true,
         paymentState: true,
+        channelDispatchDue: true,
+        packingPinnedAt: true,
         totalGross: true,
         createdAtChannel: true,
         updatedAt: true,
@@ -268,6 +276,10 @@ export async function queueRows(
       externalId: o.externalId,
       mode: acc?.statusMode === 'PRACA' ? 'PRACA' : 'CIEN',
       paymentState: o.paymentState,
+      channelDispatchDue: o.channelDispatchDue,
+      blOrderId: o.blOrderId,
+      pinnedAt: o.packingPinnedAt,
+      termin: null,
       totalGross: num(o.totalGross),
       waluta: waluty.get(o.id) ?? WALUTA_DOMYSLNA,
       cwiczenie: cwiczenia.get(o.id) ?? null,
@@ -292,21 +304,33 @@ const inTab = (r: QueueRow, tab: QueueTab) => (tab === 'naprawde' ? r.mode === '
  */
 export async function packingQueue(
   db: Db,
-  opts: { tab: QueueTab; zone: ZoneFilter; page?: number; accounts?: Awaited<ReturnType<typeof accounts>>; limit?: number },
+  opts: { tab: QueueTab; zone: ZoneFilter; page?: number; accounts?: Awaited<ReturnType<typeof accounts>>; limit?: number; najpilniejsze?: boolean },
   now = new Date(),
 ): Promise<PackingQueue> {
   assertOrg(db)
   const accs = opts.accounts ?? (await accounts(db))
-  const [{ rows, truncated, hidden, konczyBl }, sch, arrivals, zones] = await Promise.all([queueRows(db, now, accs, opts.limit ?? QUEUE_LIMIT), schedules(db), arrivalsFor(db, now), zoneDefs(db)])
+  const [{ rows, truncated, hidden, konczyBl }, sch, arrivals, zones, cien] = await Promise.all([
+    queueRows(db, now, accs, opts.limit ?? QUEUE_LIMIT), schedules(db), arrivalsFor(db, now), zoneDefs(db),
+    opts.tab === 'na_sucho' ? cienTerminow(db) : undefined,
+  ])
   const visibleCount = (tab: QueueTab) => buildQueue(rows.filter((r) => inTab(r, tab)), sch, arrivals, now).reduce((s, g) => s + g.orders.length, 0)
   const tabCounts: Record<QueueTab, number> = { naprawde: visibleCount('naprawde'), na_sucho: visibleCount('na_sucho'), etykiety: 0 }
   const all = buildQueue(rows.filter((r) => inTab(r, opts.tab)), sch, arrivals, now)
   const zc = zoneCounts(all.flatMap((g) => g.orders.map((o) => o.zone)))
   // filtr z adresu sprawdzony z listą stref firmy (nieznana strefa = wszystkie)
   const zone = parseZoneFilter(opts.zone, zones)
-  const filtered = all.map((g) => ({ ...g, orders: g.orders.filter((o) => matchesZone(o.zone, zone)) }))
-  const page = pageOfQueue(opts.tab === 'etykiety' ? [] : filtered, Math.max(1, Math.floor(opts.page ?? 1)), QUEUE_PAGE_SIZE)
-  const idsKuriera = idsKurieraPozaStrona(opts.tab === 'etykiety' ? [] : filtered, page.groups)
+  const filtered = all.map((g) => ({
+    ...g,
+    orders: g.orders.filter((o) => matchesZone(o.zone, zone)).map((o) => ({ ...o, termin: terminKolejki(o, sch, arrivals, now, cien) })),
+  }))
+  const numerStrony = Math.max(1, Math.floor(opts.page ?? 1))
+  const pilne = opts.najpilniejsze && opts.tab !== 'etykiety'
+    ? filtered.flatMap((g) => g.orders).filter((o) => o.status !== 'SPAKOWANE').sort(porownajPilnosc)
+    : null
+  const page = pageOfQueue(opts.tab === 'etykiety' || pilne ? [] : filtered, numerStrony, QUEUE_PAGE_SIZE)
+  const pages = pilne ? Math.max(1, Math.ceil(pilne.length / QUEUE_PAGE_SIZE)) : page.pages
+  const numer = Math.min(numerStrony, pages)
+  const idsKuriera = idsKurieraPozaStrona(opts.tab === 'etykiety' || pilne ? [] : filtered, page.groups)
   return {
     now,
     tab: opts.tab,
@@ -315,9 +339,10 @@ export async function packingQueue(
     zoneCounts: zc,
     zones,
     groups: page.groups,
-    page: Math.min(Math.max(1, Math.floor(opts.page ?? 1)), page.pages),
-    pages: page.pages,
-    total: page.total,
+    najpilniejsze: pilne?.slice((numer - 1) * QUEUE_PAGE_SIZE, numer * QUEUE_PAGE_SIZE) ?? null,
+    page: numer,
+    pages,
+    total: pilne?.length ?? page.total,
     truncated,
     hidden,
     exampleSchedules: sch.some((s) => s.active && s.example),

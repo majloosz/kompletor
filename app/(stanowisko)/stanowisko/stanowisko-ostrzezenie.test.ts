@@ -57,7 +57,11 @@ const otworzZListy = vi.fn(async (id: string): Promise<WynikAkcji> => ({
 }))
 const stanNadania = vi.fn<() => Promise<StanNadania | null>>()
 const utworzPrzesylkeAkcja = vi.fn()
+const nadajPoSpakowaniuAkcja = vi.fn()
 const zapiszWynik = vi.fn()
+const fetchPostep = vi.fn()
+const stanDrukuPaczki = vi.fn()
+const zapiszDecyzjeDruku = vi.fn()
 
 vi.mock('./akcje', () => ({
   otworzZListy: (id: string) => otworzZListy(id),
@@ -72,6 +76,7 @@ vi.mock('./akcje', () => ({
   zapiszWynik: () => zapiszWynik(),
 }))
 vi.mock('./przyciski-regul', () => ({ PrzyciskiRegulStanowiska: () => null }))
+vi.mock('./akcje-druku', () => ({ stanDrukuPaczki: () => stanDrukuPaczki(), ponowDrukPaczki: vi.fn(), zapiszDecyzjeDruku: (...a: unknown[]) => zapiszDecyzjeDruku(...a) }))
 vi.mock('@/app/(panel)/_komponenty/stan-drukarek', () => ({ StanDrukarek: () => null }))
 vi.mock('@/app/(panel)/_komponenty/podzial-adresu-ai', () => ({ PodzialAdresuAi: () => null }))
 vi.mock('@/app/(panel)/_komponenty/druk', () => ({ useStanowiskaDruku: () => [{ id: 'stan1' }, { id: 'stan2' }], DrukujNaStanowisku: () => null }))
@@ -79,6 +84,7 @@ vi.mock('@/app/(panel)/zamowienia/[id]/akcje-przesylka', () => ({
   etykietaOdbioruPoSpakowaniu: vi.fn(),
   stanNadania: () => stanNadania(),
   utworzPrzesylkeAkcja: (...args: unknown[]) => utworzPrzesylkeAkcja(...args),
+  nadajPoSpakowaniuAkcja: (...args: unknown[]) => nadajPoSpakowaniuAkcja(...args),
 }))
 
 const { Stanowisko } = await import('./stanowisko')
@@ -92,7 +98,16 @@ beforeEach(() => {
   otworzZListy.mockClear()
   stanNadania.mockReset()
   utworzPrzesylkeAkcja.mockReset()
+  nadajPoSpakowaniuAkcja.mockReset()
   zapiszWynik.mockReset()
+  stanDrukuPaczki.mockReset().mockResolvedValue(null)
+  zapiszDecyzjeDruku.mockReset()
+  fetchPostep.mockReset().mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (!init?.body) return new Response(null, { status: 204 })
+    const p = JSON.parse(String(init.body))
+    return Response.json({ typ: 'otwarte', postep: { wersja: p.id, ostatnia: p.id, zebrane: p.zebrane, limity: p.limity } })
+  })
+  vi.stubGlobal('fetch', fetchPostep)
   tryb = 'CIEN'
   kontener = document.createElement('div')
   document.body.appendChild(kontener)
@@ -103,11 +118,13 @@ afterEach(() => {
   act(() => root.unmount())
   kontener.remove()
   window.localStorage.clear()
+  window.sessionStorage.clear()
+  vi.unstubAllGlobals()
 })
 
-async function renderuj() {
+async function renderuj(ids = ['Z']) {
   await act(async () => {
-    root.render(h(Stanowisko, { sesjaStart: [{ id: 'Z', numer: 'TEST Z', tryb, printId: null, stan: 'czeka' as const, komunikat: null, czerwona: false }], ustawienia: { powrotDoSkanu: false, powrotPoSekundach: 3, koszykWymagany: false }, kto: 'Osoba testowa', firma: 'Firma testowa', onZamknijNakladke: () => {} }))
+    root.render(h(Stanowisko, { sesjaStart: ids.map((id) => ({ id, numer: `TEST ${id}`, tryb, printId: null, stan: 'czeka' as const, komunikat: null, czerwona: false })), ustawienia: { powrotDoSkanu: false, powrotPoSekundach: 3, koszykWymagany: false }, kto: 'Osoba testowa', firma: 'Firma testowa', onZamknijNakladke: () => {} }))
   })
   for (let i = 0; i < 5; i++) await act(async () => {})
 }
@@ -164,8 +181,57 @@ it('po spakowaniu stanowisko czeka na wybór profilu i nadaje na zapamiętanej d
   await act(async () => (document.querySelector('.st-gabaryty button') as HTMLButtonElement).click())
   expect(zapiszWynik).toHaveBeenCalledOnce()
   expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
+  expect(nadajPoSpakowaniuAkcja).not.toHaveBeenCalled()
   expect(przycisk('Utwórz przesyłkę: Kartonik')).toBeDefined()
   await act(async () => przycisk('Utwórz przesyłkę: Pudełko na flakon')!.click())
   expect(utworzPrzesylkeAkcja).toHaveBeenCalledExactlyOnceWith('Z', 'profil_flakon', [], 'stan2', [])
   expect(kontener.textContent).toContain('Etykieta wysłana do druku: Zebra 2.')
+})
+
+it('po utracie odpowiedzi odczytuje licznik bez wysyłania potwierdzenia drugi raz', async () => {
+  const { zamowienie: z } = await otworzZListy('Z') as Extract<WynikAkcji, { typ: 'ok' }>
+  let ostatnia: string | null = null
+  fetchPostep.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (!init?.body) return new Response(null, { status: 204 })
+    const p = JSON.parse(String(init.body))
+    if (p.typ === 'zapisz') {
+      ostatnia = p.id
+      throw new TypeError('brak odpowiedzi')
+    }
+    return Response.json({ typ: 'otwarte', z, braki: {}, postep: { wersja: ostatnia, ostatnia, ostatniKlucz: 'l-1:p-1', zebrane: { 'l-1:p-1': 2 }, limity: { 'l-1:p-1': 2, 'l-2:p-2': 1 } } })
+  })
+  await renderuj()
+  await act(async () => przycisk('Wszystko w koszyku')!.click())
+  expect(kontener.textContent).toContain('Brak połączenia z serwerem.')
+  expect(przycisk('Spakowano')?.disabled).toBe(true)
+  await act(async () => przycisk('Sprawdź połączenie')!.click())
+  expect(pozycja('stały').classList.contains('gotowe')).toBe(true)
+  expect(pozycja('zmieniony').classList.contains('gotowe')).toBe(false)
+  expect(fetchPostep.mock.calls.filter(([, init]) => init?.body && JSON.parse(String(init.body)).typ === 'zapisz')).toHaveLength(1)
+  expect(kontener.textContent).not.toContain('Brak połączenia z serwerem.')
+})
+
+it('po nadaniu z jednym profilem zostaje przy paczce z błędem druku', async () => {
+  tryb = 'PRACA'
+  window.localStorage.setItem('kompletor-druk-stanowisko', 'stan2')
+  zapiszWynik.mockResolvedValue({ ok: true })
+  stanNadania.mockResolvedValue({
+    powod: null, nieDotyczy: false, modul: 'InPost ShipX', przesylka: null, moznaPoprawic: false,
+    mozeRozstrzygnac: false, poprzednia: null, podzialAdresu: null,
+    gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_mala', nazwa: 'Kartonik' }],
+    autoStanowiska: ['stan2'],
+  })
+  nadajPoSpakowaniuAkcja.mockResolvedValue({ blad: null, info: 'Przesyłka utworzona.' })
+  stanDrukuPaczki.mockResolvedValue({ id: 'paczka', stan: 'UTWORZONA', numer: '123', etykieta: true, druk: { id: 'wydruk', status: 'BLAD', tekst: 'Błąd lub nieznany wynik', decyzja: null } })
+  zapiszDecyzjeDruku.mockResolvedValue(true)
+  await renderuj(['Z', 'D'])
+  await act(async () => przycisk('Spakowano')!.click())
+  await act(async () => (document.querySelector('.st-gabaryty button') as HTMLButtonElement).click())
+  expect(nadajPoSpakowaniuAkcja).toHaveBeenCalledExactlyOnceWith('Z', 'd-Z', 'stan2')
+  expect(otworzZListy).not.toHaveBeenCalledWith('D')
+  expect(przycisk('Następne zamówienie')).toBeUndefined()
+  expect(przycisk('Ponów wydruk tej etykiety')?.disabled).toBe(true)
+  await act(async () => przycisk('Odłóż paczkę do wyjaśnienia')!.click())
+  expect(zapiszDecyzjeDruku).toHaveBeenCalledExactlyOnceWith('Z', 'paczka', 'odloz')
+  expect(przycisk('Następne zamówienie')).toBeDefined()
 })

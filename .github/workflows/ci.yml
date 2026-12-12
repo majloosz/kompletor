@@ -143,7 +143,15 @@ jobs:
 
       # Symulacja grudnia ma osobny workflow (symulacja.yml); `npm run test:integration` jawnie ją pomija.
       - name: Testy integracyjne (bez symulacji grudnia)
-        run: bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration
+        run: |
+          export RAPORT_OBIEGU_ZAMOWIEN="$GITHUB_STEP_SUMMARY"
+          {
+            echo '### Obieg zamówień na izolowanej bazie'
+            echo
+            echo 'Potwierdzenia operatora: czytelność kodu, zgodność numerów na paczce, stan w Fakturowni i dokument w Allegro: **niesprawdzone**.'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration
 
       # Sprawdzanie typów w `next build` potrzebuje więcej sterty niż domyślny limit Node (jak w Dockerfile).
       - name: Build panelu

@@ -118,6 +118,18 @@ export function nextPickup(s: PickupScheduleT | null | undefined, arrivals: read
   return null
 }
 
+/** Ostatni dostępny odbiór przed terminem, liczony po godzinie przyjazdu kuriera. */
+export function lastPickupBy(s: PickupScheduleT, arrivals: readonly PickupArrivalT[], now: Date, due: Date): Date | null {
+  const today = toWarsaw(now).day
+  let day = toWarsaw(due).day
+  for (let i = 0; i < 21 && day >= today; i++, day = addDays(day, -1)) {
+    if (!isPickupDay(s, day) || arrivals.some((a) => a.carrier === s.carrier && a.pickupDay === day)) continue
+    const pickup = fromWarsaw(day, s.pickupMinute * 60_000)
+    if (pickup >= now && pickup <= due) return pickup
+  }
+  return null
+}
+
 /**
  * Czy sklep może jeszcze obiecać wysyłkę dziś: dziś jest odbiór, kurier jeszcze nie przyjechał i nie minęła godzina
  * „wyślemy dziś do”. (Komunikat w sklepie to osobne zadanie — tu tylko reguła.)
@@ -142,14 +154,14 @@ export function countdownText(minutes: number): string {
 const WEEKDAY_SHORT = ['', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.']
 
 /** „dziś 13:00”, „jutro 13:00”, „pon. 13:00”, dalej „03.11 13:00”. */
-export function dayLabel(day: IsoDay, minute: number, now: Date): string {
+export function dayLabel(day: IsoDay, minute: number | null, now: Date): string {
   const today = toWarsaw(now).day
-  const hm = formatHm(minute)
-  if (day === today) return `dziś ${hm}`
-  if (day === addDays(today, 1)) return `jutro ${hm}`
+  const hm = minute === null ? '' : ` ${formatHm(minute)}`
+  if (day === today) return `dziś${hm}`
+  if (day === addDays(today, 1)) return `jutro${hm}`
   const diff = (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000
-  if (diff > 0 && diff < 7) return `${WEEKDAY_SHORT[isoWeekday(day)]} ${hm}`
-  return `${day.slice(8, 10)}.${day.slice(5, 7)} ${hm}`
+  if (diff > 0 && diff < 7) return `${WEEKDAY_SHORT[isoWeekday(day)]}${hm}`
+  return `${day.slice(8, 10)}.${day.slice(5, 7)}${hm}`
 }
 
 /** Minuty od północy (Warszawa) dla chwili t. */

@@ -174,6 +174,7 @@ describe('akcje serwera karty: właściwe uprawnienie w pierwszej linii', () => 
       szukajPunktowAkcja: 'klienci.dane', // wyszukiwarka punktów przy poprawce punktu odbioru
       szukajPunktowNowejPaczkiAkcja: 'klienci.dane', // ta sama wyszukiwarka w oknie sposobu wysyłki dosyłki i podziału
       utworzPrzesylkeAkcja: 'pakowanie.stanowisko',
+      nadajPoSpakowaniuAkcja: 'pakowanie.stanowisko',
       wpiszNumerRecznieAkcja: 'pakowanie.stanowisko',
       poprawNumerRecznieAkcja: 'pakowanie.stanowisko',
       wycofajReczneAkcja: 'pakowanie.stanowisko',

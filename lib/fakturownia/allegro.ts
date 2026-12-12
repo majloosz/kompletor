@@ -7,6 +7,7 @@ import { obiekt } from '../pomocniki/json'
 import type { SecretSource } from '../sekrety'
 import type { FetchLike } from '../zrodla/http'
 import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
+import { ZWYKLE_OCZEKIWANIE_ALLEGRO } from '../panel/sprawy-obiegu'
 
 export class BladPrzekazania extends Error {}
 
@@ -25,7 +26,7 @@ export function potwierdzenieAllegro(lista: Record<string, unknown>, dokument: D
     const status = obiekt(plik.securityVerification).status
     const dodatkowy = obiekt(plik.verification).status
     if (status === 'REJECTED' || dodatkowy === 'REJECTED') throw new BladPrzekazania('Allegro odrzuciło PDF faktury.')
-    if (!plik.uploadedAt || status !== 'ACCEPTED' || dodatkowy === 'WAITING') throw new BladPrzekazania('Oczekiwanie na weryfikację PDF przez Allegro.')
+    if (!plik.uploadedAt || status !== 'ACCEPTED' || dodatkowy === 'WAITING') throw new BladPrzekazania(ZWYKLE_OCZEKIWANIE_ALLEGRO)
   }
   return w.id
 }

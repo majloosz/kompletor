@@ -2,6 +2,98 @@
 
 Jak przejąć zamówienia z WooCommerce i Allegro, zarezerwować towar w Fakturowni i wystawić dokument po nadaniu paczki.
 
+## TODO projektu przed zastąpieniem BaseLinkera
+
+Stan po wdrożeniu na Mikrusie 12.12.2026. Automatyczny obieg ZK jest wyłączony.
+
+- [ ] **WooCommerce** działa w trybie „Praca”. Sprawdzić na zamówieniu, czy sklep otrzymuje właściwy status i numer przesyłki.
+- [ ] **Allegro** działa w trybie „Cień”. Porównać import z Base, sprawdzić uprawnienia do zapisu i przełączyć konto na „Pracę” na czas pilotażu.
+- [ ] **Wysyłam z Allegro** ma regułę nadawania. Sprawdzić nadanie, numer przesyłki i wydruk etykiety.
+- [ ] **InPost ShipX** wymaga podłączenia konta. Wprowadzić token w ustawieniach, dodać regułę nadawania i sprawdzić etykietę.
+- [ ] **Fakturownia** wymaga podłączenia konta. Ustawić domenę i token, przenieść ustawienia z Base i sprawdzić rezerwacje, paragony oraz faktury.
+- [ ] **Profile paczek** trzeba utworzyć. Przypisać przyciskom usługi, wymiary, wagę i drukarkę dla obu sposobów nadawania.
+- [ ] **Instalator Kompletor Druk**. Wyjaśnić błąd testu wykrywania procesu, uruchomić testy na Windows i udostępnić instalator do pobrania z panelu na Mikrusie.
+- [ ] **Stanowisko Windows**. Zainstalować program na komputerze magazynowym, połączyć go z Kompletorem, przypisać drukarkę termiczną do etykiet i wykonać wydruk próbny.
+- [ ] **Automatyczny wydruk po nadaniu**. Sprawdzić osobno ShipX i Wysyłam z Allegro. Po kliknięciu przycisku nadania na właściwej drukarce powinna wyjść dokładnie jedna czytelna etykieta, bez otwierania PDF i dodatkowych kliknięć.
+- [ ] **Przełączenie z Base** przeprowadzić po próbach z listy kontrolnej operatora. Przed pierwszym rzeczywistym zapisem w Kompletorze wyłączyć w Base te same operacje dla zamówień pilotażowych. Pozostałe zamówienia nadal obsługiwać w Base.
+
+## Plan wdrożenia rozwiązań z OpenLinkera
+
+Cel dla magazynu to jedno nadanie, właściwa etykieta na kartonie i jeden dokument sprzedaży. Poniższe zadania rozszerzają TODO powyżej. To plan prac, a nie opis dostępnych funkcji. Pomijamy punkt E, czyli konfigurowalne kroki pakowania. Obecne potwierdzanie uwag klienta zostaje.
+
+Wzorcem jest [OpenLinker z 11.12.2026](https://github.com/openlinker-project/openlinker/tree/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc). Zachowujemy aplikację, bazę, agenta Windows i integracje Kompletora. Każdy etap ma osobny test odbioru.
+
+### Etap 1. Przed wyłączeniem Base
+
+Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Pozycje 1.2–1.4 można realizować niezależnie. Widok 1.5 zbiera ich wyniki. Na koniec powtórzyć test 1.1 na gotowym stanowisku.
+
+#### 1.1. Test całego zamówienia
+
+- [ ] Rozszerzyć scenariusze z `tests/fakturownia-obieg.integration.test.ts` i testy nadań o przejście przez panel magazyniera. Dwa podstawowe przypadki to WooCommerce z ShipX i paragonem oraz Allegro z Wysyłam z Allegro i fakturą. Dodać Allegro z paragonem oraz pobranie.
+- [ ] W każdym przebiegu śledzić to samo zamówienie od importu przez ZK, RES, skanowanie, spakowanie i nadanie do wydruku, PA lub FS, WZ, PDF i statusu „Wysłane”. Dla Allegro sprawdzić przyjęcie faktury lub linku do paragonu. Osobno sprawdzić anulowanie przed nadaniem i zwolnienie RES.
+- [ ] W CI użyć izolowanej bazy i kontrolowanych odpowiedzi dostawców. Przerwać proces przy braku SKU, częściowej paczce, opóźnionej etykiecie, awarii drukarki, utracie odpowiedzi Fakturowni i odrzuceniu PDF. Po wznowieniu sprawdzić identyfikatory oraz liczbę przesyłek, dokumentów, rozchodów i zleceń druku.
+- [ ] Zgodnie z [testem całego procesu OpenLinkera](https://github.com/openlinker-project/openlinker/tree/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/e2e/tests/golden-path/full-flow) oddzielić wynik automatyczny od potwierdzeń operatora. Zapisać wersję, datę, wynik i identyfikatory prób. Brak potwierdzenia oznaczyć jako „niesprawdzone”.
+
+**Odbiór.** Przed aktualizacją przechodzi część automatyczna bez rzeczywistych zakupów etykiet. Przed przełączeniem konta operator dodatkowo potwierdza czytelność kodu na wydruku, zgodność numerów, stan w Fakturowni i dokument widoczny w Allegro.
+
+#### 1.2. A. Kontrola wydruku przy zamykaniu paczki
+
+- [ ] Na stanowisku pokazać wynik zlecenia dla konkretnej przesyłki. Użyć `lib/wysylka/stan-druku-etykiety.ts`, `lib/druk/klucz-etykiety.ts` i stanu agenta. Rozróżnić brak zlecenia, oczekiwanie, przyjęcie przez Windows, błąd i wygaśnięcie.
+- [ ] Na wzór [ekranu zamkniętej paczki](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/components/bench-closed.tsx) wstrzymać automatyczne otwieranie następnej paczki przy problemie z drukiem. Dać wybór sprawdzenia kolejki, ponownego wydruku tej samej etykiety, drukarki zapasowej lub odłożenia paczki do wyjaśnienia. Przy nieznanym wyniku najpierw sprawdzić, czy etykieta już wyszła.
+- [ ] Zachować ustalony moment sprzedaży. Dla całego spakowanego zamówienia wystarczą gotowa etykieta i numer przesyłki. Problem z drukiem pozostaje widoczny również po zmianie statusu na „Wysłane”.
+
+**Odbiór.** Odłączyć drukarkę, wznowić pracę i sprawdzić wydruk zapasowy. Ponowienie korzysta z istniejącej etykiety. Nie powstaje nowa przesyłka ani sprzedaż. Przyjęcie do kolejki Windows nie potwierdza fizycznego wydruku.
+
+#### 1.3. C. Utrata połączenia podczas skanowania
+
+- [ ] Sprawdzić, kiedy `lib/stanowisko` i ekran pakowania zapisują liczniki. Rozróżnić skany lokalne i potwierdzone. Jeżeli serwer zapisuje dopiero całą paczkę, najpierw dodać zapis postępu sesji.
+- [ ] Wzorując się na [kontroli dostępności stanowiska](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/hooks/use-bench-reachability.ts), wykrywać też brak odpowiedzi serwera przy działającym Wi-Fi. Wstrzymać skanowanie, zamknięcie i nadanie. Pokazać ostatnią potwierdzoną pozycję i liczbę sztuk.
+- [ ] Po powrocie sieci pobrać stan zamówienia, właściciela sesji i wynik ostatniej operacji. Wskazać, które sztuki wymagają sprawdzenia. Nie odtwarzać automatycznie niepotwierdzonych skanów ani nadań.
+
+**Odbiór.** Przerwać sieć przed skanem, po zapisie bez odpowiedzi i podczas nadania. Odświeżyć ekran. Każda sztuka liczy się raz, a po przejęciu zamówienia przez inną osobę stara sesja nie wznawia pracy.
+
+#### 1.4. B. Kolejka według terminu wysyłki
+
+- [ ] Sprawdzić import terminu nadania Allegro i jego odświeżanie. W `lib/pakowanie/harmonogram.ts` i `kolejka.ts` połączyć go z ostatnim możliwym odbiorem kuriera przed terminem. Odróżnić godzinę odbioru od granicznej godziny składania zamówień. Przy braku godziny pokazać sam dzień.
+- [ ] Dodać [odliczanie czasu](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/lib/bench-queue-deadline.ts) i widok „Najpilniejsze” obok grupowania według kuriera. Pozwolić ręcznie przypiąć zamówienie na początku i cofnąć przypięcie bez zmiany terminu.
+
+**Odbiór.** Sprawdzić święto, weekend, zmianę czasu, brak harmonogramu, wcześniejszy odbiór i termin Allegro wcześniejszy niż kolejny odbiór. Gdy nie ma już pasującego odbioru, pokazać ostrzeżenie. Zachować obecne reguły płatności i trybu podglądu.
+
+#### 1.5. Jeden widok spraw do wyjaśnienia
+
+- [ ] Rozszerzyć istniejące „Wymaga działania” o brak SKU lub RES, zagrożony termin, problem z drukiem, brak PA lub FS, brak PDF i odrzucenie dokumentu przez Allegro. Awarię wspólnej drukarki pokazać raz z listą dotkniętych paczek.
+- [ ] Przy każdej sprawie pokazać przyczynę, czas oczekiwania, ostatni potwierdzony etap i właściwą akcję. Przy niepewnym wyniku zapisu najpierw sprawdzić stan u dostawcy. Oddzielić zwykłe oczekiwanie na KSeF od błędu wymagającego działania.
+
+**Odbiór.** Wywołać każdy problem z 1.1. Operator znajduje zamówienie także po zmianie statusu. Po naprawie znika wyłącznie rozwiązany problem. Magazynier widzi tylko dostępne mu dane i czynności.
+
+### Etap 2. Usprawnienia nadawania po pilotażu
+
+#### 2.1. Automatyczne nadanie po zamknięciu kartonu
+
+- [ ] Prześledzić istniejące akcje i profile w `lib/wysylka`. Uzupełnić brakujące warunki w jednym mechanizmie nadania. Włączyć opcjonalnie dla wybranego stanowiska i reguły. Pozostawić dotychczasowe przyciski.
+- [ ] Po zapisaniu „Spakowane” automatycznie nadać wyłącznie kompletne zamówienie z jednoznacznym profilem, prawidłową usługą, wagą, wymiarami i pobraniem. Przy kilku profilach poprosić o wybór. Przy istniejącej przesyłce pokazać jej wynik. Utworzenie etykiety nie może ponownie uruchomić nadania.
+
+**Odbiór.** Dla ShipX i Wysyłam z Allegro sprawdzić podwójne kliknięcie, ponowne otwarcie ekranu, opóźniony numer i nadanie przyciskiem. Powstaje jedna przesyłka i jedno automatyczne zlecenie wydruku. Pakowanie próbne nie kupuje etykiety.
+
+#### 2.2. D. Zmiana gabarytu i wymiana etykiety
+
+- [ ] Dla każdej usługi ShipX i Wysyłam z Allegro sprawdzić w aktualnej dokumentacji i środowisku testowym możliwość zmiany wymiarów, anulowania, koszt, dopuszczalne statusy oraz aktualizację śledzenia w kanale. Bez potwierdzenia pozostawić ręczne wyjaśnienie.
+- [ ] Wzorując się na [wymianie etykiety](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/lib/bench-label-replace.ts), pokazać stary i nowy profil oraz skutki przed zatwierdzeniem. Preferować zmianę istniejącej przesyłki. Przy konieczności anulowania czekać na potwierdzenie przewoźnika. W razie odmowy zachować dotychczasową etykietę.
+- [ ] Zachować historię obu numerów, uniemożliwić wydruk unieważnionej etykiety i zaktualizować śledzenie. Przy błędzie po anulowaniu skierować paczkę do 1.5. Zachować blokadę anulowania po rozpoczęciu sprzedaży do czasu osobnej weryfikacji takiej korekty.
+
+**Odbiór.** Sprawdzić zmianę A na B, odmowę, utratę odpowiedzi i nieudane ponowne nadanie. Tylko jedna etykieta może być aktywna. Wymiana nie uruchamia kolejnej sprzedaży, rezerwacji ani WZ.
+
+### Etap 3. Rozszerzenia i oferty
+
+- [ ] **3.1. Rozszerzenia.** Porównać istniejące adaptery Kompletora z [zasadami rozszerzeń OpenLinkera](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/docs/plugin-author-guide.md). Opisać obsługiwane operacje, wymagane pola, błędy i sposób sprawdzenia wyniku. Zacząć od możliwości wymiany etykiety z 2.2. Wspólny test dla obu przewoźników ma potwierdzić, że panel pokazuje tylko dostępne działania. Zachować aktualny sposób uruchamiania aplikacji.
+- [ ] **3.2. Oferty Allegro.** Rozszerzyć „Przygotuj oferty” o zapis kategorii i parametrów, podgląd zmian, [wynik każdej pozycji w partii](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/listings/components/bulk/bulk-batch-progress-table.tsx) i publikację zaznaczonych ofert po zatwierdzeniu. Następnie dodać edycję już wystawionych ofert z podglądem różnic. Sprawdzić partię z poprawnym produktem, brakiem parametru i utratą odpowiedzi. Wznowienie nie może opublikować duplikatu ani zmienić ofert na innym koncie.
+
+### Kolejność uruchamiania i wycofanie
+
+Najpierw próby na izolowanych danych, następnie jedno stanowisko Windows i wydzielone zamówienia z obu kanałów. Przed próbą rzeczywistą uzgodnić zakres wyłączonych automatów Base zgodnie z TODO. Zapisać oddzielnie wyniki CI, prób na kontach i fizycznego wydruku. Etapy 2 i 3 nie blokują przejścia z Base.
+
+Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przyciski dla nowych paczek i uzgodnić rozpoczęte operacje z przewoźnikiem oraz Fakturownią. Dla zamówień o nieznanym wyniku nie powtarzać nadania. Pełne cofnięcie opisuje sekcja „Cofnięcie pilotażu”.
+
 ## Przebieg zamówienia
 
 1. Zaimportuj zamówienie z WooCommerce albo Allegro i sprawdź pozycje, płatność oraz dane dostawy. Pilotaż obejmuje te dwa kanały. Do obiegu trafiają zamówienia przyjęte od daty włączenia rezerwacji na kontach w trybie „Praca”.
