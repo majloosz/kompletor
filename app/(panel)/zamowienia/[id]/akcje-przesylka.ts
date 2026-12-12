@@ -17,6 +17,7 @@ import { powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
 import { anulujPrzesylke, bramkaDodatkowej, CZEKANIE_NA_NADANIE_MS, KOMUNIKAT_NADANIA_W_TLE, utworzDodatkowa, bramkaNadania, moznaPoprawicAdres, pobierzEtykiete, przesylkaZamowienia, rozstrzygnijRecznie, sprawdzPrzesylke, utworzPrzesylke, widokPrzesylki, type RozstrzygniecieReczne, type WidokPrzesylki } from '@/lib/wysylka/nadanie'
 import { stanowiskaNadaniaPoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
 import { ostrzezeniaDoPotwierdzenia, przeliczPodgladPoPoprawceOdbiorcy } from '@/lib/wysylka/podglad'
+import { podpowiedzGabarytu } from '@/lib/wysylka/podpowiedz-gabarytu'
 import { poprzedniaPrzesylka, type PoprzedniaPrzesylka } from '@/lib/wysylka/poprzednia'
 import { poprawNumerRecznie, stanRecznej, wpiszNumerRecznie, wycofajReczna, type StanRecznej } from '@/lib/wysylka/reczna'
 import { szukajPunktow, wolnoSzukacPunktow, type PunktZWyszukiwarki } from '@/lib/wysylka/punkt-inpost'
@@ -31,6 +32,7 @@ export interface StanNadania {
   powod: string | null
   nieDotyczy: boolean
   gabaryty: { kod: string; nazwa: string }[]
+  gabarytZHistorii?: string | null
   modul: string | null
   przesylka: WidokPrzesylki | null
   moznaPoprawic: boolean
@@ -65,7 +67,8 @@ export async function stanNadania(orderId: string): Promise<StanNadania | null> 
   const aktywna = !!przesylka && przesylka.stan !== 'BLAD' && przesylka.stan !== 'ANULOWANA'
   const doPotwierdzenia = aktywna || b.nieDotyczy ? [] : await ostrzezeniaDoPotwierdzenia(ctx.db, id)
   const autoStanowiska = b.regula && !aktywna && !b.powod ? await stanowiskaNadaniaPoPakowaniu(ctx.db, b.regula.id) : []
-  return { powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, modul: b.modul, przesylka, moznaPoprawic, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia: przesylka ? null : await poprzedniaPrzesylka(ctx.db, id), podzialAdresu, doPotwierdzenia, reczna: await stanRecznej(ctx.db, id), autoStanowiska }
+  const gabarytZHistorii = aktywna || b.nieDotyczy ? null : await podpowiedzGabarytu(ctx.db, id, b.gabaryty)
+  return { powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, gabarytZHistorii, modul: b.modul, przesylka, moznaPoprawic, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia: przesylka ? null : await poprzedniaPrzesylka(ctx.db, id), podzialAdresu, doPotwierdzenia, reczna: await stanRecznej(ctx.db, id), autoStanowiska }
 }
 
 /**

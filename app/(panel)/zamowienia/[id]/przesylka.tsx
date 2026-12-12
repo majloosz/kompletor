@@ -11,6 +11,7 @@ import { bramkaNadania, moznaPoprawicAdres, punktWybieraKanal, RECZNA_KEY, widok
 import { stanRecznej } from '@/lib/wysylka/reczna'
 import { ostrzezeniaDoPotwierdzenia, podgladPrzesylki } from '@/lib/wysylka/podglad'
 import { KOD_PROBLEMU_TELEFONU, problemTelefonu } from '@/lib/wysylka/telefon'
+import { podpowiedzGabarytu } from '@/lib/wysylka/podpowiedz-gabarytu'
 import { poprzedniaPrzesylka } from '@/lib/wysylka/poprzednia'
 import { stanZmianySposobu } from '@/lib/wysylka/zmiana-sposobu'
 import { NadaniePrzesylki } from '../../_komponenty/nadanie-przesylki'
@@ -71,6 +72,7 @@ export async function BlokPrzesylki({
   const reczna = moze ? await stanRecznej(ctx.db, orderId) : null
   const aktywna = (moze ? !!nadana && nadana.stan !== 'BLAD' && nadana.stan !== 'ANULOWANA' : stanBezNadania !== null) || !!reczna?.zeZdarzenia
   // ostrzeżenia do potwierdzenia pokazuje krok „Sprawdź przed nadaniem” przy przycisku, nie lista nad nim
+  const gabarytZHistorii = b && !b.nieDotyczy && !aktywna ? await podpowiedzGabarytu(ctx.db, orderId, b.gabaryty) : null
   const krokPotwierdzen = moze && !!b && !b.nieDotyczy && !b.powod && !aktywna
   const doPotwierdzenia = krokPotwierdzen ? await ostrzezeniaDoPotwierdzenia(ctx.db, orderId) : []
   const problemy = z ? z.problemy.filter((pr) => !(krokPotwierdzen && pr.poziom === 'OSTRZEZENIE' && doPotwierdzenia.some((d) => d.kod === pr.kod))) : []
@@ -154,7 +156,7 @@ export async function BlokPrzesylki({
       {/* nadanie u przewoźnika z gabarytem, numer nadania, etykieta, ponowny druk */}
       {moze && b && !b.nieDotyczy && (
         // klucz z modułu: po zmianie sposobu wysyłki blok nadania zaczyna od nowego stanu serwera (gabaryty nowego przewoźnika)
-        <NadaniePrzesylki key={`${b.modul ?? ''}:${zmiana?.obecna ?? ''}`} orderId={orderId} poczatkowy={{ powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, modul: b.modul, przesylka: nadana, moznaPoprawic: !!poprawka, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia, podzialAdresu: null, doPotwierdzenia, ...(reczna ? { reczna } : {}) }} />
+        <NadaniePrzesylki key={`${b.modul ?? ''}:${zmiana?.obecna ?? ''}`} orderId={orderId} poczatkowy={{ powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, gabarytZHistorii, modul: b.modul, przesylka: nadana, moznaPoprawic: !!poprawka, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia, podzialAdresu: null, doPotwierdzenia, ...(reczna ? { reczna } : {}) }} />
       )}
       {/* po zmianie sposobu wysyłki formularz poprawki zaczyna od świeżych danych (punkt, adres) */}
       {/* zapis poprawki adresu ma bramkę trybu pracy, więc w „Tylko podgląd” przycisk nieaktywny z powodem;

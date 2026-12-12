@@ -20,6 +20,12 @@ Kompletor tworzy przesyłkę u przewoźnika jednym kliknięciem, zapisuje numer 
 
 [Allegro](https://developer.allegro.pl/tutorials/jak-zarzadzac-przesylkami-przez-wysylam-z-allegro-LRVjK7K21sY) proponuje wartość towarów bez dostawy. Przy pobraniu Kompletor bierze całą należność z dostawą. Waluta musi zgadzać się z usługą. ShipX i BL Paczka obsługują tu pobranie tylko w PLN.
 
+### Podpowiedź „Z historii”
+
+Jeśli ostatnio w paczkomacie A nadano 2 × `g-nob` i 1 × `g-sosny`, przy kolejnym takim zamówieniu Kompletor wyróżni A na stanowisku pakowania i użyty karton przy nadaniu. Możesz wybrać inny karton. Samo wyróżnienie nie tworzy etykiety.
+
+Liczy się ostatnie udane nadanie jednej paczki z tego samego kanału sprzedaży i z taką samą metodą dostawy. Kolejność pozycji jest dowolna. Kompletor sumuje ilości według produktu z katalogu, a dla niepowiązanych pozycji według SKU z kanału. Jeśli brakuje obu identyfikatorów, pomija podpowiedź z historii.
+
 ### Dodanie reguł przez administratora
 
 Uruchom `node dist/org.cjs przewoznicy --firma SLUG` po zbudowaniu CLI. Polecenie wyświetli plan. Dla firmy z własnymi regułami opcja `--przed-wlasnymi` przyznaje pierwszeństwo nowym regułom. Sprawdź plan przed zapisem.

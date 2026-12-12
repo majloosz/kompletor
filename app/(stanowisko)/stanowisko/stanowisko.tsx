@@ -766,7 +766,7 @@ export function Stanowisko({
               : `${p.nazwa}: brak ${ilosc(r.wynik.ilosc, p.jednostka)} zapisany w zamówieniu, biuro zdecyduje, co dalej.`
         return {
           ...x,
-          z: { ...x.z, pozycje: stan.pozycje },
+          z: { ...x.z, pozycje: stan.pozycje, gabarytZHistorii: null },
           zajety: false,
           dialog: null,
           braki,
@@ -1022,7 +1022,7 @@ export function Stanowisko({
           // znika, bo cofnięcie przywróciłoby zebrane sprzed zmiany
           if (odswiez && x.drillId === o.drillId) {
             const stan = poZmianieWTrakcie({ tryb: x.z.tryb, pozycje: x.z.pozycje, braki: x.braki, zebrane: x.zebrane }, odswiez.pozycje)
-            return { ...x, z: { ...x.z, pozycje: stan.pozycje, brakujace: odswiez.brakujace }, zebrane: stan.zebrane, historia: [], zajety: false, krok: 'pozycje', pasek }
+            return { ...x, z: { ...x.z, pozycje: stan.pozycje, brakujace: odswiez.brakujace, gabarytZHistorii: null }, zebrane: stan.zebrane, historia: [], zajety: false, krok: 'pozycje', pasek }
           }
           return { ...x, zajety: false, krok: 'pozycje', pasek }
         })
@@ -1629,14 +1629,17 @@ function Stopka({ okno, koszykWymagany, onWyczysc, onCofnij, onNie, onTak }: { o
 
 function WyborGabarytu({ z, zebrane, zajety, onWybierz, onWroc }: { z: ZamowienieEkranu; zebrane: Record<string, number>; zajety: boolean; onWybierz: (g: Gabaryt) => void; onWroc: () => void }) {
   const lista = gabarytyDla(z.carrier)
-  const { gabaryt: hint, ostrzezenie } = ocenaGabarytu(
+  const { gabaryt: zOceny, ostrzezenie } = ocenaGabarytu(
     z.carrier,
     z.pozycje.map((p) => ({ ilosc: zebrane[p.klucz] ?? 0, jednostka: p.jednostka, wymiaryCm: p.wymiaryCm ?? null })),
   )
+  const zHistorii = lista.length > 1 && !z.maBrak && !z.brakujace.length && z.pozycje.every((p) => (zebrane[p.klucz] ?? 0) === p.ilosc)
+    && z.gabarytZHistorii && lista.includes(z.gabarytZHistorii) ? z.gabarytZHistorii : null
+  const hint = zHistorii ?? zOceny
   return (
     <div className="st-gabaryt">
       <h2>Gabaryt paczki — {z.przewoznik}</h2>
-      <p className="st-muted">Jedno dotknięcie zapisuje „spakowane{z.tryb === 'CIEN' ? ' próbnie' : ''}”. Podpowiedź z wymiarów produktów, a gdy któryś ich nie ma, z liczby rzeczy w paczce.</p>
+      <p className="st-muted">Jedno dotknięcie zapisuje „spakowane{z.tryb === 'CIEN' ? ' próbnie' : ''}”. {zHistorii ? 'Podpowiedź z ostatniej udanej wysyłki takiego samego zestawu i dostawy.' : 'Podpowiedź z wymiarów produktów, a gdy któryś ich nie ma, z liczby rzeczy w paczce.'}</p>
       {ostrzezenie && (
         <p className="st-uwaga" role="alert">
           {ostrzezenie}
@@ -1646,7 +1649,7 @@ function WyborGabarytu({ z, zebrane, zajety, onWybierz, onWroc }: { z: Zamowieni
         {lista.map((g) => (
           <button key={g} type="button" className={`st-gab ${g === hint ? 'hint' : ''}`} onClick={() => onWybierz(g)} disabled={zajety}>
             <b>{GABARYTY[g]}</b>
-            {g === hint && <small>podpowiedź</small>}
+            {g === hint && <small>{zHistorii ? 'Z historii' : 'podpowiedź'}</small>}
           </button>
         ))}
       </div>

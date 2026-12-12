@@ -256,8 +256,9 @@ export function NadaniePrzesylki({
   const przyciskiStandardowe = (
     <div className="ui-akcje-lista np-utworz">
       {standardowe.map((g) => (
-        <Przycisk key={g.kod || 'jeden'} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
+        <Przycisk key={g.kod || 'jeden'} className={g.kod === stan.gabarytZHistorii ? 'np-z-historii' : undefined} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
           {doPotwierdzenia.length ? `Potwierdzam i tworzę przesyłkę: ${g.nazwa}` : `Utwórz przesyłkę: ${g.nazwa}`}
+          {g.kod === stan.gabarytZHistorii && <Odznaka ton="info" rozmiar="sm">Z historii</Odznaka>}
         </Przycisk>
       ))}
     </div>
@@ -408,13 +409,14 @@ export function NadaniePrzesylki({
           {kartony.length > 0 && (
             <div className="ui-akcje-lista np-utworz">
               {kartony.map((g) => (
-                <Przycisk key={g.kod} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen && noweDoPotwierdzenia ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
+                <Przycisk key={g.kod} className={g.kod === stan.gabarytZHistorii ? 'np-z-historii' : undefined} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen && noweDoPotwierdzenia ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
                   {g.nazwa}
+                  {g.kod === stan.gabarytZHistorii && <Odznaka ton="info" rozmiar="sm">Z historii</Odznaka>}
                 </Przycisk>
               ))}
             </div>
           )}
-          {standardowe.length > 0 && (kartony.length ? <details className="ui-zaawansowane"><summary>Inne gabaryty</summary>{przyciskiStandardowe}</details> : przyciskiStandardowe)}
+          {standardowe.length > 0 && (kartony.length ? <details className="ui-zaawansowane" open={standardowe.some((g) => g.kod === stan.gabarytZHistorii) || undefined}><summary>Inne gabaryty</summary>{przyciskiStandardowe}</details> : przyciskiStandardowe)}
           {stan.powod && <p className="ui-akcja-powod">{stan.powod}</p>}
           {!p && stan.poprzednia && (
             <p className="small" role="note">
