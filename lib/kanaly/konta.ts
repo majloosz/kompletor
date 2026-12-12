@@ -298,7 +298,8 @@ export async function wylaczKonto(db: PrismaClient, ref: KontoRef, active: boole
   const row = await loadConfig(db, ref)
   if (row.active === active) return
   await db.$transaction(async (tx) => {
-    if (active) {
+    const izolacja = ref.channel !== 'ALLEGRO'
+    if (active && izolacja) {
       await zablokujZmianyIzolacji(tx)
       const rules = await tx.automationRule.findMany({ where: { enabled: true }, select: { name: true, conditions: true } })
       const unsafe = rules.filter((rule) => !regulaWykluczaKonto(rule.conditions, ref.channel, ref.channelAccountId))
@@ -306,7 +307,7 @@ export async function wylaczKonto(db: PrismaClient, ref: KontoRef, active: boole
     }
     await tx.channelConfig.update({
       where: { organizationId_channel_channelAccountId: { organizationId: row.organizationId, channel: ref.channel, channelAccountId: ref.channelAccountId } },
-      data: { active, ...(active ? { automationIsolation: true } : {}) },
+      data: { active, ...(active ? { automationIsolation: izolacja } : {}) },
     })
     await audit(tx, ref, opts.actorId, { active: row.active }, { active })
   })

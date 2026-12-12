@@ -1,6 +1,6 @@
 // Ustawienia → Kanały sprzedaży → Dodaj sklep (przebudowa): krok 1 kafle platform (WooCommerce,
 // Shoper, PrestaShop, IdoSell, Allegro, Empik), krok 2 tylko pola konieczne (adres i klucze), reszta w „Zaawansowane” z
-// wartościami domyślnymi. Nowe konto pozostaje nieaktywne do czasu sprawdzenia izolacji reguł.
+// wartościami domyślnymi. Nowe konto pozostaje nieaktywne do czasu ręcznego włączenia.
 // Klucze jako pola hasła: wartość nie wraca do przeglądarki. Stare linki `?rodzaj=<adapter>` działają dalej.
 // WooCommerce domyślnie „Połącz z WooCommerce” (adres sklepu i zatwierdzenie w WordPressie, klucze same);
 // ręczne klucze w „Mam już klucze REST API”. Bez publicznego adresu panelu (https) przycisk wyszarzony z powodem,
@@ -111,7 +111,7 @@ export default async function DodajSklep({ searchParams }: Props) {
               </div>
             </Zaawansowane>
           )}
-          <p className="muted small">{OPIS_TRYBU_NOWEGO_KONTA[domyslnyTryb()]} Nowe konto jest nieaktywne. Przed włączeniem wyklucz je w aktywnych regułach automatycznych.</p>
+          <p className="muted small">{OPIS_TRYBU_NOWEGO_KONTA[domyslnyTryb()]} Nowe konto jest nieaktywne. {p.channel === 'ALLEGRO' ? 'Po włączeniu konta aktywne reguły będą działać na zamówieniach Allegro zgodnie z ich warunkami.' : 'Przed włączeniem wyklucz je w aktywnych regułach automatycznych.'}</p>
           {woo && panel && !panel.ok && <p className="muted small">{panel.powod}</p>}
           <div className="kn-akcje">
             {woo ? (

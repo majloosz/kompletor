@@ -23,7 +23,7 @@ export async function zablokujZmianyIzolacji(tx: Prisma.TransactionClient): Prom
 
 export async function naruszaIzolacje(tx: Prisma.TransactionClient, organizationId: string, conditions: unknown): Promise<boolean> {
   const accounts = await tx.channelConfig.findMany({
-    where: { organizationId, active: true, automationIsolation: true },
+    where: { organizationId, active: true, automationIsolation: true, channel: { not: 'ALLEGRO' } },
     select: { channel: true, channelAccountId: true },
   })
   return accounts.some(({ channel, channelAccountId }) => !regulaWykluczaKonto(conditions, channel, channelAccountId))

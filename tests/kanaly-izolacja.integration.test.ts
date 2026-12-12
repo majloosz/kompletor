@@ -27,6 +27,22 @@ describe('pilotaż cienia: aktywacja nowego konta', () => {
     expect((await loadChannelAccounts(db)).some((a) => a.channel === 'SHOPER')).toBe(false)
   })
 
+  it('pozwala włączyć Allegro przy aktywnej regule ogólnej i potem kierować regułę na to konto', async () => {
+    const ref = { channel: 'ALLEGRO', channelAccountId: 'sklep' } as const
+    await db.channelConfig.create({ data: { ...ref, name: 'Allegro', adapterKey: 'allegro.v1', config: {}, active: false } })
+    const regula = { name: 'Oznacz opłacone', event: 'OPLACONO', conditions: [], actions: [{ typ: 'oznacz', znacznik: 'gwiazdka' }] }
+    const { id } = await zapiszRegule(db, { regula, enabled: true }, 'test')
+    await wylaczKonto(db, ref, true, opts)
+    expect(await db.channelConfig.findFirstOrThrow({ where: ref })).toMatchObject({ active: true, automationIsolation: false })
+    expect(await db.automationRule.findUniqueOrThrow({ where: { id } })).toMatchObject({ enabled: true, conditions: [] })
+    await db.channelConfig.updateMany({ where: ref, data: { automationIsolation: true } })
+    const conditions = [{ typ: 'zrodlo', wartosci: ['ALLEGRO:sklep'] }]
+    await zapiszRegule(db, { id, regula: { ...regula, conditions } }, 'test')
+    await przelaczRegule(db, id, false, 'test')
+    await przelaczRegule(db, id, true, 'test')
+    expect(await db.automationRule.findUniqueOrThrow({ where: { id } })).toMatchObject({ enabled: true, conditions })
+  })
+
   it('nie planuje odczytu przed wykluczeniem konta ze wszystkich aktywnych reguł', async () => {
     const ref = await dodajKonto(db, { adapterKey: 'woo.rest.v1', name: 'Sklep testowy', form: { baseUrl: 'https://sklep.example' } }, opts)
     expect((await loadChannelAccounts(db)).some((a) => a.channelAccountId === ref.channelAccountId)).toBe(false)
