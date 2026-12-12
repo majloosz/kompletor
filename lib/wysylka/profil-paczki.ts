@@ -42,7 +42,7 @@ export function odczytajProfile(value: unknown): ProfilPaczki[] {
     if (p.operator !== undefined && p.operator !== 'shipx' && p.operator !== 'allegro' && p.operator !== 'basecourier') return []
     if (p.ukryty !== undefined && typeof p.ukryty !== 'boolean') return []
     const weightG = p.wagaGabarytowa === true
-      ? Math.ceil(Number(p.lengthCm) * Number(p.widthCm) * Number(p.heightCm) / 4)
+      ? Math.ceil(Number(p.lengthCm) * Number(p.widthCm) * Number(p.heightCm) / 4000) * 1000
       : p.weightG
     const values = [p.lengthCm, p.widthCm, p.heightCm, weightG]
     if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 100_000)) return []

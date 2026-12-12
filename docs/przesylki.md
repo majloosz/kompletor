@@ -4,7 +4,7 @@ Kompletor tworzy przesyłkę u przewoźnika jednym kliknięciem, zapisuje numer 
 
 ## Jak nadawać według wymiarów kartonu
 
-1. W **Ustawienia → Wysyłka i druk → Przewoźnicy → Przyciski paczek** wybierz **Dodaj przycisk paczki**. Wpisz nazwę, np. „25×25×8”, trzy wymiary w cm i pozostaw wagę pustą, aby obliczać wagę gabarytową (długość × szerokość × wysokość / 4000 w kg, zaokrąglenie w górę do grama). Możesz też wpisać wagę w gramach. Wybierz **Wszystkie obsługiwane moduły**, aby używać tego samego kartonu dla trzech umów.
+1. W **Ustawienia → Wysyłka i druk → Przewoźnicy → Przyciski paczek** wybierz **Dodaj przycisk paczki**. Wpisz nazwę, np. „25×25×8”, trzy wymiary w cm i pozostaw wagę pustą, aby obliczać wagę gabarytową (długość × szerokość × wysokość / 4000 w kg, zaokrąglenie w górę do pełnego kilograma). Możesz też wpisać wagę w gramach. Wybierz **Wszystkie obsługiwane moduły**, aby używać tego samego kartonu dla trzech umów.
 2. Sprawdź kolejność reguł. Pierwsza pasująca reguła wybiera umowę przy przyjęciu zamówienia. Dla wcześniejszych zamówień sprawdź sposób wysyłki na karcie.
 
 | Źródło | Metoda | Umowa |

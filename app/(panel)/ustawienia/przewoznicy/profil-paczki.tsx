@@ -13,7 +13,7 @@ const pola = [
   { nazwa: 'lengthCm', etykieta: 'Długość', jednostka: 'cm' },
   { nazwa: 'widthCm', etykieta: 'Szerokość', jednostka: 'cm' },
   { nazwa: 'heightCm', etykieta: 'Wysokość', jednostka: 'cm' },
-  { nazwa: 'weightG', etykieta: 'Waga (puste pole liczy kg z wymiarów w cm ÷ 4000)', jednostka: 'g' },
+  { nazwa: 'weightG', etykieta: 'Waga (puste pole oblicza wagę gabarytową w górę do pełnych kg)', jednostka: 'g' },
 ] as const
 
 export function FormularzProfiluPaczki({ profile }: { profile: ProfilPaczki[] }) {
