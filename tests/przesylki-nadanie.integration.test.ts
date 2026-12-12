@@ -13,6 +13,7 @@ import { rekordZOdbiorcy } from '@/lib/klienci/rekord'
 import { usunDaneKlientow } from '@/lib/klienci/retencja'
 import { zapiszRekordKlienta } from '@/lib/klienci/zapis'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
+import { packOrder } from '@/lib/rdzen/rozchod'
 import { etykietaZamowienia } from '@/lib/wysylka/etykieta-przewoznika'
 import { bramkaDodatkowej, bramkaNadania, moznaPoprawicAdres, ROZSTRZYGNIECIE_AUDIT, rozstrzygnijRecznie, sprawdzPrzesylke, TWORZENIE_ZAWIESZONE_MS, utworzDodatkowa, utworzPrzesylke, widokPrzesylki, type DepsNadania } from '@/lib/wysylka/nadanie'
 import { NUMER_NADANIA_GOTOWY } from '@/lib/wysylka/zdarzenia'
@@ -21,6 +22,8 @@ import { DPD_DEMO, DPD_FID, DPD_LOGIN, DPD_PASSWORD, DPD_WAYBILL, dpdAtrapa, jso
 import { INPOST_ORG, INPOST_SANDBOX, INPOST_TOKEN, inpostAtrapa } from './inpost-atrapa'
 import { order, product, seedBase, T0 } from './rdzen-fixtures'
 import { pobierzEtykiete } from '@/lib/wysylka/nadanie'
+import { ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 
 const db = testDb()
 const dbB = testDb({ organizationId: ORG_B })
@@ -272,6 +275,39 @@ describe('izolacja firm', () => {
 })
 
 describe('InPost ShipX: numer nadania przychodzi po utworzeniu', () => {
+  it('automatyczne nadanie przypisuje jeden wydruk przy opóźnionej etykiecie. Sprawdza płatność i kompletność', async () => {
+    const shipx = inpostAtrapa()
+    const env = { ...ENV, INPOST_TOKEN }
+    let czekaNaEtykiete = true
+    const d: DepsNadania = { fetch: (url, init) => czekaNaEtykiete && String(url).match(/\/label(?:\?|$)/) ? Promise.resolve(new Response('oczekuje', { status: 404 })) : shipx.fetchImpl(String(url), init), env, secrets: { env, envFallback: true } }
+    await db.carrierRule.updateMany({ where: { carrier: 'PACZKOMATY' }, data: { shippingModule: 'INPOST_SHIPX', adapterKey: 'inpost.shipx.zapis.v1', config: { baseUrl: INPOST_SANDBOX, organizationId: INPOST_ORG, zapisWlaczony: true } } })
+    await db.channelConfig.updateMany({ where: { channel: 'WOO', channelAccountId: 'sd' }, data: { statusMode: 'PRACA' } })
+    const pid = await product(db, 'HERB-AUTOMAT', 50)
+    const id = (await ingestOrder(db, order([{ productId: pid, qty: 2, unitPriceGross: 30 }], { deliveryMethod: 'Paczkomaty InPost', paymentState: 'PAID' }), { now: T0 })).orderId!
+    await zapiszRekordKlienta(db, id, rekordZOdbiorcy({ ...ODBIORCA, punktOdbioru: { kod: 'POZ08M', nazwa: null } }), { source: 'RECZNE', fetchedAt: T0, env })
+    const st = await db.printStation.create({ data: { code: 'shipx-1', name: 'Stanowisko ShipX', tokenHash: 'test-shipx-1', lastReportAt: new Date(), printers: [{ rola: 'TERMICZNA_1', nazwa: 'Zebra', stan: 'DOSTEPNA', zleceniaWKolejce: 0 }] } })
+    const b = await bramkaNadania(db, id, d)
+    await ustawNadaniePoPakowaniu(db, { stationId: st.id, ruleId: b!.regula!.id }, true, 'u')
+    await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: 'Małe pudełko', operator: 'shipx', lengthCm: 21, widthCm: 12, heightCm: 5, weightG: 500 }], 'u')
+    const drill = await db.packDrill.create({ data: { orderId: id, actorId: 'u', startedAt: T0 } })
+    const utworz = () => utworzPrzesylke(db, { orderId: id, userId: 'u', poPakowaniu: { drillId: drill.id, stationId: st.id } }, d)
+    expect(await utworz()).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('całego zamówienia') })
+    await packOrder(db, id)
+    await db.packDrill.update({ where: { id: drill.id }, data: { outcome: 'SPAKOWANE', finishedAt: T0, parcelSize: 'INPOST_A' } })
+    await db.orderLine.updateMany({ where: { orderId: id }, data: { qtyRejected: 1 } })
+    expect(await utworz()).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('całego zamówienia') })
+    await db.orderLine.updateMany({ where: { orderId: id }, data: { qtyRejected: 0 } })
+    expect(await utworz()).toMatchObject({ wynik: 'UTWORZONA' })
+    expect(await db.printJob.count()).toBe(0)
+    const s = await db.shipment.findFirstOrThrow({ where: { orderId: id, state: 'UTWORZONA' } })
+    czekaNaEtykiete = false
+    expect(await pobierzEtykiete(db, s.id, d)).toEqual({ blad: null })
+    expect(await pobierzEtykiete(db, s.id, d)).toEqual({ blad: null })
+    expect(await utworz()).toMatchObject({ wynik: 'UTWORZONA', istniala: true })
+    expect(shipx.shipments).toHaveLength(1)
+    expect(await db.printJob.findMany()).toMatchObject([{ stationId: st.id, status: 'OCZEKUJE' }])
+  })
+
   it('paczkomat z gabarytem A: punkt z danych klienta, numer dociągnięty przy pobraniu etykiety, zdarzenie raz', async () => {
     const shipx = inpostAtrapa()
     const env = { ...ENV, INPOST_TOKEN }

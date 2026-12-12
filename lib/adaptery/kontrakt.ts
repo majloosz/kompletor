@@ -481,6 +481,8 @@ export interface ChannelOrder {
   deliveryMethod: string | null
   /** koszt wysyłki brutto z kanału (opisowy, do karty); null/brak = kanał nie podał. */
   shippingCostGross?: number | null
+  /** Ostatni termin nadania z kanału: dzień lub chwila w formacie ISO. */
+  dispatchDue?: string | null
   wantInvoiceNip: boolean
   lines: ChannelOrderLine[]
   /** Ostrzeżenia mapowania (nieznany status, pozycja pominięta) — bez danych klientów. */

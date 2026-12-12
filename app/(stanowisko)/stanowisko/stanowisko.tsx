@@ -1,7 +1,6 @@
 'use client'
 // Stanowisko pakowania („na sucho” w cieniu, naprawdę na koncie w PRACY) — część w przeglądarce: pole skanu, sesja zamówień, okno pakowania
-// (układ jak asystent pakowania BL). Stan zebranych sztuk jest tylko na ekranie; serwer zapisuje „na półce nie
-// było” (od razu na listę „Do poprawy w wFirmie”) i wynik ćwiczenia. Produkty nie mają kodów — pozycje dotykiem.
+// (układ jak asystent pakowania BL). Produkty nie mają kodów — pozycje potwierdzane dotykiem.
 import { zdjecieUrl } from '@/lib/produkty/zdjecia-url'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { krokCzytnika, poEsc, poleTekstowe, PUSTY_BUFOR, type BuforCzytnika } from '@/lib/stanowisko/czytnik'
@@ -27,9 +26,12 @@ import { StanDrukarek } from '@/app/(panel)/_komponenty/stan-drukarek'
 import { NadaniePrzesylki, zapamietaneStanowisko } from '@/app/(panel)/_komponenty/nadanie-przesylki'
 import { ogloszPrzeliczeniePrzesylki } from '@/app/(panel)/_komponenty/przeliczenie-przesylki-zdarzenie'
 import { useStanowiskaDruku } from '@/app/(panel)/_komponenty/druk'
-import { etykietaOdbioruPoSpakowaniu, stanNadania, utworzPrzesylkeAkcja, type StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
+import { etykietaOdbioruPoSpakowaniu, nadajPoSpakowaniuAkcja, stanNadania, type StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { PrzyciskiRegulStanowiska } from './przyciski-regul'
 import { opcjeTekst } from '@/lib/zamowienia/opcje-pozycji'
+import { limityPakowania, odtworzIlosci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
+import { kluczOperacji, pamietajProbe, probaZKarty, sprawdzPolaczenie, stanZapisu, type ProbaZapisu, type StanZapisu } from './polaczenie'
+import { DrukPaczki } from './druk-paczki'
 
 type Ton = 'ok' | 'info' | 'blad' | 'czerwona'
 interface Pasek {
@@ -53,6 +55,7 @@ interface Okno {
   z: ZamowienieEkranu
   drillId: string
   zebrane: Record<string, number>
+  potwierdzone?: PostepPakowania
   braki: Record<string, Brak>
   historia: Akcja[]
   uwagiOk: boolean
@@ -65,6 +68,7 @@ interface Okno {
   gabaryt?: Gabaryt | null
   stanNadania?: StanNadania
   spakowane?: boolean
+  drukBlokada?: boolean
   /** 19.11.2026: okno otwarte ponownie dla już spakowanego zamówienia: sam podgląd, bez zapisu. */
   podglad?: boolean
   /** 02.12.2026: podgląd zamówienia zablokowanego („NIE PAKUJ”, uwaga) klikniętego na liście: pozycje i powód, bez pakowania i nadania. */
@@ -145,6 +149,26 @@ export function Stanowisko({
   const [skan, setSkan] = useState('')
   const [zajety, setZajety] = useState(false)
   const [odliczanie, setOdliczanie] = useState<number | null>(null)
+  const [brakPolaczenia, setBrakPolaczenia] = useState(false)
+  const [sprawdzamPolaczenie, setSprawdzamPolaczenie] = useState(false)
+  const [doSprawdzenia, setDoSprawdzenia] = useState<string | null>(null)
+  const offline = useRef(false)
+  const proba = useRef<ProbaZapisu | null>(null)
+  const sprawdzamPolaczenieTeraz = useRef(false)
+  const zapamietaj = useCallback((p: ProbaZapisu | null) => {
+    proba.current = p
+    pamietajProbe(p)
+  }, [])
+  const przerwane = useCallback(() => {
+    offline.current = true
+    setBrakPolaczenia(true)
+    setOdliczanie(null)
+  }, [])
+  const zacznij = (p: ProbaZapisu) => {
+    if (offline.current || proba.current) return false
+    zapamietaj(p)
+    return true
+  }
   const stanowiskaDruku = useStanowiskaDruku()
   // 19.11.2026: pasek na dole ekranu ze stanem etykiety ostatnich paczek (niezależny od okna pakowania)
   const [etykiety, setEtykiety] = useState<{ id: string; numer: string; stan: 'trwa' | 'ok' | 'blad'; tekst: string }[]>([])
@@ -189,7 +213,11 @@ export function Stanowisko({
       dodajDoSesji({ id: w.zamowienie.id, numer: w.zamowienie.numer, tryb: w.zamowienie.tryb, printId, stan: 'czeka', komunikat: null, czerwona: false, przejecie: undefined, ...(pojedynczy ? { pojedynczy } : {}) })
       setOdliczanie(null)
       setPrzejscie(null)
-      setOkno({ z: w.zamowienie, drillId: w.cwiczenie.drillId, zebrane: {}, braki, historia: [], uwagiOk: false, krok: 'pozycje', dialog: null, pasek, zapisano: null, zajety: false, ostrzezenie: w.cwiczenie.ostrzezenie ?? null })
+      const potwierdzone = w.cwiczenie.postep ?? PUSTY_POSTEP
+      const zebrane = odtworzIlosci(potwierdzone, limityPakowania(w.zamowienie.pozycje, braki))
+      const zmienione = zmienioneIlosci(potwierdzone.zebrane, zebrane)
+      setDoSprawdzenia(zmienione.length ? 'Ilość do zebrania zmieniła się. Sprawdź zawartość paczki przy pozycjach bez potwierdzenia.' : null)
+      setOkno({ z: w.zamowienie, drillId: w.cwiczenie.drillId, zebrane, potwierdzone, braki, historia: [], uwagiOk: false, krok: 'pozycje', dialog: null, pasek, zapisano: null, zajety: false, ostrzezenie: w.cwiczenie.ostrzezenie ?? null })
     },
     [dodajDoSesji],
   )
@@ -223,7 +251,7 @@ export function Stanowisko({
   async function wyslijSkan(e?: React.FormEvent) {
     e?.preventDefault()
     const t = skan.trim()
-    if (zajety) return
+    if (zajety || offline.current) return
     if (!t) {
       setPasek({ tekst: `Zeskanuj albo wpisz kod z karty zamówienia (np. ${przykladKodu}) lub z koszyka.`, ton: 'blad' })
       doPola()
@@ -244,7 +272,8 @@ export function Stanowisko({
         doPola()
       }
     } catch {
-      setPasek({ tekst: 'Brak połączenia z serwerem — spróbuj jeszcze raz.', ton: 'blad' })
+      przerwane()
+      setSkan('')
       doPola()
     } finally {
       setZajety(false)
@@ -305,7 +334,7 @@ export function Stanowisko({
         ? {
             numer: o.z.numer,
             zapisane: o.krok === 'zapisane' || o.krok === 'podsumowanie',
-            odhaczone: o.uwagiOk || Object.values(o.zebrane).some((n) => n > 0),
+            odhaczone: Object.values(o.zebrane).some((n) => n > 0),
             braki: Object.keys(o.braki).length > 0,
           }
         : null,
@@ -315,18 +344,24 @@ export function Stanowisko({
   }
 
   async function skanWTrakcie(t: string) {
+    if (offline.current) return
     const nr = ++skanNr.current
     const g = generacja.current
     // odpowiedź na starszy skan albo okno zamknięte / zmienione w międzyczasie: bez przełączania
     const nieaktualne = () => nr !== skanNr.current || g !== generacja.current
     try {
       const o = oknoTeraz.current
+      if (o?.drukBlokada) {
+        ustawPasekOkna({ tekst: 'Sprawdź etykietę przy zamkniętej paczce przed skanowaniem następnego zamówienia.', ton: 'blad' })
+        return
+      }
       if (o?.podglad) return await skanPrzyPodgladzie(t, o.z, nieaktualne)
       // „zajety” poza podglądem = zapis „Spakowano” / „Nie spakowano” w toku
       if (o?.zajety) {
         ustawPasekOkna({ tekst: 'Chwila, zapisuję bieżące zamówienie. Zeskanuj jeszcze raz za moment.', ton: 'blad' })
         return
       }
+      if (proba.current) return
       const w = await skanujKarte(t, true, o?.z.id ?? null)
       if (w.typ === 'koszyk') {
         // koszyk przypisany bieżącemu zamówieniu — widać go w nagłówku okna
@@ -350,7 +385,7 @@ export function Stanowisko({
         ustawPasekOkna(pasekDlaOkna(pokazBlokade(w), w.zamowienie?.id))
       }
     } catch {
-      ustawPasekOkna({ tekst: 'Brak połączenia z serwerem — zeskanuj jeszcze raz.', ton: 'blad' })
+      przerwane()
     }
   }
 
@@ -389,6 +424,7 @@ export function Stanowisko({
   }
 
   async function otworzZSesji(p: PozycjaSesji) {
+    if (offline.current || proba.current) return
     if (okno?.z.id === p.id) return
     // podgląd spakowanego (19.11.2026) niczego nie edytuje, więc nie blokuje przejścia do kolejnego zamówienia
     if (okno && !okno.podglad && okno.krok !== 'zapisane' && okno.krok !== 'podsumowanie' && (Object.keys(okno.zebrane).length || okno.historia.length)) {
@@ -426,7 +462,7 @@ export function Stanowisko({
   }
 
   async function przejmij(p: PozycjaSesji) {
-    if (!p.przejecie || przejmuje) return
+    if (!p.przejecie || przejmuje || offline.current || proba.current) return
     const g = ++generacja.current
     const wSesji = sesjaTeraz.current.find((x) => x.id === p.id)
     const printId = wSesji?.printId ?? p.printId
@@ -507,7 +543,7 @@ export function Stanowisko({
   // okno nad kolejką: „Pakuj zaznaczone” od razu otwiera pierwsze zamówienie (ref: StrictMode woła efekt dwa razy)
   const startNakladki = useRef(false)
   useEffect(() => {
-    if (!wNakladce || startNakladki.current) return
+    if (!wNakladce || startNakladki.current || probaZKarty() || navigator.onLine === false) return
     startNakladki.current = true
     const g = generacja.current
     otworzNastepne(sesjaStart, null)
@@ -556,6 +592,72 @@ export function Stanowisko({
   useEffect(() => {
     oknoTeraz.current = okno
   }, [okno])
+
+  function przywrocSesje(r: StanZapisu, drillId: string, p: ProbaZapisu | null) {
+    if (r.typ === 'blokada') {
+      setOkno((o) => o?.drillId === drillId ? { ...o, zajety: true, podglad: true, zablokowane: true, krok: 'pozycje', dialog: null, pasek: { tekst: r.tekst, ton: 'blad' } } : o)
+      setPasek({ tekst: r.tekst, ton: 'blad' })
+      setDoSprawdzenia(r.tekst)
+      return
+    }
+    if (r.typ === 'spakowane') {
+      dodajDoSesji({ id: r.z.id, numer: r.z.numer, tryb: r.z.tryb, printId: null, stan: 'spakowane', komunikat: null, czerwona: false })
+      setOkno({ z: r.z, drillId, zebrane: {}, braki: {}, historia: [], uwagiOk: true, krok: 'zapisane', dialog: null, pasek: null, zapisano: `${r.z.numer}: serwer potwierdził spakowanie.`, zajety: false, spakowane: true, drukBlokada: p?.rodzaj === 'nadanie' })
+      setDoSprawdzenia(p?.rodzaj === 'nadanie' ? 'Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.' : null)
+      return
+    }
+    const limity = limityPakowania(r.z.pozycje, r.z.tryb === 'CIEN' ? r.braki : {})
+    const zebrane = odtworzIlosci(r.postep, limity)
+    const ruszone = new Set(zmienioneIlosci(r.postep.zebrane, zebrane))
+    if (p?.po && p.po.id !== r.postep.ostatnia) for (const klucz of p.zmienione ?? []) ruszone.add(klucz)
+    const pozycje = r.z.pozycje.filter((poz) => ruszone.has(poz.klucz)).map((poz) => poz.nazwa)
+    setDoSprawdzenia(ruszone.size ? `Sprawdź zawartość paczki${pozycje.length ? `: ${pozycje.join(', ')}` : ' (pozycje zmieniły się w zamówieniu)'}. Liczniki pokazują potwierdzony zapis.` : p?.rodzaj === 'zmiana' ? 'Sprawdź zgłoszone braki i zawartość paczki po przerwanej operacji.' : null)
+    dodajDoSesji({ id: r.z.id, numer: r.z.numer, tryb: r.z.tryb, printId: null, stan: 'czeka', komunikat: null, czerwona: false })
+    setOkno((o) => ({
+      z: r.z.tryb === 'PRACA' ? { ...r.z, pozycje: poCofnieciuWPracy({ pozycje: o?.z.pozycje ?? [], braki: r.braki, zebrane }, r.z.pozycje).pozycje } : r.z,
+      drillId, zebrane, potwierdzone: r.postep, braki: r.braki, historia: [], uwagiOk: false, krok: 'pozycje', dialog: null, pasek: null, zapisano: null, zajety: false, ostrzezenie: o?.ostrzezenie,
+    }))
+  }
+
+  const polacz = useRef<() => Promise<void>>(async () => {})
+  polacz.current = async () => {
+    if (sprawdzamPolaczenieTeraz.current) return
+    sprawdzamPolaczenieTeraz.current = true
+    const odzyskuje = offline.current
+    if (odzyskuje) setSprawdzamPolaczenie(true)
+    try {
+      await sprawdzPolaczenie()
+      if (odzyskuje) {
+        const p = proba.current
+        const o = oknoTeraz.current
+        const drillId = p?.drillId ?? o?.drillId
+        if (drillId) przywrocSesje(await stanZapisu(drillId, { typ: 'odczytaj', ...(p?.po ? { po: p.po } : {}) }), drillId, p)
+        zapamietaj(null)
+        offline.current = false
+        setBrakPolaczenia(false)
+      }
+    } catch {
+      przerwane()
+    } finally {
+      sprawdzamPolaczenieTeraz.current = false
+      setSprawdzamPolaczenie(false)
+    }
+  }
+
+  useEffect(() => {
+    const uruchom = () => { void polacz.current() }
+    proba.current = probaZKarty()
+    if (proba.current || !navigator.onLine) przerwane()
+    uruchom()
+    const t = setInterval(uruchom, 5000)
+    window.addEventListener('online', uruchom)
+    window.addEventListener('offline', przerwane)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('online', uruchom)
+      window.removeEventListener('offline', przerwane)
+    }
+  }, [przerwane])
   useEffect(() => {
     if (!oknoOtwarte && !wNakladce) return
     const onEsc = (e: KeyboardEvent) => {
@@ -584,46 +686,68 @@ export function Stanowisko({
   }, [odliczanie, zamknijOkno])
 
   // ─── pozycje ───
+  async function zapiszIlosci(o: Okno, nastepne: Okno) {
+    const potwierdzone = o.potwierdzone ?? PUSTY_POSTEP
+    const id = kluczOperacji()
+    const wersja = potwierdzone.wersja
+    const p: ProbaZapisu = { drillId: o.drillId, rodzaj: 'ilosci', zmienione: zmienioneIlosci(potwierdzone.zebrane, nastepne.zebrane), po: { id, wersja } }
+    if (!zacznij(p)) return
+    setOkno({ ...nastepne, zajety: true })
+    try {
+      const r = await stanZapisu(o.drillId, { typ: 'zapisz', id, wersja, zebrane: nastepne.zebrane, limity: limityPakowania(nastepne.z.pozycje, nastepne.braki) })
+      if (offline.current || proba.current !== p) return
+      if (r.typ === 'otwarte' && r.postep.ostatnia === id) {
+        setOkno((x) => x?.drillId === o.drillId ? { ...nastepne, potwierdzone: r.postep, zajety: false } : x)
+      } else {
+        const odczyt = await stanZapisu(o.drillId, { typ: 'odczytaj', po: { id, wersja } })
+        przywrocSesje(odczyt, o.drillId, p)
+      }
+      zapamietaj(null)
+    } catch {
+      przerwane()
+    }
+  }
+
   function zmien(klucz: string, nowa: number) {
-    setOkno((o) => {
-      if (!o || o.krok !== 'pozycje') return o
-      const p = o.z.pozycje.find((x) => x.klucz === klucz)
-      if (!p) return o
-      const max = p.ilosc - (o.braki[klucz]?.ilosc ?? 0)
-      const v = Math.max(0, Math.min(max, nowa))
-      const przed = o.zebrane[klucz] ?? 0
-      if (v === przed) return o
-      return { ...o, zebrane: { ...o.zebrane, [klucz]: v }, historia: [...o.historia, { typ: 'ilosc', klucz, przed }], pasek: null }
-    })
+    const o = okno
+    if (!o || o.krok !== 'pozycje' || o.zajety) return
+    const p = o.z.pozycje.find((x) => x.klucz === klucz)
+    if (!p) return
+    const max = p.ilosc - (o.braki[klucz]?.ilosc ?? 0)
+    const v = Math.max(0, Math.min(max, nowa))
+    const przed = o.zebrane[klucz] ?? 0
+    if (v === przed) return
+    void zapiszIlosci(o, { ...o, zebrane: { ...o.zebrane, [klucz]: v }, historia: [...o.historia, { typ: 'ilosc', klucz, przed }], pasek: null })
   }
 
   function wszystkoWKoszyku() {
-    setOkno((o) => {
-      if (!o) return o
-      const zebrane: Record<string, number> = {}
-      let pominiete = 0
-      for (const p of o.z.pozycje) {
-        // zmienione po wydruku: „Wszystko w koszyku” ich nie odhacza, bo kartka mówi co innego niż ekran (samo ostrzeżenie)
-        if (zmienionaPoWydruku(o, p) && (o.zebrane[p.klucz] ?? 0) + (o.braki[p.klucz]?.ilosc ?? 0) < p.ilosc) {
-          if (o.zebrane[p.klucz]) zebrane[p.klucz] = o.zebrane[p.klucz]!
-          pominiete++
-          continue
-        }
-        zebrane[p.klucz] = p.ilosc - (o.braki[p.klucz]?.ilosc ?? 0)
+    const o = okno
+    if (!o || o.zajety) return
+    const zebrane: Record<string, number> = {}
+    let pominiete = 0
+    for (const p of o.z.pozycje) {
+      // zmienione po wydruku: „Wszystko w koszyku” ich nie odhacza, bo kartka mówi co innego niż ekran (samo ostrzeżenie)
+      if (zmienionaPoWydruku(o, p) && (o.zebrane[p.klucz] ?? 0) + (o.braki[p.klucz]?.ilosc ?? 0) < p.ilosc) {
+        if (o.zebrane[p.klucz]) zebrane[p.klucz] = o.zebrane[p.klucz]!
+        pominiete++
+        continue
       }
-      const tekst = pominiete
-        ? `Reszta w koszyku. Pozycje „zmienione po wydruku” (${pominiete}) sprawdź według ekranu.`
-        : 'Wszystko w koszyku. Czego nie było na półce (kratka BRAK na karcie) — „Nie ma w koszyku” przy tej pozycji.'
-      return { ...o, zebrane, historia: [...o.historia, { typ: 'wszystko', przed: o.zebrane }], pasek: { tekst, ton: pominiete ? 'blad' : 'info' } }
-    })
+      zebrane[p.klucz] = p.ilosc - (o.braki[p.klucz]?.ilosc ?? 0)
+    }
+    const tekst = pominiete
+      ? `Reszta w koszyku. Pozycje „zmienione po wydruku” (${pominiete}) sprawdź według ekranu.`
+      : 'Wszystko w koszyku. Czego nie było na półce (kratka BRAK na karcie) — „Nie ma w koszyku” przy tej pozycji.'
+    void zapiszIlosci(o, { ...o, zebrane, historia: [...o.historia, { typ: 'wszystko', przed: o.zebrane }], pasek: { tekst, ton: pominiete ? 'blad' : 'info' } })
   }
 
   async function zapiszBrakPozycji(klucz: string, ile: number) {
     const o = okno
-    if (!o) return
+    if (!o || !zacznij({ drillId: o.drillId, rodzaj: 'zmiana' })) return
     setOkno({ ...o, zajety: true })
     try {
       const r = await zapiszBrak(o.drillId, klucz, ile)
+      if (offline.current) return
+      zapamietaj(null)
       setOkno((x) => {
         if (!x) return x
         if (!r.ok) return { ...x, zajety: false, dialog: null, pasek: { tekst: r.komunikat, ton: 'blad' } }
@@ -653,17 +777,19 @@ export function Stanowisko({
         }
       })
     } catch {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: 'Brak połączenia z serwerem — nic nie zapisano.', ton: 'blad' } } : x))
+      przerwane()
     }
   }
 
   async function jednakJest(klucz: string) {
     const o = okno
     const b = o?.braki[klucz]
-    if (!o || !b) return
+    if (!o || !b || !zacznij({ drillId: o.drillId, rodzaj: 'zmiana' })) return
     setOkno({ ...o, zajety: true })
     try {
       const r = await usunBrak(o.drillId, b.fixId)
+      if (offline.current) return
+      zapamietaj(null)
       setOkno((x) => {
         if (!x) return x
         if (!r.ok) return { ...x, zajety: false, pasek: { tekst: r.komunikat, ton: 'blad' } }
@@ -679,17 +805,19 @@ export function Stanowisko({
         return { ...x, zajety: false, braki, historia: [...x.historia, { typ: 'jednak', klucz, przed: b }], pasek: null }
       })
     } catch {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: 'Brak połączenia z serwerem — nic nie zmieniono.', ton: 'blad' } } : x))
+      przerwane()
     }
   }
 
   // „Jednak jest w paczce” przy ramce „Brakuje, nie pakuj” — serwer dopisuje towar do paczki, gdy stan pozwala
   async function jednakWPaczce(orderLineId: string) {
     const o = okno
-    if (!o || o.zajety) return
+    if (!o || o.zajety || !zacznij({ drillId: o.drillId, rodzaj: 'zmiana' })) return
     setOkno({ ...o, zajety: true })
     try {
       const r = await dolozDoPaczki(o.drillId, orderLineId)
+      if (offline.current) return
+      zapamietaj(null)
       setOkno((x) => {
         if (!x) return x
         if (!r.ok) return { ...x, zajety: false, pasek: { tekst: r.komunikat, ton: 'blad' } }
@@ -699,7 +827,7 @@ export function Stanowisko({
         return { ...x, z: { ...x.z, pozycje: stan.pozycje, brakujace: r.wynik.brakujace }, zajety: false, zebrane: stan.zebrane, pasek: { tekst, ton: 'info' } }
       })
     } catch {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: 'Brak połączenia z serwerem — nic nie zmieniono.', ton: 'blad' } } : x))
+      przerwane()
     }
   }
 
@@ -709,7 +837,7 @@ export function Stanowisko({
   // i dalej na niego czeka; po przejściu do innego zamówienia pytanie się kończy, a ponownie otwarte okno ma świeży stan.
   async function towarUzupelniony() {
     const o = okno
-    if (!o || o.zajety || o.sprawdzam) return
+    if (!o || o.zajety || o.sprawdzam || offline.current) return
     const drillId = o.drillId
     const czekaTo = () => oknoTeraz.current?.drillId === drillId && !!oknoTeraz.current?.sprawdzam
     setOkno({ ...o, sprawdzam: true, towar: null })
@@ -745,11 +873,11 @@ export function Stanowisko({
 
   async function cofnij() {
     const o = okno
-    if (!o || !o.historia.length || o.zajety) return
+    if (!o || !o.historia.length || o.zajety || offline.current) return
     const a = o.historia[o.historia.length - 1]!
     const historia = o.historia.slice(0, -1)
-    if (a.typ === 'ilosc') return setOkno({ ...o, historia, zebrane: { ...o.zebrane, [a.klucz]: a.przed }, pasek: null })
-    if (a.typ === 'wszystko') return setOkno({ ...o, historia, zebrane: a.przed, pasek: null })
+    if (a.typ === 'ilosc') return zapiszIlosci(o, { ...o, historia, zebrane: { ...o.zebrane, [a.klucz]: a.przed }, pasek: null })
+    if (a.typ === 'wszystko') return zapiszIlosci(o, { ...o, historia, zebrane: a.przed, pasek: null })
     setOkno({ ...o, zajety: true })
     try {
       if (a.typ === 'brak') {
@@ -779,7 +907,7 @@ export function Stanowisko({
 
   async function wyczysc() {
     const o = okno
-    if (!o) return
+    if (!o || offline.current || proba.current) return
     setOkno({ ...o, zajety: true, dialog: null })
     try {
       // PRACA: brak jest już w zamówieniu, stanowisko go nie cofa; czyści się tylko to, co zebrane w tym oknie
@@ -790,14 +918,13 @@ export function Stanowisko({
           if (!r.ok) throw new Error(r.komunikat)
         }
       }
-      setOkno((x) => (x ? { ...x, zajety: false, zebrane: {}, braki: wPracy ? x.braki : {}, historia: [], uwagiOk: false, pasek: { tekst: 'Wyczyszczone — zbieraj od początku.', ton: 'info' } } : x))
+      await zapiszIlosci(o, { ...o, zajety: false, dialog: null, zebrane: {}, braki: wPracy ? o.braki : {}, historia: [], uwagiOk: false, pasek: { tekst: 'Wyczyszczone — zbieraj od początku.', ton: 'info' } })
     } catch (e) {
       setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: e instanceof Error && e.message ? e.message : 'Nie udało się wyczyścić.', ton: 'blad' } } : x))
     }
   }
 
-  /** Przy zamówieniach bez przycisków paczek po spakowaniu stanowisko nadaje i drukuje etykietę automatycznie. */
-  function nadajPoSpakowaniu(orderId: string, numer: string, gabaryt: Gabaryt | null, stan: StanNadania) {
+  function nadajPoSpakowaniu(drillId: string, orderId: string, numer: string, stan: StanNadania, stationId: string | null) {
     const blad = (powod: string) => ustawEtykiete(orderId, numer, 'blad', `etykieta nie wyszła: ${powod}`)
     void (async () => {
       try {
@@ -809,21 +936,23 @@ export function Stanowisko({
           else ustawEtykiete(orderId, numer, 'ok', `etykieta odbioru wysłana do druku (${w.druk.stanowisko})`)
           return
         }
-        if (stan.przesylka && stan.przesylka.stan !== 'BLAD' && stan.przesylka.stan !== 'ANULOWANA') return
-        if (stan.powod) return blad(stan.powod)
+        if (!stationId) return
+        if (!zacznij({ drillId, rodzaj: 'nadanie' })) return
         ustawEtykiete(orderId, numer, 'trwa', 'tworzę przesyłkę i etykietę…')
-        const w = await utworzPrzesylkeAkcja(orderId, gabaryt, ['wymiary_domyslne', 'waga_domyslna'], zapamietaneStanowisko(stanowiskaDruku))
+        const w = await nadajPoSpakowaniuAkcja(orderId, drillId, stationId)
+        if (offline.current) return
+        zapamietaj(null)
         // inne ostrzeżenia czekają na potwierdzenie, to nie jest błąd nadania. Blok przesyłki
         // w oknie (gdy jest otwarty) dostaje świeże teksty z odmowy, a pasek mówi, co zrobić, także gdy okna już nie ma
+        ogloszPrzeliczeniePrzesylki({ orderId, doPotwierdzenia: w.doPotwierdzenia })
         if (w.doPotwierdzenia?.length) {
-          ogloszPrzeliczeniePrzesylki({ orderId, doPotwierdzenia: w.doPotwierdzenia })
           ustawEtykiete(orderId, numer, 'blad', 'przesyłka czeka na potwierdzenie (nic nie nadano): w zamówieniu zaznacz pola w „Sprawdź przed nadaniem” i kliknij „Potwierdzam i tworzę przesyłkę”')
         }
         else if (w.blad) blad(w.blad)
-        else if (!w.druk) ustawEtykiete(orderId, numer, 'blad', `${w.info ?? 'przesyłka utworzona'} Etykieta nie poszła do druku.`)
-        else ustawEtykiete(orderId, numer, 'ok', `etykieta wysłana do druku (${w.druk.stanowisko})`)
+        else ustawEtykiete(orderId, numer, 'ok', w.info ?? 'Sprawdź stan przesyłki i wydruku.')
       } catch {
-        blad('brak połączenia z serwerem')
+        przerwane()
+        blad('utracono połączenie. Sprawdź stan przesyłki i wydruku.')
       }
     })()
   }
@@ -870,11 +999,21 @@ export function Stanowisko({
   async function zakoncz(wynik: 'SPAKOWANE' | 'NIE_SPAKOWANO', gabaryt: Gabaryt | null) {
     const o = okno
     if (!o || o.zajety) return
+    const wersja = o.potwierdzone?.wersja ?? null
+    const p: ProbaZapisu = { drillId: o.drillId, rodzaj: 'pakowanie', po: { id: kluczOperacji(), wersja } }
+    if (!zacznij(p)) return
     setOkno({ ...o, zajety: true, dialog: null })
     const g = generacja.current
     try {
-      const r = await zapiszWynik({ drillId: o.drillId, wynik, gabaryt, zebrane: o.zebrane, uwagiOdhaczone: o.uwagiOk })
+      const r = await zapiszWynik({ drillId: o.drillId, wynik, gabaryt, zebrane: o.zebrane, uwagiOdhaczone: o.uwagiOk, wersjaPostepu: wersja })
+      if (offline.current || proba.current !== p) return
+      zapamietaj(null)
       if (!r.ok) {
+        if (r.postepZmieniony) {
+          przywrocSesje(await stanZapisu(o.drillId, { typ: 'odczytaj' }), o.drillId, null)
+          setDoSprawdzenia(r.komunikat)
+          return
+        }
         const odswiez = r.odswiez
         setOkno((x) => {
           if (!x) return x
@@ -897,22 +1036,19 @@ export function Stanowisko({
       // w nakładce pasek widać tylko w widoku listy, gdzie komunikat o poprzednim zamówieniu byłby nieaktualny
       if (!wNakladce) setPasek({ tekst, ton: 'ok' })
       const nadaj = wynik === 'SPAKOWANE' && o.z.tryb !== 'CIEN'
-      const stanPrzesylki = nadaj ? await stanNadania(o.z.id).catch(() => {
-        ustawEtykiete(o.z.id, o.z.numer, 'blad', 'etykieta nie wyszła: nie udało się odczytać stanu przesyłki')
-        return null
-      }) : null
-      const wyborProfilu = stanPrzesylki && !stanPrzesylki.powod && !stanPrzesylki.nieDotyczy && !stanPrzesylki.reczna?.zeZdarzenia
-        && (!stanPrzesylki.przesylka || stanPrzesylki.przesylka.stan === 'BLAD' || stanPrzesylki.przesylka.stan === 'ANULOWANA')
-        && stanPrzesylki.gabaryty.some((p) => p.kod.startsWith('profil_'))
+      const stanPrzesylki = nadaj ? await stanNadania(o.z.id) : null
       if (g !== generacja.current) {
         // zapis się udał, ale okno już zamknięte albo zmienione: nie otwieramy go z powrotem, tylko zdejmujemy „zajęte”
         setOkno((x) => (x && x.z.id === o.z.id ? zapisane : x))
-        if (stanPrzesylki && !wyborProfilu) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt, stanPrzesylki)
         return
       }
-      if (wyborProfilu && stanPrzesylki) {
-        setOkno({ ...zapisane, stanNadania: stanPrzesylki })
+      if (stanPrzesylki && !stanPrzesylki.nieDotyczy && !stanPrzesylki.reczna?.zeZdarzenia && (stanPrzesylki.przesylka || !stanPrzesylki.powod)) {
+        const stationId = zapamietaneStanowisko(stanowiskaDruku)
+        const automatycznie = !!stationId && !!stanPrzesylki.autoStanowiska?.includes(stationId)
+          && stanPrzesylki.gabaryty.filter((p) => p.kod.startsWith('profil_')).length === 1 && !stanPrzesylki.przesylka
+        setOkno({ ...zapisane, stanNadania: stanPrzesylki, drukBlokada: automatycznie || !!stanPrzesylki.przesylka })
         setOdliczanie(null)
+        if (automatycznie) nadajPoSpakowaniu(o.drillId, o.z.id, o.z.numer, stanPrzesylki, stationId)
         return
       }
       if (poZapisie(lista, o.z.id) !== 'zapisane') {
@@ -921,14 +1057,15 @@ export function Stanowisko({
         setOkno(zapisane)
         setOdliczanie(ustawienia.powrotDoSkanu ? ustawienia.powrotPoSekundach : null)
       }
-      if (stanPrzesylki) nadajPoSpakowaniu(o.z.id, o.z.numer, gabaryt, stanPrzesylki)
+      if (stanPrzesylki?.nieDotyczy) nadajPoSpakowaniu(o.drillId, o.z.id, o.z.numer, stanPrzesylki, null)
     } catch {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: 'Brak połączenia z serwerem — wynik niezapisany, spróbuj jeszcze raz.', ton: 'blad' } } : x))
+      przerwane()
     }
   }
 
   // sesja: od razu następne zamówienie, potwierdzenie krótkim komunikatem; ostatnie = podsumowanie
   async function poZapisieWSesji(lista: PozycjaSesji[], zapisane: Okno, tekst: string) {
+    if (offline.current) return
     setOkno(zapisane)
     const g = generacja.current
     try {
@@ -944,6 +1081,35 @@ export function Stanowisko({
   const podsumowaniePoWyborze = !!okno?.stanNadania && poZapisie(sesja, okno.z.id) === 'podsumowanie'
   const spakowanych = sesja.filter((x) => x.stan === 'spakowane').length
   const zKolejki = !wNakladce && sesjaStart.length > 0
+  const potwierdzone = okno?.potwierdzone?.zebrane ?? {}
+  const ostatniaPozycja = okno?.z.pozycje.find((p) => p.klucz === okno.potwierdzone?.ostatniKlucz)
+  const informacjaSieci = brakPolaczenia || doSprawdzenia ? (
+    <div className="st-pasek blad" role="status">
+      {brakPolaczenia && (
+        <>
+          <p>Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.</p>
+          {ostatniaPozycja ? <p>Potwierdzono {ostatniaPozycja.nazwa} ({ilosc(potwierdzone[ostatniaPozycja.klucz] ?? 0, ostatniaPozycja.jednostka)}). Łącznie potwierdzonych pozycji: {Object.values(potwierdzone).filter((n) => n > 0).length}.</p> : <p>Brak potwierdzonej pozycji.</p>}
+          <button type="button" className="btn small" disabled={sprawdzamPolaczenie} onClick={() => void polacz.current()}>
+            {sprawdzamPolaczenie ? 'Sprawdzam połączenie…' : 'Sprawdź połączenie'}
+          </button>
+        </>
+      )}
+      {!brakPolaczenia && doSprawdzenia && <p>{doSprawdzenia}</p>}
+    </div>
+  ) : null
+  const stanOperacjiNadania = useCallback((etap: 'start' | 'wynik' | 'przerwane') => {
+    if (etap === 'przerwane') return przerwane()
+    if (etap === 'wynik') {
+      if (!offline.current) zapamietaj(null)
+      return
+    }
+    if (offline.current || proba.current) return false
+    const o = oknoTeraz.current
+    if (o?.drillId) zapamietaj({ drillId: o.drillId, rodzaj: 'nadanie' })
+    if (o?.krok === 'zapisane') setOkno({ ...o, drukBlokada: true })
+    return true
+  }, [przerwane, zapamietaj])
+  const drukRozwiazany = () => setOkno((o) => o ? { ...o, drukBlokada: false } : o)
 
   return (
     <div className={wNakladce ? 'st-root st-nakladka' : 'st-page'}>
@@ -981,6 +1147,7 @@ export function Stanowisko({
               <ListaSesji sesja={sesja} aktywne={null} onOtworz={otworzZSesji} onPodglad={pokazSpakowane} onUsun={usunZSesji} onPrzejmij={zapytajOPrzejecie} />
             </aside>
             <section className="st-okno-tresc">
+              {informacjaSieci}
               {pasek && (
                 <div className={`st-pasek ${pasek.ton}`} role="status" aria-live="polite">
                   <TrescPaska pasek={pasek} onPrzejmij={zapytajOPrzejecie} />
@@ -1022,12 +1189,13 @@ export function Stanowisko({
               inputMode="text"
               placeholder={`np. ${przykladKodu}`}
               aria-describedby="pasek-skanu"
-              disabled={okno !== null}
+              disabled={okno !== null || brakPolaczenia}
             />
-            <button className="btn primary st-btn-skan" type="submit" disabled={zajety || okno !== null}>
+            <button className="btn primary st-btn-skan" type="submit" disabled={zajety || okno !== null || brakPolaczenia}>
               Otwórz
             </button>
           </div>
+          {!okno && informacjaSieci}
           <div id="pasek-skanu" className={`st-pasek ${pasek?.ton ?? ''}`} role="status" aria-live="polite">
             {pasek ? <TrescPaska pasek={pasek} onPrzejmij={zapytajOPrzejecie} /> : 'Czytnik wpisuje kod sam. Pozycje potwierdzasz dotykiem; skan pustego koszyka przy otwartym zamówieniu wkłada je do koszyka, a skan innej karty albo zajętego koszyka przełącza na tamto zamówienie.'}
           </div>
@@ -1100,6 +1268,8 @@ export function Stanowisko({
               <ListaSesji sesja={sesja} aktywne={okno.z.id} onOtworz={otworzZSesji} onPodglad={pokazSpakowane} onUsun={usunZSesji} onPrzejmij={zapytajOPrzejecie} />
             </aside>
             <section className="st-okno-tresc">
+              {informacjaSieci}
+              {!brakPolaczenia && okno.krok === 'pozycje' && okno.zajety && proba.current?.rodzaj === 'ilosci' && <p className="st-muted" role="status">Potwierdzam zapis liczników.</p>}
               {przejscie && !okno.historia.length && (
                 <div className="st-pasek ok st-potw" role="status" aria-live="polite">
                   <span>{przejscie.tekst}</span>
@@ -1124,29 +1294,31 @@ export function Stanowisko({
                     onZostan={() => setOdliczanie(null)}
                     onWroc={podsumowaniePoWyborze ? () => setOkno({ ...okno, krok: 'podsumowanie' }) : zamknijOkno}
                     wrocNapis={podsumowaniePoWyborze ? 'Podsumowanie sesji' : wrocNapis}
-                    onDalej={nastepneWSesji(sesja, okno.z.id) ? () => poZapisieWSesji(sesjaTeraz.current, okno, okno.zapisano ?? '') : undefined}
+                    onDalej={!brakPolaczenia && !okno.drukBlokada && nastepneWSesji(sesja, okno.z.id) ? () => poZapisieWSesji(sesjaTeraz.current, okno, okno.zapisano ?? '') : undefined}
                   />
                   {/* po „Spakowane” przesyłka z gabarytem z pakowania i druk etykiety na tym stanowisku; konto w cieniu widzi przycisk nieaktywny z powodem */}
                   {/* akcja przesyłki zatrzymuje odliczanie powrotu do skanu, okno nie zamknie się w trakcie */}
-                  {okno.spakowane && <NadaniePrzesylki orderId={okno.z.id} poczatkowy={okno.stanNadania} gabarytZPakowania={okno.gabaryt ?? null} onStart={() => setOdliczanie(null)} podzialAdresu />}
+                  {okno.spakowane && !brakPolaczenia && <NadaniePrzesylki orderId={okno.z.id} poczatkowy={okno.stanNadania} gabarytZPakowania={okno.gabaryt ?? null} onStart={() => setOdliczanie(null)} onOperacja={stanOperacjiNadania} kontrolaDruku podzialAdresu />}
+                  {okno.spakowane && okno.z.tryb === 'PRACA' && !brakPolaczenia && <DrukPaczki key={okno.z.id} orderId={okno.z.id} onRozwiazane={drukRozwiazany} onSiec={przerwane} />}
                   {/* przyciski automatycznych akcji firmy (Ustawienia → Automatyczne akcje) */}
-                  {okno.spakowane && <PrzyciskiRegulStanowiska orderId={okno.z.id} onStart={() => setOdliczanie(null)} />}
+                  {okno.spakowane && !brakPolaczenia && <PrzyciskiRegulStanowiska orderId={okno.z.id} onStart={() => setOdliczanie(null)} />}
                 </>
               ) : okno.krok === 'gabaryt' ? (
-                <WyborGabarytu z={okno.z} zebrane={okno.zebrane} zajety={okno.zajety} onWybierz={(g) => zakoncz('SPAKOWANE', g)} onWroc={() => setOkno({ ...okno, krok: 'pozycje' })} />
+                <WyborGabarytu z={okno.z} zebrane={okno.zebrane} zajety={okno.zajety || brakPolaczenia} onWybierz={(g) => zakoncz('SPAKOWANE', g)} onWroc={() => setOkno({ ...okno, krok: 'pozycje' })} />
               ) : (
                 <>
-                  <Pozycje okno={okno} setOkno={setOkno} zmien={zmien} wszystko={wszystkoWKoszyku} jednakJest={jednakJest} jednakWPaczce={jednakWPaczce} towarUzupelniony={towarUzupelniony} />
+                  <Pozycje okno={{ ...okno, zajety: okno.zajety || brakPolaczenia }} setOkno={setOkno} zmien={zmien} wszystko={wszystkoWKoszyku} jednakJest={jednakJest} jednakWPaczce={jednakWPaczce} towarUzupelniony={towarUzupelniony} />
                   {/* 19.11.2026: podgląd spakowanego zamówienia: pod pozycjami przesyłka i ponowny druk etykiety; zablokowanego (02.12.2026) bez nadania */}
-                  {okno.podglad && !okno.zablokowane && <NadaniePrzesylki orderId={okno.z.id} gabarytZPakowania={null} podzialAdresu />}
+                  {okno.podglad && !okno.zablokowane && !brakPolaczenia && <NadaniePrzesylki orderId={okno.z.id} gabarytZPakowania={null} onOperacja={stanOperacjiNadania} kontrolaDruku podzialAdresu />}
+                  {okno.podglad && !okno.zablokowane && okno.z.tryb === 'PRACA' && !brakPolaczenia && <DrukPaczki key={okno.z.id} orderId={okno.z.id} onSiec={przerwane} />}
                 </>
               )}
             </section>
           </div>
           {okno.krok === 'pozycje' && (
-            <Stopka okno={okno} koszykWymagany={ustawienia.koszykWymagany} onWyczysc={() => setOkno({ ...okno, dialog: { etap: 'wyczysc' } })} onCofnij={cofnij} onNie={() => setOkno({ ...okno, dialog: { etap: 'nie_spakowano' } })} onTak={() => setOkno({ ...okno, zebrane: Object.fromEntries(okno.z.pozycje.map((p) => [p.klucz, p.ilosc - (okno.braki[p.klucz]?.ilosc ?? 0)])), krok: 'gabaryt', pasek: null })} />
+            <Stopka okno={{ ...okno, zajety: okno.zajety || brakPolaczenia }} koszykWymagany={ustawienia.koszykWymagany} onWyczysc={() => setOkno({ ...okno, dialog: { etap: 'wyczysc' } })} onCofnij={cofnij} onNie={() => setOkno({ ...okno, dialog: { etap: 'nie_spakowano' } })} onTak={() => zapiszIlosci(okno, { ...okno, zebrane: limityPakowania(okno.z.pozycje, okno.braki), krok: 'gabaryt', pasek: null })} />
           )}
-          {okno.dialog && <Okienko okno={okno} setOkno={setOkno} onBrak={zapiszBrakPozycji} onNie={() => zakoncz('NIE_SPAKOWANO', null)} onWyczysc={wyczysc} />}
+          {okno.dialog && !brakPolaczenia && <Okienko okno={okno} setOkno={setOkno} onBrak={zapiszBrakPozycji} onNie={() => zakoncz('NIE_SPAKOWANO', null)} onWyczysc={wyczysc} />}
         </div>
       )}
       {pytanie?.przejecie && <PytaniePrzejecia p={pytanie} zajety={przejmuje} onTak={() => void przejmij(pytanie)} onNie={() => setPytanie(null)} />}

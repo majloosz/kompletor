@@ -29,6 +29,8 @@ import { kwotaDoPola } from '@/lib/panel/kwota-szukania'
 import { filtryZSzukaniem } from '@/lib/panel/szukaj-lista'
 import { adresZ, sortZ, stronaZ } from '@/lib/panel/tabela'
 import { terminWysylki } from '@/lib/panel/termin-wysylki'
+import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
+import { SprawyDrukarek, SzczegolySprawy } from './sprawy-obiegu'
 import { daneTerminowNaZadanie } from '@/lib/panel/termin-wysylki-dane'
 import { FAKTURA_FILTR, ileFiltrow, licznikiPanelu, PRZEWOZNICY, SORT_DOMYSLNY, SORTOWANIE, STATUSY, statusyFirmyNaZadanie, stronaListy, WIDOK_DOMYSLNY, type WierszListy } from '@/lib/panel/zamowienia-lista'
 import { ostatnieAkcje } from '@/lib/zamowienia/masowo'
@@ -108,7 +110,7 @@ export default async function Zamowienia({ searchParams }: Props) {
   const ukryte = ukryteKolumny(ctx.kolumnyTabel, 'zamowienia')
   const kolumny = canKlient ? KOLUMNY : KOLUMNY.filter((k) => k.klucz !== 'klient')
   const czytajKlientow = canKlient && !(ukryte ?? []).includes('klient')
-  const [linie, alertyDane, klienci, czekaNaWplate] = await Promise.all([
+  const [linie, alertyDane, klienci, czekaNaWplate, sprawy] = await Promise.all([
     orderListLines(
       ctx.db,
       dane.wiersze.map((o) => o.id),
@@ -117,6 +119,7 @@ export default async function Zamowienia({ searchParams }: Props) {
     czytajKlientow ? klienciNaLiscie(ctx.db, dane.wiersze, { actorId: ctx.user.id }) : Promise.resolve(new Map<string, string>()),
     // „Wymaga działania” mówi, gdzie są nieopłacone, które czekają na wpłatę (prowadzi je automat)
     f.widok === 'wymaga' ? ctx.db.order.count({ where: warunekNieoplaconychCzekajacych(new Date()) }) : Promise.resolve(0),
+    f.widok === 'wymaga' ? sprawyObieguNaZadanie(ctx.db) : undefined,
   ])
   // alert prowadzący do widoku, który już jest na ekranie, nic nie dodaje
   const alerty = wybierzAlerty(alertyDane, ukryteAlertyZ(ctx.ukryteAlerty, ctx.organization.organizationId), f.widok)
@@ -205,6 +208,7 @@ export default async function Zamowienia({ searchParams }: Props) {
                 {m.tekst}
               </span>
             ))}
+            {sprawy?.get(o.id)?.sprawy.filter((s) => !s.drukarka).map((s, i) => <SzczegolySprawy key={`${s.rodzaj}-${i}`} s={s} now={now} permissions={ctx.permissions} href={href} />)}
           </>
         ),
         stan: <IkonyStanu ikony={stanZamowienia(o, dokumenty.program)} />,
@@ -257,6 +261,7 @@ export default async function Zamowienia({ searchParams }: Props) {
           </p>
         )}
 
+        {sprawy && <SprawyDrukarek zamowienia={sprawy.values()} widoczne={new Set(dane.wiersze.map((o) => o.id))} now={now} permissions={ctx.permissions} />}
         {akcje.map((a) => (
           <PostepAkcji key={a.id} id={a.id} poczatkowy={a} />
         ))}

@@ -132,6 +132,7 @@ export interface IncomingOrder {
   /** numer zamówienia w kanale (gdy inny niż externalId) i koszt wysyłki brutto; opisowe. */
   channelNumber?: string | null
   shippingCostGross?: number | null
+  dispatchDue?: string | null
   /**
    * przewoźnik wybrany przez człowieka albo integratora (zamówienie ręczne, API ogólne) zamiast dopasowania
    * `deliveryMethod` do reguł. Moduł wysyłki z pierwszej reguły firmy z tym przewoźnikiem; brak reguły = ValidationError.
@@ -765,6 +766,7 @@ async function createOrder(tx: Tx, input: IncomingOrder, now: Date, wh: string):
       deliveryMethod: input.deliveryMethod ?? null,
       channelNumber: tekstOpisu(input.channelNumber, 100),
       shippingCostGross: kwotaOpisu(input.shippingCostGross),
+      channelDispatchDue: input.dispatchDue,
       sourceLabel: tekstOpisu(input.sourceLabel, 80),
       paymentState: input.paymentState,
       paymentMethod: input.paymentMethod,
@@ -932,7 +934,7 @@ async function updateOrder(
   // anulowanie w kanale rusza też dosyłki: ich blokady przed blokadą stanów (główne → dosyłki → Stock)
   const dosylki = input.cancelled && order.status !== 'ANULOWANE' ? await zablokujDosylki(tx, order) : []
   const book = await StockBook.lock(tx, wh, [...partIds(cat, order.lines.map((l) => l.productId)), ...partIds(cat, incoming.map((l) => l.productId)), ...(await productsOfOrder(tx, order.id)), ...dosylki])
-  const base = { externalRevision: input.externalRevision ?? order.externalRevision }
+  const base = { externalRevision: input.externalRevision ?? order.externalRevision, ...(input.dispatchDue !== undefined ? { channelDispatchDue: input.dispatchDue } : {}) }
   let reserved = 0
   let short = 0
 

@@ -6,6 +6,7 @@ import { requirePermission } from '@/lib/panel/kontekst'
 import { isPickupCarrier, markCarrierArrived } from '@/lib/pakowanie/dane'
 import { CARRIER_SHORT } from '@/lib/pakowanie/harmonogram'
 import { toWarsaw } from '@/lib/rdzen/kalendarz'
+import { QUEUE_STATUSES } from '@/lib/pakowanie/kolejka'
 import { bladOknaKuriera, powodPoLudzku, type BladOknaKuriera, type DostepnoscOkna } from '@/lib/wysylka/kurier-widok'
 import { opisZlecenia, przedzialyKuriera, rozstrzygnijKuriera, zamowKuriera, type WynikOdbioruGrupy } from '@/lib/wysylka/zamowienie-kuriera'
 import { podsumowanieOdbiorow } from '@/lib/wysylka/kurier-podsumowanie'
@@ -14,6 +15,23 @@ import { podsumowanieOdbiorow } from '@/lib/wysylka/kurier-podsumowanie'
 function back(v: FormDataEntryValue | null): string {
   const s = typeof v === 'string' ? v : ''
   return /^\/pakowanie(\?[\w=&%.-]*)?$/.test(s) ? s : '/pakowanie'
+}
+
+export async function przypnijDoKolejki(form: FormData): Promise<void> {
+  const ctx = await requirePermission('pakowanie.stanowisko')
+  const id = form.get('orderId')
+  const przypnij = form.get('przypnij') === 'tak'
+  if (typeof id === 'string' && id.length > 0) {
+    await ctx.db.order.updateMany({
+      where: {
+        id,
+        status: { in: QUEUE_STATUSES.filter((s) => s !== 'SPAKOWANE') },
+        packingPinnedAt: przypnij ? null : { not: null },
+      },
+      data: { packingPinnedAt: przypnij ? new Date() : null },
+    })
+    revalidatePath('/pakowanie')
+  }
 }
 
 /** „Przyjechał <przewoźnik>”: zamyka dzisiejszy odbiór (drugie kliknięcie tego dnia nic nie zmienia). */

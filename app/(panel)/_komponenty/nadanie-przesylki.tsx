@@ -125,6 +125,8 @@ export function NadaniePrzesylki({
   poczatkowy,
   gabarytZPakowania,
   onStart,
+  onOperacja,
+  kontrolaDruku = false,
   podzialAdresu = false,
 }: {
   orderId: string
@@ -132,6 +134,8 @@ export function NadaniePrzesylki({
   gabarytZPakowania?: string | null
   /** stanowisko zatrzymuje odliczanie powrotu do skanu, gdy zaczyna się akcja przesyłki. */
   onStart?: () => void
+  onOperacja?: (etap: 'start' | 'wynik' | 'przerwane') => boolean | void
+  kontrolaDruku?: boolean
   /** stanowisko pakowania — przy nieudanej przesyłce „Podpowiedz podział adresu” (karta ma go w bloku „Przesyłka”). */
   podzialAdresu?: boolean
 }) {
@@ -140,9 +144,18 @@ export function NadaniePrzesylki({
   const [potwierdzone, setPotwierdzone] = useState<string[]>([])
   const [pending, startTransition] = useTransition()
   const start = useCallback((f: () => Promise<void>) => {
+    if (onOperacja?.('start') === false) return
     onStart?.()
-    startTransition(f)
-  }, [onStart])
+    startTransition(async () => {
+      try {
+        await f()
+        onOperacja?.('wynik')
+      } catch (e) {
+        if (!onOperacja) throw e
+        onOperacja('przerwane')
+      }
+    })
+  }, [onStart, onOperacja])
   const stanowiska = useStanowiskaDruku()
   // formularz „Popraw adres…” jest tylko na karcie zamówienia (z prawem do danych klientów, poza trybem
   // podglądu); przycisk do pola pokazujemy, gdy on naprawdę jest na stronie. Formularz bywa dorenderowany
@@ -157,7 +170,14 @@ export function NadaniePrzesylki({
     return () => obserwator.disconnect()
   }, [orderId])
 
-  const odswiez = useCallback(() => startTransition(async () => setStan(await stanNadania(orderId))), [orderId])
+  const odswiez = useCallback(() => startTransition(async () => {
+    try {
+      setStan(await stanNadania(orderId))
+    } catch (e) {
+      if (!onOperacja) throw e
+      onOperacja('przerwane')
+    }
+  }), [orderId, onOperacja])
   useEffect(() => {
     if (poczatkowy === undefined) odswiez()
   }, [poczatkowy, odswiez])
@@ -192,13 +212,15 @@ export function NadaniePrzesylki({
     const t = setInterval(() => {
       void stanNadania(orderId).then((s) => {
         if (zywy) setStan(s)
+      }).catch(() => {
+        if (zywy) onOperacja?.('przerwane')
       })
     }, ODSWIEZANIE_W_TOKU_MS)
     return () => {
       zywy = false
       clearInterval(t)
     }
-  }, [wToku, orderId])
+  }, [wToku, orderId, onOperacja])
 
   if (!stan || stan.nieDotyczy) return null
   const poleWyniku = poleDoPrzycisku(wynik?.blad, formularzJest)
@@ -474,7 +496,7 @@ export function NadaniePrzesylki({
               {p.etykieta ? 'Pobierz numer nadania' : 'Pobierz etykietę'}
             </Przycisk>
           )}
-          {p.etykieta && stanowiska?.length ? <DrukujNaStanowisku typ="etykieta" ids={[orderId]} etykieta="Drukuj etykietę ponownie" stanowiska={stanowiska} /> : null}
+          {p.etykieta && stanowiska?.length && !kontrolaDruku ? <DrukujNaStanowisku typ="etykieta" ids={[orderId]} etykieta="Drukuj etykietę ponownie" stanowiska={stanowiska} /> : null}
           {p.moznaAnulowac && (
             <form action={anuluj}>
               <PrzyciskPotwierdz

@@ -27,6 +27,7 @@ import { createAccountAdapter } from '../adaptery/konta'
 import { AdapterConfigError, deriveReference, type AdapterRegistry } from '../adaptery/rejestr'
 import { executeWrite } from '../adaptery/zapis'
 import { organizationIdOf } from '../db'
+import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '../druk/klucz-etykiety'
 import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { ETYKIETA_USUNIETA, zaszyfrujEtykiete } from '../klienci/etykieta'
 import { BladSzyfruKlienta, KOMUNIKAT_BRAK_KLUCZA } from '../klienci/szyfr'
@@ -49,10 +50,12 @@ import { enqueue } from '../worker/kolejka'
 import { adapterPrzewoznika, kluczReguly, kontoReguly, type RegulaNadania } from './adapter-przewoznika'
 import { automatyWysylki } from './automaty'
 import { createWysylamAdapter, wysylamAccount, WYSYLAM_KEY_RE } from './allegro-konto'
+import { adapterNadaniaPoPakowaniu, bramkaNadaniaPoPakowaniu, DRUK_PO_AUTOMATYCZNYM_NADANIU, zlecDrukPoAutomatycznymNadaniu } from './nadanie-po-pakowaniu'
 import { paczkaDodatkowej, STATUSY_DODATKOWEJ, walidujDodatkowa } from './dodatkowa'
 import { BladPrzesylki, powodNieDotyczy, przesylkaDoNadania } from './podglad'
 import { propozycjaPodjazduFirmy } from './podjazd'
 import { linkSledzeniaPanelu } from './link-sledzenia'
+import { moznaAnulowacPaczke, PROFIL_NADANIA } from './korekta-etykiety'
 import { poUtworzeniuEtykiety } from './po-etykiecie'
 import { zglosNumerNadania } from './zdarzenia'
 import { odciskReferencji } from './zlecenie-orlenpaczka'
@@ -60,7 +63,7 @@ import { odciskGls } from './gls'
 import { konfiguracjaZKontem } from './ustawienia-konta'
 import { problemTelefonu } from './telefon'
 import { profilePaczki } from './profile-paczki-baza'
-import { odczytajProfile, profilDlaModulu } from './profil-paczki'
+import { odczytajProfile, profilDlaModulu, type ProfilPaczki } from './profil-paczki'
 import { obiekt } from '../pomocniki/json'
 import { CARRIER_LABEL, numerDoPokazaniaPelny } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
@@ -278,6 +281,7 @@ export type WynikNadania =
 
 export interface ZlecenieNadania {
   orderId: string
+  poPakowaniu?: { drillId: string; stationId: string }
   gabaryt?: string | null
   /** Kody ostrzeżeń przesyłki, które człowiek świadomie przyjął (wartości robocze wymiarów, wagi). */
   potwierdzoneOstrzezenia?: readonly string[]
@@ -371,6 +375,13 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   const b = await bramkaNadania(db, o.id, { ...deps, registry })
   if (!b) return { wynik: 'ODMOWA', powod: 'Nie ma takiego zamówienia.' }
   if (b.powod || !b.regula) return { wynik: 'ODMOWA', powod: b.powod ?? 'Nadawanie niedostępne.' }
+  const auto = z.poPakowaniu ? { ...z.poPakowaniu, orderId: o.id, organizationId, userId: z.userId, ruleId: b.regula.id, adapterKey: b.regula.adapterKey } : null
+  let gabaryt = z.gabaryt
+  if (auto) {
+    const dopuszczenie = await bramkaNadaniaPoPakowaniu(db, auto)
+    if ('powod' in dopuszczenie) return { wynik: 'ODMOWA', powod: dopuszczenie.powod }
+    gabaryt = dopuszczenie.gabaryt
+  }
 
   let odb: Awaited<ReturnType<typeof odbiorcaPrzesylki>>
   const wersjaPrzed = await wersjaKlienta(db, o.id)
@@ -388,12 +399,14 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   if (odb.zrodlo === 'BAZA' && wersjaOdbiorcy !== wersjaPrzed) return { wynik: 'ODMOWA', powod: ZMIANA_ODBIORCY }
   let p: Awaited<ReturnType<typeof przesylkaDoNadania>>
   try {
-    p = await przesylkaDoNadania(db, o.id, z.gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient)
+    p = await przesylkaDoNadania(db, o.id, gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient)
   } catch (e) {
     if (e instanceof BladPrzesylki) return { wynik: 'ODMOWA', powod: e.message }
     throw e
   }
   if (p.wynik !== 'przygotowane') return { wynik: 'ODMOWA', powod: p.powod }
+  if (auto && o.paymentState === 'COD' && (!p.parcel.codAmount || p.parcel.codAmount <= 0))
+    return { wynik: 'ODMOWA', powod: 'Sprawdź kwotę pobrania przed nadaniem.' }
   if (p.parcel.profilPaczkiId && WYSYLAM_KEY_RE.test(b.regula.adapterKey)) {
     if (!o.channelAccountId || o.parentOrderId) return { wynik: 'ODMOWA', powod: 'Profil wymaga konta Allegro zamówienia i jednej paczki.' }
     try {
@@ -438,10 +451,17 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     const zk = await powodNadaniaZk(tx, o.id, swiezy.status)
     if (zk) return { blokadaZk: zk }
     if (p.parcel.profilPaczkiId && (swiezy.paymentMethod !== o.paymentMethod || swiezy.currency !== o.currency)) return { zmianaPlatnosci: true as const }
+    let profil: ProfilPaczki | null = null
     if (p.parcel.profilPaczkiId) {
       const rows = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`SELECT settings FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
       const aktualny = odczytajProfile(obiekt(rows[0]?.settings)['profilePaczek']).find((profil) => profil.id === p.parcel.profilPaczkiId)
       if (!aktualny || !profilDlaModulu(aktualny, b.regula!.adapterKey) || aktualny.lengthCm !== p.parcel.sideZCm || aktualny.widthCm !== p.parcel.sideYCm || aktualny.heightCm !== p.parcel.sideXCm || aktualny.weightG / 1000 !== p.parcel.weightKg) return { zmianaSposobu: true as const }
+      profil = aktualny
+    }
+    if (auto) {
+      const dopuszczenie = await bramkaNadaniaPoPakowaniu(tx, auto)
+      if ('powod' in dopuszczenie) return { blokadaZk: dopuszczenie.powod }
+      if (dopuszczenie.gabaryt !== gabaryt) return { zmianaSposobu: true as const }
     }
     // zmiana pozycji (lib/rdzen/edycja.ts, ta sama blokada przesyłki) po odczycie: kwota pobrania i zawartość są sprzed niej
     if ((await podpisPozycji(tx, o.id)) !== pozycjePrzed) return { zmianaPozycji: true as const }
@@ -461,11 +481,21 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
       const reference = deriveReference([organizationId, o.id, o.packageNo, 'przesylka', anulowane + 1])
       r = { nowa: await tx.shipment.create({ data: { orderId: o.id, packageNo: o.packageNo, reference, ...dane, createdAt: now } }) }
     }
+    if (profil || blad) {
+      await tx.orderEvent.create({ data: {
+        orderId: o.id, kind: PROFIL_NADANIA, actorId: `user:${z.userId}`,
+        data: { shipmentId: r.nowa.id, profil: profil ? { ...profil } : null },
+      } })
+    }
+    if (auto) {
+      await tx.orderEvent.create({ data: { orderId: o.id, kind: DRUK_PO_AUTOMATYCZNYM_NADANIU,
+        actorId: `user:${z.userId}`, data: { shipmentId: r.nowa.id, stationId: auto.stationId, attempt: r.nowa.attempt } } })
+    }
     // zadanie w tej samej transakcji co rezerwacja: wiersz TWORZENIE nigdy bez zadania, które go dokończy.
     // Jedna próba: ponowienie zadania po awarii w połowie zapisu mogłoby wysłać przesyłkę drugi raz (pierwsza próba
     // nie przegląda nadanych); taka przesyłka po progu zawieszenia dostaje „Sprawdź u przewoźnika”, jak dotąd.
     if (doWorkera) {
-      const zadanie: ZadanieNadania = { shipmentId: r.nowa.id, orderId: o.id, gabaryt: z.gabaryt ?? null, potwierdzone: potwierdzoneDoWorkera, teksty: tekstyDoWorkera, userId: z.userId, ponowienie: r.ponowienie === true }
+      const zadanie: ZadanieNadania = { shipmentId: r.nowa.id, orderId: o.id, gabaryt: gabaryt ?? null, potwierdzone: potwierdzoneDoWorkera, teksty: tekstyDoWorkera, userId: z.userId, ponowienie: r.ponowienie === true }
       await enqueue(tx as unknown as PrismaClient, ZADANIE_NADANIA, zadanie as unknown as Prisma.InputJsonValue, { dedupeKey: `${ZADANIE_NADANIA}:${r.nowa.id}:${r.nowa.attempt}`, maxAttempts: 1 })
     }
     return r
@@ -1018,14 +1048,15 @@ export async function pobierzEtykiete(db: Db, shipmentId: string, deps: DepsNada
     }
   }
   const format = await formatEtykiety(db, s)
+  let plik: Buffer
+  let zapisany: 'PDF' | 'ZPL'
   try {
     const l = await adapter.getLabel(s.externalRef, format)
-    const plik = Buffer.from(l.base64, 'base64')
+    plik = Buffer.from(l.base64, 'base64')
     if (!plik.length) throw new Error('pusta etykieta')
-    const zapisany: 'PDF' | 'ZPL' = format === 'ZPL' && l.contentType !== 'application/pdf' ? 'ZPL' : 'PDF'
+    zapisany = format === 'ZPL' && l.contentType !== 'application/pdf' ? 'ZPL' : 'PDF'
     const szyfr = zaszyfrujEtykiete(envDeps(deps), organizationIdOf(db), s.id, plik)
     await db.shipment.update({ where: { id: s.id }, data: { ...szyfr, labelFormat: zapisany, labelFetchedAt: teraz(deps), labelError: null } })
-    return { blad: null }
   } catch (e) {
     const tresc = e instanceof Error ? e.message : String(e)
     // DPD pobiera etykietę tą samą drogą co zapis, więc wyłączony zapis blokuje też etykietę
@@ -1033,6 +1064,10 @@ export async function pobierzEtykiete(db: Db, shipmentId: string, deps: DepsNada
     await db.shipment.update({ where: { id: s.id }, data: { labelError: m } })
     return { blad: m }
   }
+  if (s.extraNo === 0 && adapterNadaniaPoPakowaniu(s.adapterKey)) {
+    await zlecDrukPoAutomatycznymNadaniu(db, s, zapisany, plik, teraz(deps))
+  }
+  return { blad: null }
 }
 
 // ─── Rozstrzygnięcie przesyłki niejednoznacznej ──────────────────────────────
@@ -1330,7 +1365,7 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
   if (s.state !== 'UTWORZONA' || !s.externalRef) return { wynik: 'ODMOWA', komunikat: 'Anuluje się tylko utworzoną przesyłkę.' }
   const ord = await db.order.findUnique({ where: { id: s.orderId }, select: { status: true, channel: true, channelAccountId: true } })
   if (s.extraNo === 0 && ord && (ord.status === 'WYSLANE' || ord.status === 'ODEBRANE')) return { wynik: 'ODMOWA', komunikat: 'Paczka jest już wysłana: anulowanie tylko w panelu przewoźnika.' }
-  if (s.extraNo === 0 && ord?.status === 'SPAKOWANE' && await db.fakturowniaDokument.count({ where: { shipmentId } }))
+  if (s.extraNo === 0 && await db.fakturowniaDokument.count({ where: { shipmentId } }))
     return { wynik: 'ODMOWA', komunikat: 'Przesyłka jest powiązana z dokumentem Fakturowni. Najpierw rozlicz sprzedaż lub anulowanie zamówienia.' }
   // ta sama bramka trybu co przy nadaniu; konto przełączone z powrotem na cień nie wysyła nic do przewoźnika
   const odmowaTrybu = await bramkaTrybu(db, ord, deps, 'anulowanie')
@@ -1355,6 +1390,17 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
     await advisoryLock(tx, kluczBlokadyPrzesylki(s.orderId))
     const u = await tx.shipment.updateMany({ where: { id: s.id, state: 'UTWORZONA' }, data: { state: 'ANULOWANA', lastError: 'Anulowana u przewoźnika.' } })
     if (!u.count) return false
+    const kluczeDruku: Prisma.PrintJobWhereInput[] = [
+      { idempotencyKey: kluczAutomatycznejEtykiety(s.id) },
+      { idempotencyKey: { startsWith: prefiksRecznejEtykiety(s.id) } },
+    ]
+    await tx.printJob.updateMany({
+      where: {
+        type: 'etykieta', orderIds: { has: s.orderId }, status: { in: ['PRZYGOTOWANIE', 'OCZEKUJE'] },
+        OR: [...kluczeDruku, { fallbackOf: { is: { OR: kluczeDruku } } }],
+      },
+      data: { status: 'WYGASLO', expiresAt: teraz(deps), resultMessage: 'Przewoźnik potwierdził anulowanie etykiety.' },
+    })
     // numer anulowanej przesyłki nie idzie już do kanału (oczekujący zapis zamknięty bez alertu),
     // a numer nadania zamówienia (ostatnie zdarzenie z polem `nadanie`, lib/api/zamowienia.ts) jest czyszczony pustym
     // `nadanie`; stary numer zostaje w historii jako `anulowaneNadanie`. Wiersz WYSYLANIE (worker właśnie wysyła) zostaje.
@@ -1438,7 +1484,7 @@ export interface WidokPrzesylki {
 
 /** Ostatnia przesyłka paczki (aktywna albo ostatnia nieudana) do wyświetlenia; bez danych klienta. */
 export async function widokPrzesylki(db: Db, orderId: string, now = new Date(), registry: AdapterRegistry = defaultRegistry()): Promise<WidokPrzesylki | null> {
-  const o = await db.order.findUnique({ where: { id: orderId }, select: { packageNo: true } })
+  const o = await db.order.findUnique({ where: { id: orderId }, select: { packageNo: true, status: true, fakturowniaDokument: { select: { shipmentId: true } } } })
   if (!o) return null
   const s = (await aktywnaPaczki(db, orderId, o.packageNo)) ?? (await db.shipment.findFirst({ where: { orderId, packageNo: o.packageNo, extraNo: 0, state: 'BLAD' }, orderBy: { updatedAt: 'desc' } }))
   if (!s) return null
@@ -1456,7 +1502,7 @@ export async function widokPrzesylki(db: Db, orderId: string, now = new Date(), 
     etykietaBlad: s.labelError,
     blad: s.lastError,
     uwaga: typeof uwaga === 'string' && uwaga ? uwaga : null,
-    moznaAnulowac: s.state === 'UTWORZONA' && !!s.externalRef && przewoznikAnuluje(s.adapterKey, registry),
+    moznaAnulowac: moznaAnulowacPaczke(s, o) && przewoznikAnuluje(s.adapterKey, registry),
     doSprawdzenia: s.state === 'NIEJEDNOZNACZNA' || zawieszonaPrzesylka(s, now, registry),
     wToku: s.state === 'TWORZENIE' && !zawieszonaPrzesylka(s, now, registry),
     referencja: s.reference,

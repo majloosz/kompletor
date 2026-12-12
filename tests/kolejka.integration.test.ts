@@ -6,6 +6,7 @@ import { PACKSHOT_JOB } from '@/lib/produkty/packshot'
 import { ZDJECIA_Z_OFERTY_JOB } from '@/lib/produkty/zdjecia'
 import { FEED_JOB } from '@/lib/produkty/zdjecia-feed'
 import { OFERTY_MASOWO_JOB } from '@/lib/oferty/masowo'
+import { PUBLIKACJA_MASOWA_JOB } from '@/lib/oferty/publikacja-masowa'
 import { PRZEPROWADZKA_JOB } from '@/lib/przeprowadzka/z-panelu'
 import { ZADANIE_NADANIA } from '@/lib/wysylka/nadanie'
 import {
@@ -103,7 +104,7 @@ describe('kolejka zadań workera', () => {
     const minus = (ms: number) => new Date(Date.now() - ms)
 
     it('lista rodzajów tła zgadza się ze stałymi modułów zdjęć', () => {
-      expect([...RODZAJE_TLA].sort()).toEqual([FEED_JOB, PACKSHOT_JOB, ZDJECIA_Z_OFERTY_JOB, OFERTY_MASOWO_JOB].sort())
+      expect([...RODZAJE_TLA].sort()).toEqual([FEED_JOB, PACKSHOT_JOB, ZDJECIA_Z_OFERTY_JOB, OFERTY_MASOWO_JOB, PUBLIKACJA_MASOWA_JOB].sort())
     })
 
     it('dojrzałe zdjęcia z wcześniejszym runAfter, faktura dodana później → najpierw faktura, potem WZ i mail, dopiero potem zdjęcia', async () => {

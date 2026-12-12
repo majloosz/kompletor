@@ -5,9 +5,6 @@ import { moveOrder } from '@/lib/rdzen/przejscia'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { API, AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegroZapis, UA } from './allegro-zapis-atrapa'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { defaultRegistry } from '@/lib/adaptery/domyslne'
-import { dokumentyZFormularza, programyDoWyboru, zapiszDokumentySprzedazy } from '@/lib/dokumenty/zapis'
-import { fakturowniaZFormularza } from '@/lib/fakturownia/zapis'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
 import { rozpakujPdf } from '@/lib/klienci/pdf-fakturowni'
 import { PUSTY_REKORD } from '@/lib/klienci/rekord'
@@ -17,7 +14,7 @@ import { anulujPrzesylke } from '@/lib/wysylka/nadanie'
 import { sprawdzZmianeProgramuFakturowni } from '@/lib/fakturownia/zapis'
 import { cancelOrder, ingestOrder } from '@/lib/rdzen/zamowienia'
 import { ORG_A, testDb, truncateAll } from './db'
-import { AtrapaFakturowni } from './fakturownia-atrapa'
+import { AtrapaSprzedazy, skonfigurujObiegFakturowni } from './fakturownia-obieg-atrapa'
 import { ACC, order, product, seedBase, stockOf } from './rdzen-fixtures'
 
 const db = testDb()
@@ -25,68 +22,12 @@ const env = { APP_ENCRYPTION_KEY: 'aa'.repeat(32), CUSTOMER_DATA_KEYS: '1:' + 'b
 const now = new Date('2026-10-15T10:00:00Z')
 afterAll(() => db.$disconnect())
 
-class Sklep extends AtrapaFakturowni {
-  brakPdf = false
-  ksef = false
-  akceptacja = false
-  dokumentyAllegro: unknown[] = []
-  linki: unknown[] = []
-  wysylki = 0
-  utrataWz = false
-  override async fetch(url: string, init?: RequestInit) {
-    const { pathname, searchParams } = new URL(url)
-    if (new URL(url).origin === API) {
-      if (pathname.endsWith('/invoices')) return Response.json({ links: this.linki, invoices: this.dokumentyAllegro.map(invoiceNumber => ({
-        invoiceNumber, id: 'fv', file: { uploadedAt: now.toISOString(), securityVerification: { status: this.akceptacja ? 'ACCEPTED' : 'WAITING' } },
-      })) })
-      this.wysylki++
-      if (pathname.endsWith('/files')) {
-        const form = init?.body as FormData
-        const pdf = await (form.get('file') as Blob).text()
-        if (!pdf.startsWith('%PDF-')) throw new Error('Zły PDF')
-        this.dokumentyAllegro.push(form.get('invoiceNumber'))
-        return Response.json({ id: 'fv' }, { status: 201 })
-      }
-      if (pathname.endsWith('/links')) {
-        this.linki.push({ id: 'pa', ...JSON.parse(String(init?.body)) })
-        throw new Error('Utrata odpowiedzi po zapisaniu linku')
-      }
-      throw new Error('Nieoczekiwany zasób Allegro')
-    }
-    if (this.brakPdf && pathname.endsWith('.pdf')) return new Response(null, { status: 503 })
-    if (pathname === '/products/101.json') return Response.json(this.towary[0])
-    if (pathname === '/clients.json') return Response.json([])
-    if (searchParams.has('fields[invoice]')) return Response.json(this.ksef ? { gov_status: 'ok', gov_id: 'test' } : { gov_status: 'pending' })
-    const res = await super.fetch(url, init)
-    const f = this.faktury[0]
-    if (f && init?.method === 'POST' && pathname === '/invoices.json') {
-      const positions = f.positions as { total_price_gross: string }[]
-      const brutto = positions.reduce((suma, p) => suma + Number(p.total_price_gross), 0)
-      Object.assign(f, { price_gross: brutto.toFixed(2), client_id: 35, token: 'testowy' })
-    }
-    if (f && init?.method === 'POST' && pathname === '/warehouse_documents.json') {
-      f.warehouse_document_id = this.dokumenty[0]?.id
-      if (this.utrataWz) return new Response(null, { status: 500 })
-    }
-    return res
-  }
-}
-
 beforeEach(async () => {
   await truncateAll(db)
   await seedBase(db)
   await db.warehouse.updateMany({ data: { stockSource: 'KOMPLETOR', wfirmaWarehouseId: null } })
   await db.channelConfig.updateMany({ where: ACC.WOO_SD, data: { statusMode: 'PRACA' } })
-  const form = new FormData()
-  for (const [k,v] of Object.entries({
-    program: 'fakturownia.v1', wystawiajPrzy: 'SPAKOWANE', rodzaj: 'faktura', fakturyWlaczonePole: 'tak', fakturowniaPole: 'tak',
-    'fakturownia.magazynId': '30115', 'fakturownia.dzialId': '7', 'fakturownia.subdomena': 'sklep-testowy', 'fakturownia.token': 'test',
-    'fakturownia.rezerwacje': 'tak', 'fakturownia.obiegZk': 'tak', 'fakturownia.tryb': 'zapis',
-    'fakturownia.paragonVat8Sku': 'BOMBKA-1',
-    'fakturownia.wysylkaProduktId': '201', wysylkaStawka: '5',
-  })) form.set(k, v)
-  await zapiszDokumentySprzedazy(db, { zrodlo: null, dokumenty: dokumentyZFormularza(form) }, 'test', programyDoWyboru(defaultRegistry().list()),
-    { env, now, fakturownia: fakturowniaZFormularza(form)! })
+  await skonfigurujObiegFakturowni(db, env, now)
 })
 
 async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, wariant?: 'cod' | 'eur') {
@@ -101,7 +42,7 @@ async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, war
       [S.access]: pair.access, [S.refresh]: pair.refresh, [S.expiresAt]: new Date(Date.now() + 3600000).toISOString(),
     }, env)
   }
-  const api = new Sklep()
+  const api = new AtrapaSprzedazy()
   api.towary = [
     { id: 101, name: 'Bombka z karty', code: 'BOMBKA-1', tax: 23 },
     { id: 201, name: 'Opłata za dostawę kurierską', service: true, package: false, tax: 23 },
@@ -257,7 +198,7 @@ describe('Allegro, od etykiety do potwierdzenia dokumentu', () => {
     const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'test', secrets: { env, envFallback: false }, fetch: async () => { throw new Error('brak połączenia') } })
     expect(Buffer.from(pdf.bytes).toString()).toContain('%PDF-')
     expect(api.dokumentyAllegro).toEqual([pdf.numer])
-    api.akceptacja = true
+    api.weryfikacjaPdf = 'ACCEPTED'
     expect((await wykonaj()).bledy).toEqual([])
     expect(await status()).toBe('WYSLANE')
     expect(api.wysylki).toBe(1)

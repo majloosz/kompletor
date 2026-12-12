@@ -21,6 +21,7 @@ Zacznij od [Pierwszych kroków](pierwsze-kroki.md) i listy tego, czego system je
 | [IdoSell](integracje/idosell.md) | Podłączenie sklepu IdoSell kluczem Admin API: zamówienia, produkty z rozmiarami i stany, zapis stanów i statusów za wyłącznikiem. |
 | [Base Courier: InPost i DPD](integracje/basecourier.md) | Przesyłki InPost (A/B/C) i DPD przez Base Courier: tworzenie, etykieta PDF, pobranie, anulowanie, za wyłącznikiem. |
 | [InPost bezpośrednio](integracje/inpost.md) | Przesyłki InPost (ShipX) na podgląd: paczkomat i kurier, bez nadawania. |
+| [Korekta gabarytu i wymiana etykiety](integracje/korekta-etykiety.md) | Zgłoszenie przy przesyłce, warunki anulowania w ShipX i Wysyłam z Allegro oraz sprawdzenie nowej etykiety. |
 | [DPD bezpośrednio](integracje/dpd.md) | Przesyłki DPD (DPDServices) na podgląd: kurier, punkt, salon Empik, bez nadawania. |
 | [Przesyłki za granicę](integracje/zagranica.md) | Który moduł wysyłki nadaje za granicę (DPD bezpośrednio: Unia pod adres), co Kompletor sprawdza przed nadaniem i jak zapisać paczkę nadaną poza Kompletorem. |
 | [Orlen Paczka bezpośrednio](integracje/orlenpaczka.md) | Paczki do punktów i automatów Orlen Paczki: rozmiar S/M/L, etykieta, anulowanie, nadawanie za wyłącznikiem, bez pobrania. |

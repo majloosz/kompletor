@@ -35,7 +35,7 @@ Kategorię Allegro Kompletor dobiera sam: najpierw z mapy kategorii firmy (słow
 - **„Zmień kategorię”**: lista kategorii zaproponowanych przez Allegro. Po wyborze podgląd liczy parametry nowej kategorii. Pozycja „Dobierz automatycznie” wraca do kategorii dobranej przez Kompletor.
 - **„Uzupełnij parametry”**: pola dla wymaganych parametrów bez wartości, z podpowiedziami ze słownika Allegro. Wpisz wartości i kliknij **„Zastosuj w podglądzie”**. **„Wyczyść ręczny wybór”** usuwa wpisane wartości i wybraną kategorię.
 
-Ręczny wybór działa tylko na otwartym ekranie: „Wystaw” wysyła ofertę z tym, co widzisz w podglądzie, ale po zamknięciu strony wybór znika i nie zapisuje się przy produkcie. Na stałe uzupełniasz dane na karcie produktu (np. cecha „Kraj pochodzenia” albo marka) i w mapie kategorii firmy. Empik i sklep biorą kategorię z katalogu kanału i z karty produktu, więc tam tej listy nie ma.
+Kliknij **„Zapisz kategorię i parametry”**, żeby Kompletor użył tych wartości przy następnym podglądzie i przygotowaniu partii. Zapis dotyczy produktu i wybranego konta Allegro. Po zmianie kategorii uzupełnij parametry nowej kategorii. Empik i sklep biorą kategorię z katalogu kanału i karty produktu.
 
 ## Wiele produktów naraz: „Przygotuj oferty”
 
@@ -45,7 +45,17 @@ Ręczny wybór działa tylko na otwartym ekranie: „Wystaw” wysyła ofertę z
 
 Raport **„Przygotowane oferty”** pokazuje dla każdego kanału, ile produktów jest gotowych do wystawienia, ile ma problemy, a ile nie udało się sprawdzić, oraz 10 najczęstszych problemów. Niżej jest tabela „Produkty do poprawy” z nazwą konta, listą problemów i linkiem do „Publikacji” produktu. Liczby dotyczą par produkt i konto: produkt sprawdzony na trzech kontach liczy się trzy razy.
 
-Raport niczego nie wystawia i niczego nie zmienia w produktach. Oferty wystawiasz pojedynczo, z „Publikacji” każdego produktu. Lista ostatnich 20 sprawdzeń: **Produkty** → **„Przygotowane oferty”**.
+W tabeli **„Oferty Allegro do publikacji”** sprawdź konto, tytuł, kategorię, parametry, cenę i stan. Zaznacz pozycje, które mają się pojawić w Allegro. Kliknij **„Opublikuj zaznaczone”** i potwierdź. Po zmianie danych produktu lub ustawień od czasu podglądu przygotuj aktualny raport. W Empiku i WooCommerce nadal wystawiasz z karty produktu.
+
+Raport pokazuje wynik każdej zatwierdzonej pozycji i numer oferty po potwierdzeniu. Jeżeli Allegro przetwarza publikację lub odpowiedź zaginęła, kliknij **„Sprawdź wynik ponownie”**. Kompletor sprawdzi to samo konto i sygnaturę SKU. Przy kilku ofertach z tym samym SKU albo innej treści ustal wynik w Allegro. Lista ostatnich sprawdzeń jest w **Produkty** → **„Przygotowane oferty”**.
+
+## Aktualizacja wystawionej oferty Allegro
+
+1. Zmień tytuł lub opis na karcie produktu i otwórz zakładkę **„Publikacja”**.
+2. W kaflu właściwego konta wybierz numer powiązanej oferty i kliknij **„Pokaż różnice”**. Porównaj aktualny tytuł i opis w Allegro z treścią z karty produktu.
+3. Kliknij **„Zapisz zmiany”** i potwierdź. Jeżeli Allegro przetwarza zapis, użyj **„Sprawdź wynik zmiany”**. Po utracie odpowiedzi ponownie pobierz różnice i sprawdź, czy zmiany dotarły.
+
+Edycja wysyła wyłącznie pokazane różnice w tytule i opisie. Przyjęcie i wynik operacji Kompletor odczytuje z API Allegro. [Dokumentacja zarządzania ofertami Allegro](https://developer.allegro.pl/tutorials/jak-zarzadzac-ofertami-7GzB2L37ase).
 
 ## Czego wymaga Allegro
 
@@ -97,11 +107,8 @@ Wyłączenie („Wyłącz wystawianie”) zostawia na karcie produktu tylko podg
 
 ## Czego te ekrany nie robią
 
-- Nie wystawiają niczego same: ani przy dodaniu produktu, ani po „Przygotuj oferty”. Oferta powstaje tylko po „Wystaw” i potwierdzeniu.
-- Nie wystawiają wielu ofert jednym kliknięciem: masowo tylko sprawdzasz gotowość.
-- Nie zmieniają ofert już wystawionych (cena, opis, zdjęcia) i ich nie kończą. Stan wystawionej oferty wysyła dalej zwykła wysyłka stanów.
+- Każde wystawienie lub publikacja partii wymaga potwierdzenia. Cena, zdjęcia i zakończenie wystawionej oferty podlegają osobnej obsłudze w Allegro. Stan wystawionej oferty przekazuje automatyczna wysyłka stanów.
 - Nie wysyłają do kanałów zdjęć wgranych z dysku, tylko zdjęcia z adresem w sieci.
-- Nie zapamiętują ręcznie wybranej kategorii i parametrów przy produkcie.
 - Nie pokazują statusu wniosku o nowy produkt w Empiku: sprawdzasz go w panelu Empiku.
 
 Co z tego jeszcze nie jest sprawdzone na prawdziwych kontach: [Co jeszcze nie działa](co-jeszcze-nie-dziala.md).

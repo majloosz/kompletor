@@ -468,6 +468,7 @@ describe('etykieta, numer, anulowanie', () => {
 
   it('anulowanie: jedna komenda także przy powtórce; nieistniejąca przesyłka = TRWALY', async () => {
     const fake = fakeNow()
+    fake.carrierForNew = 'INPOST'
     const a = make(fake)
     const out = await a.createShipment(req(), REF)
     if (out.kind !== 'OK' || !out.externalRef) throw new Error('brak przesyłki')
@@ -477,6 +478,27 @@ describe('etykieta, numer, anulowanie', () => {
     expect(fake.cancelled).toEqual([out.externalRef])
     expect((await a.cancelShipment('00000000-0000-4000-9000-00000000ffff', 'anul-2')).kind).toBe('TRWALY')
     expect((await make(fake, {}).cancelShipment(out.externalRef, 'anul-3')).kind).toBe('TRWALY')
+  })
+
+  it('zachowuje starą etykietę przy komendzie SUCCESS bez potwierdzenia anulowania', async () => {
+    const fake = fakeNow()
+    fake.carrierForNew = 'INPOST'
+    fake.cancelWithoutConfirmation = true
+    const a = make(fake)
+    const out = await a.createShipment(req(), REF)
+    if (out.kind !== 'OK' || !out.externalRef) throw new Error('brak przesyłki')
+    for (let i = 0; i < 2; i++) expect((await a.cancelShipment(out.externalRef, 'anul-1')).kind).toBe('PRZEJSCIOWY')
+    expect(fake.cancelCommands.size).toBe(1)
+    expect(fake.cancelled).toHaveLength(0)
+  })
+
+  it('odmawia anulowania usługi z carrierId ALLEGRO bez wysyłania komendy', async () => {
+    const fake = fakeNow()
+    const a = make(fake)
+    const out = await a.createShipment(req(), REF)
+    if (out.kind !== 'OK' || !out.externalRef) throw new Error('brak przesyłki')
+    expect((await a.cancelShipment(out.externalRef, 'anul-1')).kind).toBe('TRWALY')
+    expect(fake.cancelCommands.size).toBe(0)
   })
 })
 

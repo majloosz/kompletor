@@ -5,7 +5,8 @@
 // pola ukryte w kolejności listy. Nowa grupa dostaje odnośnik `nowa-N`, żeby status mógł ją wskazać przed zapisem.
 // Statusu z zamówieniami nie da się usunąć (tylko ukryć); każdy etap musi mieć widoczny status (sprawdza też serwer).
 import { useActionState, useEffect, useRef, useState } from 'react'
-import type { Carrier, OrderStatus } from '@prisma/client'
+import { ukladStatusow, type S, type G } from '@/lib/panel/uklad-statusow'
+import type { OrderStatus } from '@prisma/client'
 import { Karta, Modal, PasekZapisu, Przycisk, PustyStan, StatusFirmy, ToastPoAkcji } from '@/app/ui'
 import { CARRIER_LABEL } from '@/lib/panel/format'
 import { brakujaceBazowe, isKolorStatusu, KOLORY_STATUSOW, PRZEWOZNICY_WSZYSCY, STATUS_ZAMOWIENIA, STATUSY_RDZENIA, type GrupaStatusowT, type KolorStatusu } from '@/lib/panel/statusy'
@@ -14,26 +15,6 @@ import { zapiszStatusyAkcja, type StanStatusow } from './akcje'
 
 /** Pola, pod którymi formularz pokazuje błąd (nazwy statusów i grup); reszta błędów idzie w toaście. */
 const POLE_Z_BLEDEM_POD_SPODEM = /^(status|grupa)-\d+-nazwa$/
-
-interface S {
-  klucz: string // React key
-  key: string
-  name: string
-  customerName: string
-  color: string
-  group: string // klucz grupy, odnośnik nowej albo ''
-  baseStatus: OrderStatus
-  carriers: Carrier[]
-  active: boolean
-  zamowienia: number
-}
-interface G {
-  klucz: string
-  key: string
-  ref: string
-  name: string
-  collapsed: boolean
-}
 
 let licznik = 0
 const doS = (s: StatusUstawienia): S => ({ klucz: s.key, key: s.key, name: s.name, customerName: s.customerName ?? '', color: s.color, group: s.groupKey ?? '', baseStatus: s.baseStatus, carriers: [...s.carriers], active: s.active, zamowienia: s.zamowienia })
@@ -132,6 +113,22 @@ export function FormularzStatusow({ statusy, grupy }: { statusy: StatusUstawieni
         tytul="Statusy"
         opis="Kolejność = kolejność w menu „Zamówienia” po lewej (w obrębie grupy). Zamówienie dostaje pierwszy widoczny status swojego etapu, a gdy status jest dla wybranych przewoźników, to ten dla przewoźnika zamówienia."
       >
+        <div>
+          <Przycisk
+            rozmiar="sm"
+            disabled={trwa || zmiany}
+            onClick={() => {
+              const uklad = ukladStatusow(s, g)
+              setS(uklad.statusy)
+              setG(uklad.grupy)
+            }}
+          >
+            Wczytaj układ z kurierami i ZK
+          </Przycisk>
+          <p className="muted">
+            Sprawdź układ przed zapisaniem. DPD i InPost są przypisywane według przewoźnika. One, DHL oraz statusy ZK, dokumentów i błędów wybierasz ręcznie.
+          </p>
+        </div>
         {brak.length > 0 && (
           <p className="ui-blad" role="alert">
             Każdy etap musi mieć widoczny status. Brakuje: {brak.map((b) => STATUS_ZAMOWIENIA[b].etykieta).join(', ')}.

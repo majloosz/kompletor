@@ -104,6 +104,7 @@ export function toIncoming(acc: Pick<ChannelAccountSettings, 'channel' | 'channe
     wantInvoiceNip: o.wantInvoiceNip,
     channelNumber: o.number ?? null,
     shippingCostGross: o.shippingCostGross ?? null,
+    ...(o.dispatchDue !== undefined ? { dispatchDue: o.dispatchDue } : {}),
     lines: o.lines.map((l) => ({ externalLineId: l.externalLineId, offerExternalId: l.offerExternalId, qty: l.qty, unitPriceGross: l.unitPriceGross, vatRate: l.vatRate, name: l.name ?? null, sku: l.sku ?? null, ean: l.ean ?? null, ...(l.options !== undefined ? { options: l.options?.length ? l.options.map((o) => ({ name: o.name, value: o.value })) : null } : {}) })),
   }
 }
@@ -137,6 +138,16 @@ export async function handleChannelOrder(db: PrismaClient, acc: ChannelAccountSe
     // samonaprawa waluty (zamówienie przyjęte w oknie wydania starym kodem jako PLN): tylko kopie w walucie obcej,
     // więc zamówienia w PLN nie dokładają zapytania. Wynik dalej „bez zmian” — treść zamówienia się nie zmieniła.
     if (obcaWaluta(snap.currency)) await uzgodnijWaluteZKopia(db, { channel: acc.channel, channelAccountId: acc.channelAccountId, externalId: order.externalId }, snap.currency, `system:poll:${acc.channel}:${acc.channelAccountId}`)
+    if (snap.orderId && order.dispatchDue !== undefined) {
+      await db.order.updateMany({
+        where: {
+          id: snap.orderId,
+          externalRevision: order.revision,
+          OR: [{ channelDispatchDue: { not: order.dispatchDue } }, ...(order.dispatchDue !== null ? [{ channelDispatchDue: null }] : [])],
+        },
+        data: { channelDispatchDue: order.dispatchDue },
+      })
+    }
     return 'BEZ_ZMIAN'
   }
   const fields = {

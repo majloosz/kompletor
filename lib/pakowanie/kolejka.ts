@@ -2,8 +2,10 @@
 // („od rana najpierw DPD, potem InPost”). Po „Przyjechał <przewoźnik>” zamówienia spakowane przed kliknięciem
 // pojechały z kurierem (znikają z kolejki), a spakowane później liczą się do następnego odbioru.
 // Czyste funkcje — testy w pakowanie.test.ts; dane z bazy składa lib/pakowanie/dane.ts.
-import type { Carrier, OrderStatus } from '@prisma/client'
-import { CARRIER_SHORT, lastArrival, minutesUntil, nextPickup, type NextPickup, type PickupArrivalT, type PickupScheduleT } from './harmonogram'
+import type { Carrier, Channel, OrderStatus, PaymentState } from '@prisma/client'
+import { bezTerminuWCieniu, czekaNaWysylke, planowanyDzien, type CienTerminow } from '../panel/termin-wysylki'
+import { addDays, fromWarsaw, toWarsaw } from '../rdzen/kalendarz'
+import { CARRIER_SHORT, lastArrival, lastPickupBy, minutesUntil, nextPickup, type NextPickup, type PickupArrivalT, type PickupScheduleT } from './harmonogram'
 import type { OrderZone } from './strefy'
 
 /** Statusy „do spakowania” (przed wysyłką). */
@@ -17,6 +19,64 @@ export interface QueueOrder {
   packedAt: Date | null
   createdAtChannel: Date
   zone: OrderZone
+}
+
+export interface ZamowienieZTerminem {
+  carrier: Carrier | null
+  status: OrderStatus
+  paymentState: PaymentState
+  createdAtChannel: Date
+  channel: Channel
+  channelAccountId: string
+  blOrderId: number | null
+  channelDispatchDue: string | null
+}
+
+export interface TerminKolejki {
+  allegro: string | null
+  odbior: Date | null
+  ostrzezenie: string | null
+  pilneOd: Date
+  sortAt: number
+}
+
+export function terminKolejki(o: ZamowienieZTerminem, schedules: readonly PickupScheduleT[], arrivals: readonly PickupArrivalT[], now: Date, cien?: CienTerminow): TerminKolejki | null {
+  if (!czekaNaWysylke(o) || bezTerminuWCieniu(o, cien) || o.carrier === 'OSOBISTY' || o.carrier === 'BEZ_WYSYLKI') return null
+  const sch = schedules.find((s) => s.active && s.carrier === o.carrier)
+  const allegro = o.channel === 'ALLEGRO' ? o.channelDispatchDue : null
+  if (allegro) {
+    const due = new Date(allegro.length === 10 ? fromWarsaw(addDays(allegro, 1), 0).getTime() - 1 : Date.parse(allegro))
+    const odbior = sch ? lastPickupBy(sch, arrivals, now, due) : null
+    const ostrzezenie = now > due ? 'Minął termin nadania Allegro' : sch ? odbior ? null : 'Brak dostępnego odbioru przed terminem Allegro' : 'Brak harmonogramu odbiorów'
+    const sortAt = (odbior ?? due).getTime()
+    const plan = sch && !odbior ? lastPickupBy(sch, [], o.createdAtChannel, due) : null
+    const zamkniecie = plan && arrivals.find((a) => a.carrier === sch?.carrier && a.pickupDay === toWarsaw(plan).day)?.arrivedAt
+    const pilneOd = sch && !odbior
+      ? new Date(Math.min(plan?.getTime() ?? o.createdAtChannel.getTime(), zamkniecie?.getTime() ?? Infinity))
+      : new Date(sortAt - 60 * 60_000)
+    return { allegro, odbior, ostrzezenie, pilneOd, sortAt }
+  }
+  if (!sch) return null
+  const dzien = planowanyDzien(sch, o.createdAtChannel)
+  if (!dzien) return null
+  const odbior = fromWarsaw(dzien, sch.pickupMinute * 60_000)
+  const przyjazd = arrivals.find((a) => a.carrier === sch.carrier && a.pickupDay === dzien)
+  const sortAt = odbior.getTime()
+  return {
+    allegro: null,
+    odbior,
+    ostrzezenie: przyjazd ? 'Planowany odbiór już się odbył' : odbior < now ? 'Minęła planowana godzina odbioru' : null,
+    pilneOd: new Date(Math.min(sortAt - 60 * 60_000, przyjazd?.arrivedAt.getTime() ?? Infinity)),
+    sortAt,
+  }
+}
+
+export function porownajPilnosc(a: QueueOrder & { pinnedAt: Date | null; termin: TerminKolejki | null }, b: typeof a): number {
+  return (b.pinnedAt?.getTime() ?? 0) - (a.pinnedAt?.getTime() ?? 0)
+    || Number(!!b.termin?.ostrzezenie) - Number(!!a.termin?.ostrzezenie)
+    || (a.termin?.sortAt ?? Infinity) - (b.termin?.sortAt ?? Infinity)
+    || a.createdAtChannel.getTime() - b.createdAtChannel.getTime()
+    || a.id.localeCompare(b.id)
 }
 
 export interface QueueGroup<O extends QueueOrder = QueueOrder> {

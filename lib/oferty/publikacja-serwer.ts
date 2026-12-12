@@ -6,6 +6,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { createAccountAdapter, loadChannelAccounts, type ChannelAccountSettings } from '@/lib/adaptery/konta'
+import { AllegroZapisAdapter } from '@/lib/adaptery/allegro-zapis'
 import { type AdapterContext, type ChannelAdapter, WYSTAWIANIE_OFERT_KLUCZ, wystawianieOfertWlaczone } from '@/lib/adaptery/kontrakt'
 import type { AdapterRegistry } from '@/lib/adaptery/rejestr'
 import { stanAllegro } from '@/lib/kanaly/allegro-autoryzacja'
@@ -24,8 +25,10 @@ import type { ProduktDoOferty } from './typy'
 import { ustawieniaOfertZSettings, type UstawieniaOfertKanalow } from './ustawienia'
 import { przygotujPodgladWoo, zrodloWooZApi, type ZrodloWooOfert } from './woo-podglad'
 import type { ZaleznosciPrzebiegu } from './masowo'
-import { wystawOferteAllegro, wystawOferteEmpik, wystawProduktWoo, type WynikWystawienia, type WyslijZapis } from './wystawianie'
-import { tylkoTekst } from '../pomocniki/json'
+import { trescOfertyAllegro, wystawOferteAllegro, wystawOferteEmpik, wystawProduktWoo, type WynikWystawienia, type WyslijZapis } from './wystawianie'
+import { obiekt, tylkoTekst } from '../pomocniki/json'
+import { kluczOfertyAllegro, odczytajWyborAllegro } from './wybor-allegro'
+import { skrotOferty } from './allegro-weryfikacja'
 
 export interface ZaleznosciPublikacji {
   registry: AdapterRegistry
@@ -97,15 +100,15 @@ export async function kontaPublikacji(db: PrismaClient, deps: ZaleznosciPublikac
 }
 
 /** Produkt Kompletora do oferty: karta, zdjęcia (kolejność z karty), dostępny stan (fizyczny minus rezerwacje). */
-export async function produktDoPublikacji(db: PrismaClient, productId: string): Promise<ProduktDoOferty | null> {
-  const p = await db.product.findFirst({ where: { id: productId }, select: { id: true, sku: true, title: true, ean: true, description: true, weightG: true, priceGross: true, details: true } })
+async function produktDoPublikacji(db: PrismaClient, productId: string) {
+  const p = await db.product.findFirst({ where: { id: productId }, select: { id: true, sku: true, title: true, ean: true, description: true, weightG: true, priceGross: true, details: true, allegroOfferChoices: true } })
   if (!p) return null
   const [zdjecia, stany] = await Promise.all([
     db.productImage.findMany({ where: { productId }, select: { id: true, position: true, sourceUrl: true } }),
     db.stock.findMany({ where: { productId, warehouseId: DEFAULT_WAREHOUSE }, select: { physical: true, reserved: true } }),
   ])
   const stan = Math.max(0, stany.reduce((s, x) => s + x.physical - x.reserved, 0))
-  return produktDoOferty(p, zdjecia, { stan })
+  return { produkt: produktDoOferty(p, zdjecia, { stan }), wybory: p.allegroOfferChoices }
 }
 
 export async function ustawieniaOfertFirmy(db: PrismaClient): Promise<UstawieniaOfertKanalow> {
@@ -126,7 +129,7 @@ export const maOdczytOfert = (a: ChannelAdapter | null): a is ChannelAdapter & O
 export const maZapisOfert = (a: ChannelAdapter | null): a is ChannelAdapter & ZapisAdaptera => !!a && typeof (a as Partial<ZapisAdaptera>).zapisOfert === 'function'
 
 /** Odczyt adaptera jako funkcja GET danego kanału (wywołanie przez obiekt: osłona adaptera i `this`). */
-function getAllegro(a: ChannelAdapter & OdczytAdaptera): AllegroGet {
+export function getAllegro(a: ChannelAdapter & OdczytAdaptera): AllegroGet {
   const x = a as unknown as { odczytDoOfert: AllegroGet }
   return (path, query) => x.odczytDoOfert(path, query)
 }
@@ -159,6 +162,8 @@ async function podgladKanalu(kanal: KanalOferty, produkt: ProduktDoOferty, adapt
 const PROBLEM_BEZ_POLACZENIA = { kod: 'konto_bez_polaczenia', waga: 'ostrzezenie' as const, komunikat: 'Nie udało się połączyć z kontem kanału (brak kluczy, konto wyłączone albo zła konfiguracja): podgląd powstał z samych danych produktu, bez sprawdzenia katalogu i kategorii kanału.' }
 
 export interface KontekstPublikacji {
+  wybor?: WyborReczny
+  trwaPublikacja: boolean
   produkt: ProduktDoOferty
   konto: KontoPublikacji
   acc: ChannelAccountSettings | null
@@ -194,8 +199,9 @@ function adapterZPamieci(db: PrismaClient, klucz: string, acc: ChannelAccountSet
 
 /** Podgląd na jednym koncie (`klucz` = kod konta albo `brak:<kanał>`); null = nie ma produktu albo konta. */
 export async function kontekstPublikacji(db: PrismaClient, productId: string, klucz: string, deps: ZaleznosciPublikacji, pamiec?: PamiecPrzebiegu, reczne?: WyborReczny): Promise<KontekstPublikacji | null> {
-  const produkt = await produktDoPublikacji(db, productId)
-  if (!produkt) return null
+  const dane = await produktDoPublikacji(db, productId)
+  if (!dane) return null
+  const { produkt, wybory } = dane
   const konta = await kontaZPamieci(db, deps, pamiec)
   const ref = klucz.startsWith('brak:') ? null : parseKodKonta(klucz)
   const wpis = konta.find((k) => (ref ? k.konto.kod === klucz : k.konto.kod === null && `brak:${k.konto.kanal}` === klucz))
@@ -203,9 +209,10 @@ export async function kontekstPublikacji(db: PrismaClient, productId: string, kl
   const ustawienia = await (pamiec ? (pamiec.ustawienia ??= ustawieniaOfertFirmy(db)) : ustawieniaOfertFirmy(db))
   const adapter = await adapterZPamieci(db, klucz, wpis.acc, deps, pamiec)
   const konto = wpis.acc && !maOdczytOfert(adapter) ? { ...wpis.konto, bezPolaczenia: true } : wpis.konto
-  const podglad = await podgladKanalu(konto.kanal, produkt, adapter, ustawienia, reczne)
+  const wybor = reczne ?? (kluczOfertyAllegro(klucz) ? odczytajWyborAllegro(wybory, klucz) : undefined)
+  const podglad = await podgladKanalu(konto.kanal, produkt, adapter, ustawienia, wybor)
   if (konto.bezPolaczenia && konto.kod) podglad.problemy.unshift(PROBLEM_BEZ_POLACZENIA)
-  return { produkt, konto, acc: wpis.acc, adapter, podglad, ustawienia }
+  return { produkt, konto, acc: wpis.acc, adapter, podglad, ustawienia, trwaPublikacja: typeof obiekt(obiekt(wybory)[klucz])['proba'] === 'string', ...(wybor ? { wybor } : {}) }
 }
 
 /**
@@ -222,7 +229,10 @@ export function zaleznosciPrzebieguOfert(db: PrismaClient, deps: ZaleznosciPubli
 /** Kafel ekranu dla konta (akcja serwera „Przygotuj podgląd”; w przebiegu masowym z pamięcią przebiegu). */
 export async function kafelPublikacji(db: PrismaClient, productId: string, klucz: string, deps: ZaleznosciPublikacji, pamiec?: PamiecPrzebiegu, reczne?: WyborReczny): Promise<KafelPublikacji | null> {
   const k = await kontekstPublikacji(db, productId, klucz, deps, pamiec, reczne)
-  return k ? kafelZPodgladu(k.konto, k.podglad, reczne) : null
+  if (!k) return null
+  const kafel = kafelZPodgladu(k.konto, k.podglad, k.wybor)
+  const tresc = kafel.wystaw.mozna ? trescPublikacjiAllegro(k) : null
+  return tresc ? { ...kafel, skrotPublikacji: skrotOferty(tresc) } : kafel
 }
 
 /**
@@ -263,7 +273,8 @@ export async function powiazPoWystawieniu(db: PrismaClient, kanal: KanalOferty, 
 async function wystawBezPowiazania(db: PrismaClient, productId: string, klucz: string, deps: ZaleznosciPublikacji, reczne?: WyborReczny): Promise<WynikWystawienia> {
   const k = await kontekstPublikacji(db, productId, klucz, deps, undefined, reczne)
   if (!k) return { kind: 'TRWALY', komunikat: 'Nie ma takiego produktu albo konta.' }
-  const kafel = kafelZPodgladu(k.konto, k.podglad, reczne)
+  if (k.trwaPublikacja) return { kind: 'NIEJEDNOZNACZNY', komunikat: 'Trwa ustalanie wyniku poprzedniej próby publikacji. Sprawdź wynik partii.' }
+  const kafel = kafelZPodgladu(k.konto, k.podglad, k.wybor)
   if (!kafel.wystaw.mozna) return { kind: k.konto.wystawianieWlaczone ? 'NIEGOTOWA' : 'WYLACZONE', komunikat: kafel.wystaw.powody.join(' ') }
   const a = k.adapter
   if (!maOdczytOfert(a) || !maZapisOfert(a)) return { kind: 'TRWALY', komunikat: 'To konto nie wystawia ofert: przełącz je na wersję z zapisem.' }
@@ -276,3 +287,10 @@ async function wystawBezPowiazania(db: PrismaClient, productId: string, klucz: s
   return wystawProduktWoo(p, { wystawianieOfertWlaczone: wlaczone, wyslij, odczyt: zrodloWooZApi(getWoo(a)) })
 }
 
+
+export function trescPublikacjiAllegro(k: KontekstPublikacji): Record<string, unknown> | null {
+  if (k.podglad.kanal !== 'allegro' || !(k.adapter instanceof AllegroZapisAdapter) || !k.konto.kod) return null
+  return trescOfertyAllegro(k.podglad, k.produkt.sku.trim(), {
+    cennikDostawId: k.konto.cennikDostawId, zwrotyId: k.konto.zwrotyId, reklamacjeId: k.konto.reklamacjeId, publikacja: 'ACTIVE',
+  })
+}

@@ -7,6 +7,7 @@ import {
   BladStanowiska,
   cofnijBrak,
   komunikatStanowiska,
+  NieaktualnyPostep,
   dolozBrakDoPaczki,
   naPolceNieBylo,
   otworzZSesji,
@@ -103,7 +104,7 @@ export async function usunBrak(drillId: string, fixId: string) {
   return bezpiecznie(() => cofnijBrak(ctx.db, { drillId: String(drillId), fixId: String(fixId), userId: ctx.user.id }), ctx.db)
 }
 
-export async function zapiszWynik(a: { drillId: string; wynik: 'SPAKOWANE' | 'NIE_SPAKOWANO'; gabaryt: string | null; zebrane: Record<string, number>; uwagiOdhaczone: boolean }): Promise<WynikZapisu> {
+export async function zapiszWynik(a: { drillId: string; wynik: 'SPAKOWANE' | 'NIE_SPAKOWANO'; gabaryt: string | null; zebrane: Record<string, number>; uwagiOdhaczone: boolean; wersjaPostepu?: string | null }): Promise<WynikZapisu> {
   const ctx = await requirePermission('pakowanie.stanowisko')
   const zebrane: Record<string, number> = {}
   for (const [k, v] of Object.entries(a?.zebrane ?? {}).slice(0, 500)) zebrane[String(k)] = Number(v)
@@ -114,10 +115,12 @@ export async function zapiszWynik(a: { drillId: string; wynik: 'SPAKOWANE' | 'NI
       gabaryt: a?.gabaryt ?? null,
       zebrane,
       uwagiOdhaczone: a?.uwagiOdhaczone === true,
+      wersjaPostepu: a?.wersjaPostepu,
       userId: ctx.user.id,
     })
     return { ok: true, wynik: w }
   } catch (e) {
+    if (e instanceof NieaktualnyPostep) return { ok: false, komunikat: e.message, postepZmieniony: true }
     if (e instanceof ZamowienieZmienione) {
       // nic nie zapisane: okno dostaje świeże pozycje i ramkę „Brakuje”, pakujący sprawdza paczkę i potwierdza jeszcze raz
       const [z] = await wczytajZamowienia(ctx.db, [e.orderId])
@@ -131,7 +134,7 @@ export async function zapiszWynik(a: { drillId: string; wynik: 'SPAKOWANE' | 'NI
 /** Wynik „Spakowano” / „Nie spakowano”; `odswiez` = pozycje zmieniły się w trakcie zapisu (świeże do okna). */
 export type WynikZapisu =
   | { ok: true; wynik: { wynik: 'SPAKOWANE' | 'NIE_SPAKOWANO' } }
-  | { ok: false; komunikat: string; odswiez?: { pozycje: ZamowienieStanowiska['pozycje']; brakujace: ZamowienieStanowiska['brakujace'] } | null }
+  | { ok: false; komunikat: string; postepZmieniony?: boolean; odswiez?: { pozycje: ZamowienieStanowiska['pozycje']; brakujace: ZamowienieStanowiska['brakujace'] } | null }
 
 /** „Jednak jest w paczce” przy ramce „Brakuje, nie pakuj” (towar w ręku, system go nie przydzielił). */
 export async function dolozDoPaczki(drillId: string, orderLineId: string) {

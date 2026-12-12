@@ -67,6 +67,10 @@ miesięcznie.
   `test:unit`, `db:check`, `prisma migrate deploy`, `test:integration`, `build`), wypisuje go w logu jobu i dopisuje
   tabelę do podsumowania przebiegu (`GITHUB_STEP_SUMMARY`). Pozwala to porównywać czasy etapów bezpośrednio między
   zwykłymi PR-ami bez dodatkowych przebiegów diagnostycznych.
+- **Obieg zamówień ZK.** Test `tests/obieg-zamowienia.integration.test.ts` działa w zwykłej integracji. Podsumowanie
+  jobu zawiera wersję, datę, wynik i identyfikatory każdej próby. Do protokołu pilotażu dopisz osobno datę, wersję,
+  identyfikatory rzeczywistego zamówienia i przesyłki oraz wynik sprawdzenia kodu na wydruku, numerów, stanu w Fakturowni
+  i widoczności dokumentu w Allegro. Bez potwierdzenia operatora zaznacz „niesprawdzone”.
 
 ### Jak integrator fali sprawdza sumę gałęzi
 

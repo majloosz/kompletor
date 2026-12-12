@@ -24,6 +24,7 @@ import { odczytajSkan } from './kod'
 import { kartaZKodu } from './rozpoznaj-kod'
 import { ustawieniaStanowiska } from './ustawienia'
 import { gabarytyDla, isGabaryt, type Gabaryt } from './gabaryty'
+import { czyDoZebraniaZmienione, limityPakowania, odczytajPostep, zmienioneIlosci, type PostepPakowania } from './postep'
 import type { PozycjaSesji } from './sesja'
 import { MAX_ZAMOWIEN, takaSamaMigawka, tylkoSkutkiBraku, wczytajZamowienia, zKomentarzemKlienta, zmianaWTrakcie, type MigawkaPozycji, type ZamowienieStanowiska } from './zamowienia'
 
@@ -89,6 +90,7 @@ export interface OtwarteCwiczenie {
   printNo: number | null
   /** „Na półce nie było” zapisane już w tym ćwiczeniu (ponowne otwarcie okna): klucz pozycji → brak. */
   braki: { fixId: string; klucz: string; ilosc: number }[]
+  postep?: PostepPakowania
   /** Zamówienie różni się od wydruku karty albo zeskanowano starszą kartę: okno ostrzega, pakuje się według ekranu. */
   ostrzezenie?: OstrzezenieKarty | null
 }
@@ -309,11 +311,12 @@ export async function otworzZamowienie(
       // braki tego ćwiczenia: otwarte i już zamknięte przez biuro („Poprawione w wFirmie”) — oba nadal są brakiem
       include: { fixes: { where: { state: { not: 'WITHDRAWN' } } } },
     })
-    // PRACA: braki poprzedniego okna są już w rdzeniu (pozycje po ich odjęciu), więc okno zaczyna od zera, nowym wpisem
+    // PRACA: braki poprzedniego okna są już w rdzeniu. Nowe okno pokaże zapisy dla pozycji z zachowaną ilością.
     if (otwarte && z.tryb === 'PRACA' && otwarte.fixes.length) {
       await tx.packDrill.update({ where: { id: otwarte.id }, data: { outcome: 'NIE_SPAKOWANO', finishedAt: now } })
-      const d = await tx.packDrill.create({ data: { orderId: z.id, printId: karta?.printId ?? otwarte.printId, actorId: kto.userId, startedAt: now } })
-      return { drillId: d.id, startedAt: d.startedAt, printNo: karta?.printNo ?? null, braki: [] }
+      const postep = odczytajPostep(otwarte.progress)
+      const d = await tx.packDrill.create({ data: { orderId: z.id, printId: karta?.printId ?? otwarte.printId, actorId: kto.userId, startedAt: now, progress: { ...postep } } })
+      return { drillId: d.id, startedAt: d.startedAt, printNo: karta?.printNo ?? null, braki: [], postep }
     }
     if (otwarte) {
       if (karta && otwarte.printId !== karta.printId) await tx.packDrill.update({ where: { id: otwarte.id }, data: { printId: karta.printId } })
@@ -322,6 +325,7 @@ export async function otworzZamowienie(
         startedAt: otwarte.startedAt,
         printNo: karta?.printNo ?? null,
         braki: otwarte.fixes.map((f) => ({ fixId: f.id, klucz: `${f.orderLineId}:${f.productId}`, ilosc: f.qtyBase })),
+        postep: odczytajPostep(otwarte.progress),
       }
     }
     const d = await tx.packDrill.create({ data: { orderId: z.id, printId: karta?.printId ?? null, actorId: kto.userId, startedAt: now } })
@@ -384,7 +388,7 @@ async function blokadaZajete(
  * PRACA, pod blokadą pakowania: czy wolno otworzyć okno, przejęcie (porzuconego albo potwierdzone) i
  * rozpoczęcie zbierania. Przejęte okno kończy się jako „Nie spakowano”, więc stara karta przeglądarki nic już nie zapisze
  * (każdy zapis sprawdza wynik okna pod tą samą blokadą); ślad: zdarzenie `PAKOWANIE_PRZEJETE` w historii zamówienia.
- * Zgłoszone braki są już w rdzeniu i zostają; odhaczenia i gabaryt żyją tylko w przeglądarce, więc nowa osoba zaczyna je od zera.
+ * Zgłoszone braki są już w rdzeniu. Nowa osoba potwierdza towar we własnym oknie.
  */
 async function zajmijOkno(tx: Tx, z: ZamowienieStanowiska, kto: KtoPakuje, now: Date, przejmij: string | null): Promise<void> {
   const { status } = await tx.order.findUniqueOrThrow({ where: { id: z.id }, select: { status: true } })
@@ -448,6 +452,53 @@ export async function otwarteCwiczenie(db: Db, drillId: string) {
   const [z] = await wczytajZamowienia(db, [d.orderId])
   if (!z) throw new BladStanowiska('Nieznane zamówienie')
   return { d, z }
+}
+
+export type OperacjaPostepu =
+  | { typ: 'zapisz'; id: string; wersja: string | null; zebrane: Record<string, number>; limity: Record<string, number> }
+  | { typ: 'odczytaj'; po?: { id: string; wersja: string | null } }
+
+export async function postepCwiczenia(db: Db, drillId: string, userId: string, operacja: OperacjaPostepu) {
+  const d = await db.packDrill.findFirst({ where: { id: drillId, actorId: userId }, select: { orderId: true } })
+  if (!d) return { typ: 'blokada' as const, tekst: 'Sesja pakowania jest już niedostępna.' }
+  const wynik = await runTx(db, async (tx) => {
+    await advisoryLock(tx, kluczBlokadyPakowania(organizationIdOf(db), d.orderId))
+    const teraz = await tx.packDrill.findUnique({ where: { id: drillId }, include: { fixes: { where: { state: { not: 'WITHDRAWN' } } } } })
+    if (!teraz) return { typ: 'zamkniete' as const }
+    if (teraz.outcome === 'NIE_SPAKOWANO') return { typ: 'zamkniete' as const, wynik: teraz.outcome }
+    const [z] = await wczytajZamowienia(db, [d.orderId], { tx })
+    if (!z) return { typ: 'zamkniete' as const }
+    if (teraz.outcome === 'SPAKOWANE') return { typ: 'spakowane' as const, gabaryt: teraz.parcelSize, z }
+    if (z.tryb === 'PRACA' && !DO_PAKOWANIA_PRACA.has(z.status)) return { typ: 'zamkniete' as const }
+    const braki = Object.fromEntries(teraz.fixes.map((f) => [`${f.orderLineId}:${f.productId}`, { fixId: f.id, ilosc: f.qtyBase }]))
+    const limity = limityPakowania(z.pozycje, z.tryb === 'PRACA' ? {} : braki)
+    let postep = odczytajPostep(teraz.progress)
+    if (operacja.typ === 'zapisz' && postep.wersja === operacja.wersja && !czyDoZebraniaZmienione(limity, operacja.limity)) {
+      const zebrane = Object.fromEntries(Object.entries(limity).flatMap(([klucz, limit]) => {
+        const n = operacja.zebrane[klucz] ?? 0
+        return n > 0 && n <= limit ? [[klucz, n]] : []
+      }))
+      const ostatniKlucz = zmienioneIlosci(postep.zebrane, zebrane).at(-1) ?? postep.ostatniKlucz ?? null
+      postep = { wersja: operacja.id, ostatnia: operacja.id, ostatniKlucz, zebrane, limity }
+      await tx.packDrill.update({ where: { id: drillId }, data: { progress: { ...postep } } })
+    }
+    if (operacja.typ === 'odczytaj' && operacja.po && postep.wersja === operacja.po.wersja && postep.ostatnia !== operacja.po.id) {
+      // Po utracie odpowiedzi unieważnia wysłany wcześniej zapis, jeżeli jeszcze nie dotarł do bazy.
+      postep = { ...postep, wersja: operacja.po.id }
+      await tx.packDrill.update({ where: { id: drillId }, data: { progress: { ...postep } } })
+    }
+    return { typ: 'otwarte' as const, postep, braki, z }
+  })
+  if (wynik.typ === 'zamkniete') {
+    const blad = new OknoZamkniete(drillId)
+    const komunikat = await komunikatStanowiska(db, blad)
+    const tekst = wynik.wynik && komunikat === blad.message ? 'Serwer potwierdził zapis „Nie spakowano”.' : komunikat
+    return { typ: 'blokada' as const, tekst, wynik: wynik.wynik }
+  }
+  const [zKomentarzem] = operacja.typ === 'odczytaj' ? await zKomentarzemKlienta(db, [wynik.z], { actorId: userId, miejsce: 'OKNO' }) : []
+  const { migawka: _migawka, ...z } = zKomentarzem ?? wynik.z
+  const { z: _z, ...reszta } = wynik
+  return { ...reszta, z }
 }
 
 /** Ilość w komunikacie jak na ekranie stanowiska: towar na wagę w gramach z „ g”, sztuki samą liczbą. */
@@ -636,6 +687,7 @@ export interface ZakonczenieCwiczenia {
   zebrane: Record<string, number>
   /** Komentarz klienta / uwagi biura odhaczone na ekranie (obowiązkowe przed „Spakowano”, jeśli są). */
   uwagiOdhaczone?: boolean
+  wersjaPostepu?: string | null
   userId: string
 }
 
@@ -652,6 +704,7 @@ export class ZamowienieZmienione extends BladStanowiska {
   }
 }
 
+export class NieaktualnyPostep extends BladStanowiska {}
 /**
  * Zapis wyniku ćwiczenia. „Spakowano” wymaga każdej pozycji zebranej albo z „na półce nie było” i gabarytu.
  *
@@ -683,6 +736,9 @@ export async function zakonczCwiczenie(
     // brak zamknięty przez biuro w trakcie ćwiczenia nadal jest brakiem tej paczki; cofnięty — nie
     const teraz = await tx.packDrill.findUniqueOrThrow({ where: { id: d.id }, include: { fixes: { where: { state: { not: 'WITHDRAWN' } } } } })
     if (teraz.outcome) throw new OknoZamkniete(d.id)
+    if (a.wersjaPostepu !== undefined && (teraz.actorId !== a.userId || odczytajPostep(teraz.progress).wersja !== a.wersjaPostepu)) {
+      throw new NieaktualnyPostep(ZMIANA_W_TRAKCIE)
+    }
     // rdzeń (braki, przydział, zmiany z kanału) bierze blokadę zamówienia, nie pakowania: bierzemy obie
     // (kolejność jak automat ścieżki: pakowanie → zamówienie) i dopiero wtedy czytamy pozycje; `packOrderInTx` bierze
     // blokadę zamówienia ponownie w tej samej transakcji, więc rezerwacje, które spakuje, to te z porównania

@@ -72,6 +72,7 @@ import { zadanieTowarUzupelniony } from '../karta/towar-uzupelniony'
 import { TOWAR_UZUPELNIONY_JOB } from '../rdzen/towar-uzupelniony'
 import { ZDJECIA_Z_OFERTY_JOB, zadanieZdjecZOferty } from '../produkty/zdjecia'
 import { PACKSHOT_JOB, zadaniePackshotu } from '../produkty/packshot'
+import { PUBLIKACJA_MASOWA_JOB, publikujZaznaczoneAllegro } from '../oferty/publikacja-masowa'
 import { OFERTY_MASOWO_JOB, przebiegPrzygotowania } from '../oferty/masowo'
 import { zaleznosciPrzebieguOfert } from '../oferty/publikacja-serwer'
 import { FEED_JOB, feedNalezny, przebiegFeedow } from '../produkty/zdjecia-feed'
@@ -336,6 +337,9 @@ export const handlers: Record<string, Handler> = {
   // w ImportRun; nic nie wystawia. Powtórka po zakończonym przebiegu nic nie robi.
   [OFERTY_MASOWO_JOB]: async (db, payload, ctx) => {
     await przebiegPrzygotowania(db, payload, { ...zaleznosciPrzebieguOfert(db, { registry, src: ctx.secrets }), signal: ctx.signal })
+  },
+  [PUBLIKACJA_MASOWA_JOB]: async (db, payload, ctx) => {
+    await publikujZaznaczoneAllegro(db, payload, { registry, src: ctx.secrets, signal: ctx.signal })
   },
   [PACKSHOT_JOB]: async (db, payload, ctx) => {
     await zadaniePackshotu(db, payload, { env: ctx.secrets.env, job: ctx.job })

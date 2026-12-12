@@ -7,35 +7,38 @@ import { Baner, Karta, ListaOpisowa } from '@/app/ui'
 import { int, when } from '@/lib/panel/format'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { OFERTY_MASOWO_MAX_LISTY, OFERTY_RAPORTY, przebiegOfert } from '@/lib/oferty/masowo'
+import { odczytajPublikacje } from '@/lib/oferty/publikacja-masowa'
+import { PublikacjaAllegro } from './publikacja'
 import { OdswiezajWToku } from '../odswiezaj'
 import { nazwyKont, STATUS_PRZEBIEGU } from '../wspolne'
 
 export const metadata = { title: 'Raport przygotowania ofert' }
 export const dynamic = 'force-dynamic'
 
-type Props = { params: Promise<{ id: string }> }
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ blad?: string }> }
 
-export default async function RaportPrzygotowania({ params }: Props) {
+export default async function RaportPrzygotowania({ params, searchParams }: Props) {
   const ctx = await requirePermission('produkty.dodawanie')
   const { id } = await params
   const p = await przebiegOfert(ctx.db, id)
   if (!p) notFound()
+  const [publikacja, { blad }] = await Promise.all([odczytajPublikacje(ctx.db, id), searchParams])
   const r = p.raport
   const ids = r ? [...new Set(r.lista.map((x) => x.productId))] : []
   const [produkty, nazwaKonta] = await Promise.all([
     ids.length ? ctx.db.product.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, sku: true } }) : Promise.resolve([]),
-    r?.lista.length ? nazwyKont(ctx.db) : Promise.resolve(null),
+    (r?.lista.length || r?.gotoweAllegro?.length) ? nazwyKont(ctx.db) : Promise.resolve(null),
   ])
   const karta = new Map(produkty.map((x) => [x.id, x]))
   const st = STATUS_PRZEBIEGU[p.status] ?? STATUS_PRZEBIEGU.RUNNING
   const pozycji = r ? r.kanaly.reduce((a, k) => a + k.zProblemami + k.bledy, 0) : 0
   return (
     <>
-      {p.status === 'RUNNING' && <OdswiezajWToku />}
+      {(p.status === 'RUNNING' || publikacja?.status === 'RUNNING') && <OdswiezajWToku />}
       <header className="page-head">
         <div>
           <h1>Raport przygotowania ofert</h1>
-          <div className="sub">Sprawdza, czy zaznaczone produkty są gotowe do wystawienia na każdym koncie Allegro, Empiku i sklepu. Niczego nie wystawia: ofertę wystawiasz na karcie produktu → „Publikacja”.</div>
+          <div className="sub">Sprawdzenie pokazuje gotowość na kontach Allegro, Empiku i sklepu. Z tego raportu możesz wybrać i zatwierdzić publikację gotowych ofert Allegro.</div>
         </div>
         <div className="np-head-actions">
           <Link className="btn" href={OFERTY_RAPORTY}>
@@ -53,6 +56,9 @@ export default async function RaportPrzygotowania({ params }: Props) {
         {p.status === 'RUNNING' ? '. Strona odświeża się sama; możesz ją zamknąć i wrócić później (Produkty → „Przygotowane oferty”).' : ''}
         {p.error ? `. ${p.error}` : ''}
       </Baner>
+
+      {blad && <Baner ton="blad" tytul={blad} rola="alert" />}
+      <PublikacjaAllegro id={id} gotowe={r?.gotoweAllegro} publikacja={publikacja} konto={klucz => nazwaKonta?.(klucz, 'allegro') ?? klucz} />
 
       {r && r.kanaly.length === 0 && <p className="muted">Firma nie ma kont Allegro, Empiku ani sklepu, więc nie było czego sprawdzać. Konto podłączysz w Ustawienia → Sprzedaż i kanały → Kanały sprzedaży.</p>}
 

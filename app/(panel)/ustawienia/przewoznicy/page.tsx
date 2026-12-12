@@ -21,6 +21,8 @@ import { FormularzZmianyDoPrzodu } from './zmiana-do-przodu'
 import { CELE_DO_PRZODU, celeDoPrzodu } from '@/lib/praca/status-sciezka'
 import { profilePaczki } from '@/lib/wysylka/profile-paczki-baza'
 import { FormularzProfiluPaczki } from './profil-paczki'
+import { FormularzNadaniaPoPakowaniu } from './nadanie-po-pakowaniu'
+import { adapterNadaniaPoPakowaniu, paryNadaniaPoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
 
 export const metadata = { title: 'Przewoźnicy' }
 
@@ -40,7 +42,11 @@ export default async function Przewoznicy() {
     doDomkniecia(ctx.db),
     celeDoPrzodu(ctx.db),
   ])
-  const profile = await profilePaczki(ctx.db)
+  const [profile, stanowiska, org] = await Promise.all([
+    profilePaczki(ctx.db),
+    ctx.db.printStation.findMany({ where: { disabledAt: null }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+    ctx.db.organization.findUnique({ where: { id: ctx.organization.organizationId }, select: { settings: true } }),
+  ])
   // konta do wyboru w regule, dla modułów, których przewoźnik ma więcej niż jedno konto
   const kontaModulow: Record<string, { wartosc: string; etykieta: string }[]> = {}
   for (const k of konta) {
@@ -65,6 +71,11 @@ export default async function Przewoznicy() {
         }
       />
       <FormularzProfiluPaczki profile={profile} />
+      <FormularzNadaniaPoPakowaniu
+        reguly={reguly.filter((r) => r.adapterKey && adapterNadaniaPoPakowaniu(r.adapterKey)).map((r) => ({ id: r.id, nazwa: `${r.priority}. ${CARRIER_LABEL[r.carrier]}${r.pattern ? ` · ${r.pattern}` : ''}` }))}
+        stanowiska={stanowiska}
+        pary={paryNadaniaPoPakowaniu(org?.settings)}
+      />
       <FormularzPrzewoznikow
         odbiory={odbiory.map((s) => ({ carrier: s.carrier, nazwa: CARRIER_SHORT[s.carrier], opis: CARRIER_LABEL[s.carrier], weekdays: s.weekdays, od: formatHm(s.pickupMinute), wyslemy: formatHm(s.promiseUntilMinute), active: s.active, example: !!s.example }))}
         reguly={reguly}

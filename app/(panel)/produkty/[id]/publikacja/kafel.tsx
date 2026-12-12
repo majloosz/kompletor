@@ -2,27 +2,33 @@
 // Kafel kanału na ekranie „Publikacja”: podgląd gotowej oferty (tytuł, kategoria, parametry z brakami na
 // czerwono, opis, zdjęcia, cena, stan), lista „Do poprawy” i „Wystaw” — widoczny zawsze, nieaktywny z powodem.
 // Podgląd liczy akcja serwera po wejściu na ekran (odczyt kanału tylko GET); „Odśwież podgląd” liczy od nowa.
-// 3b-2b: ręczny wybór kategorii z propozycji Allegro i wartości brakujących parametrów. Wybór żyje na tym ekranie
-// (nie zapisuje się przy produkcie); „Wystaw” wysyła ofertę z tym samym wyborem, który widać w podglądzie.
+// Ręczny wybór kategorii i parametrów Allegro można zastosować w podglądzie i zapisać dla produktu na danym koncie.
 import { useCallback, useEffect, useState, useTransition } from 'react'
 import { Karta, Ladowanie, ListaOpisowa, Odznaka, Przycisk, PrzyciskPotwierdz, useToast, Wybor } from '@/app/ui'
-import { type KafelPublikacji, opcjeKategorii, parametryDoUzupelnienia, WARTOSC_PARAMETRU_MAX, type WyborReczny, wyborPusty } from '@/lib/oferty/publikacja'
-import { przygotujPodgladPublikacji, wystawOferte } from './akcje'
+import { type KafelPublikacji, opcjeKategorii, parametryDoUzupelnienia, WARTOSC_PARAMETRU_MAX, type WyborReczny, wyborPusty, wyborRecznyZWejscia } from '@/lib/oferty/publikacja'
+import { EdycjaAllegro } from './edycja'
+import { przygotujPodgladPublikacji, wystawOferte, zapiszKategorieIParametry } from './akcje'
 
-export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWystawiac }: { productId: string; klucz: string; nazwaKanalu: string; nazwaKonta: string | null; mozeWystawiac: boolean }) {
+const PUSTY_WYBOR = wyborRecznyZWejscia(null)
+
+export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWystawiac, ofertyAllegro }: { productId: string; klucz: string; nazwaKanalu: string; nazwaKonta: string | null; mozeWystawiac: boolean; ofertyAllegro?: string[] }) {
   const [kafel, setKafel] = useState<KafelPublikacji | null>(null)
   const [blad, setBlad] = useState<string | null>(null)
   const [laduje, startLadowania] = useTransition()
   const [wystawia, startWystawiania] = useTransition()
-  const [wybor, setWybor] = useState<WyborReczny>({ kategoriaId: null, parametry: {} })
+  const [reczny, setWybor] = useState<WyborReczny | undefined>()
+  const [zapisany, setZapisany] = useState<WyborReczny>(PUSTY_WYBOR)
+  const [zapisuje, startZapisu] = useTransition()
+  const wybor = reczny ?? zapisany
   const toast = useToast()
 
   const wczytaj = useCallback(
-    (w: WyborReczny) => {
+    (w?: WyborReczny) => {
       startLadowania(async () => {
         const r = await przygotujPodgladPublikacji(productId, klucz, w)
         if (r.ok) {
           setKafel(r.kafel)
+          if (!w) setZapisany(r.wybor)
           setBlad(null)
         } else setBlad(r.blad)
       })
@@ -31,8 +37,8 @@ export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWys
   )
 
   useEffect(() => {
-    wczytaj(wybor)
-  }, [wczytaj, wybor])
+    wczytaj(reczny)
+  }, [wczytaj, reczny])
 
   const wystaw = () =>
     startWystawiania(async () => {
@@ -45,12 +51,12 @@ export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWys
   const zastosujParametry = (fd: FormData) => {
     const parametry: Record<string, string> = {}
     for (const [k, v] of fd.entries()) if (k.startsWith('param:') && typeof v === 'string' && v.trim()) parametry[k.slice(6)] = v.trim()
-    setWybor((w) => ({ ...w, parametry }))
+    setWybor({ ...wybor, parametry })
   }
 
   const tytul = nazwaKonta ? `${nazwaKanalu}: ${nazwaKonta}` : nazwaKanalu
   const odswiez = (
-    <Przycisk rozmiar="sm" onClick={() => wczytaj(wybor)} ladowanie={laduje}>
+    <Przycisk rozmiar="sm" onClick={() => wczytaj(reczny)} ladowanie={laduje}>
       Odśwież podgląd
     </Przycisk>
   )
@@ -128,17 +134,17 @@ export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWys
         <Wybor
           id={idPola('kategoria')}
           etykieta="Zmień kategorię"
-          pomoc="Allegro proponuje te kategorie dla nazwy produktu. Po zmianie podgląd przelicza parametry. Wybór działa na tym ekranie i nie zapisuje się przy produkcie."
+          pomoc="Po zmianie podgląd przelicza parametry. Zapisany wybór dotyczy tego konta Allegro."
           opcje={kategorie}
           value={wybor.kategoriaId ?? ''}
           disabled={laduje}
-          onChange={(e) => setWybor((w) => ({ ...w, kategoriaId: e.target.value || null }))}
+          onChange={(e) => setWybor({ kategoriaId: e.target.value || null, parametry: {} })}
         />
       )}
       {doUzupelnienia.length > 0 && (
         <form action={zastosujParametry} className="pub-reczne">
           <h3 className="small">Uzupełnij parametry</h3>
-          <p className="muted small">Wpisz wartości, których Kompletor nie znalazł na karcie produktu. Podpowiedzi pochodzą ze słownika Allegro. Na stałe uzupełnisz je w cechach produktu albo w mapie kategorii firmy.</p>
+          <p className="muted small">Wpisz wartości, których Kompletor nie znalazł na karcie produktu. Podpowiedzi pochodzą ze słownika Allegro. Zastosuj wartości w podglądzie, a potem zapisz zmiany dla tego konta.</p>
           {doUzupelnienia.map((p) => (
             <div key={p.id} className="field ui-pole">
               <label htmlFor={idPola(`param-${p.id}`)}>
@@ -168,12 +174,21 @@ export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWys
               Zastosuj w podglądzie
             </Przycisk>
             {!wyborPusty(wybor) && (
-              <Przycisk type="button" rozmiar="sm" wariant="cichy" onClick={() => setWybor({ kategoriaId: null, parametry: {} })} disabled={laduje}>
+              <Przycisk type="button" rozmiar="sm" wariant="cichy" onClick={() => setWybor(PUSTY_WYBOR)} disabled={laduje}>
                 Wyczyść ręczny wybór
               </Przycisk>
             )}
           </div>
         </form>
+      )}
+      {kafel.kanal === 'allegro' && kafel.kod && mozeWystawiac && reczny && (
+        <Przycisk rozmiar="sm" ladowanie={zapisuje} disabled={laduje} onClick={() => startZapisu(async () => {
+          const wynik = await zapiszKategorieIParametry(productId, klucz, wybor)
+          if (wynik.ok) toast.sukces(wynik.komunikat)
+          else toast.blad(wynik.komunikat)
+        })}>
+          Zapisz kategorię i parametry
+        </Przycisk>
       )}
       {kafel.parametry.length > 0 && (
         <>
@@ -213,6 +228,7 @@ export function KafelKanalu({ productId, klucz, nazwaKanalu, nazwaKonta, mozeWys
       ) : (
         <p className="pub-blad small">Produkt nie ma zdjęć.</p>
       )}
+      {mozeWystawiac && ofertyAllegro?.length ? <EdycjaAllegro productId={productId} klucz={klucz} oferty={ofertyAllegro} /> : null}
       <details className="pub-opis">
         <summary className="small">Opis oferty</summary>
         {kafel.opis.length ? (

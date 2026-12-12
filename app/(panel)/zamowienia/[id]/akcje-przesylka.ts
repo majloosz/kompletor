@@ -5,7 +5,7 @@
 import { revalidatePath } from 'next/cache'
 import { czyOdbiorOsobisty } from '@/lib/druk/etykieta-odbioru'
 import { zlecZPanelu } from '@/lib/druk/panel'
-import { kluczAutomatycznejEtykiety } from '@/lib/druk/klucz-etykiety'
+import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY } from '@/lib/druk/klucz-etykiety'
 import { BladDruku } from '@/lib/druk/zlecenia'
 import { powodBrakuAsystentaAdresu, propozycjaPodzialu, zatwierdzPodzial, type PropozycjaWidok } from '@/lib/klienci/adres-ai'
 import { BladPoprawki, daneDoPoprawki, poprawDostawe, poprawkaZFormularza, type PoprawkaDostawy } from '@/lib/klienci/poprawka'
@@ -15,6 +15,7 @@ import { RODZAJE_DODATKOWEJ } from '@/lib/wysylka/dodatkowa'
 import { powodBlokadyEtykiety } from '@/lib/wysylka/etykiety-zbiorcze'
 import { powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
 import { anulujPrzesylke, bramkaDodatkowej, CZEKANIE_NA_NADANIE_MS, KOMUNIKAT_NADANIA_W_TLE, utworzDodatkowa, bramkaNadania, moznaPoprawicAdres, pobierzEtykiete, przesylkaZamowienia, rozstrzygnijRecznie, sprawdzPrzesylke, utworzPrzesylke, widokPrzesylki, type RozstrzygniecieReczne, type WidokPrzesylki } from '@/lib/wysylka/nadanie'
+import { stanowiskaNadaniaPoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
 import { ostrzezeniaDoPotwierdzenia, przeliczPodgladPoPoprawceOdbiorcy } from '@/lib/wysylka/podglad'
 import { poprzedniaPrzesylka, type PoprzedniaPrzesylka } from '@/lib/wysylka/poprzednia'
 import { poprawNumerRecznie, stanRecznej, wpiszNumerRecznie, wycofajReczna, type StanRecznej } from '@/lib/wysylka/reczna'
@@ -46,6 +47,7 @@ export interface StanNadania {
   doPotwierdzenia?: { kod: string; tekst: string }[]
   /** paczka nadana poza Kompletorem: formularz numeru i numer wpisany przy „Wysłane” bez przesyłki (lib/wysylka/reczna.ts). */
   reczna?: StanRecznej
+  autoStanowiska?: string[]
 }
 
 /** Stan bloku przesyłki (karta i stanowisko); null = brak zamówienia. */
@@ -62,7 +64,8 @@ export async function stanNadania(orderId: string): Promise<StanNadania | null> 
   // poprzednią przesyłkę komponent pokazuje tylko bez bieżącej, więc tylko wtedy ją liczymy
   const aktywna = !!przesylka && przesylka.stan !== 'BLAD' && przesylka.stan !== 'ANULOWANA'
   const doPotwierdzenia = aktywna || b.nieDotyczy ? [] : await ostrzezeniaDoPotwierdzenia(ctx.db, id)
-  return { powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, modul: b.modul, przesylka, moznaPoprawic, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia: przesylka ? null : await poprzedniaPrzesylka(ctx.db, id), podzialAdresu, doPotwierdzenia, reczna: await stanRecznej(ctx.db, id) }
+  const autoStanowiska = b.regula && !aktywna && !b.powod ? await stanowiskaNadaniaPoPakowaniu(ctx.db, b.regula.id) : []
+  return { powod: b.powod, nieDotyczy: b.nieDotyczy, gabaryty: b.gabaryty, modul: b.modul, przesylka, moznaPoprawic, mozeRozstrzygnac: ctx.permissions.has('przesylki.rozstrzyganie'), poprzednia: przesylka ? null : await poprzedniaPrzesylka(ctx.db, id), podzialAdresu, doPotwierdzenia, reczna: await stanRecznej(ctx.db, id), autoStanowiska }
 }
 
 /**
@@ -125,6 +128,22 @@ export interface WynikPrzyciskuPrzesylki {
   zapisane?: PoprawkaDostawy
 }
 
+export async function nadajPoSpakowaniuAkcja(orderId: string, drillId: string, stationId: string): Promise<WynikPrzyciskuPrzesylki> {
+  const ctx = await requirePermission('pakowanie.stanowisko')
+  if (!ID_RE.test(orderId) || !ID_RE.test(drillId) || !ID_RE.test(stationId)) return { blad: 'Nieprawidłowe dane stanowiska lub paczki.', info: null }
+  const w = await utworzPrzesylke(ctx.db, { orderId, poPakowaniu: { drillId, stationId }, userId: ctx.user.id }, { interaktywne: true, wTle: { czekajMs: CZEKANIE_NA_NADANIE_MS } })
+  revalidatePath(`/zamowienia/${orderId}`)
+  return informacjaNadania(w)
+}
+
+function informacjaNadania(w: Awaited<ReturnType<typeof utworzPrzesylke>>): WynikPrzyciskuPrzesylki {
+  if (w.wynik === 'ODMOWA') return { blad: w.powod, info: null, ...(w.doPotwierdzenia ? { doPotwierdzenia: w.doPotwierdzenia } : {}) }
+  if (w.wynik === 'BLAD') return { blad: `Przewoźnik nie utworzył przesyłki: ${w.powod}`, info: null }
+  if (w.wynik === 'W_TOKU') return { blad: null, info: w.wTle ? KOMUNIKAT_NADANIA_W_TLE : 'Przesyłka właśnie powstaje: odśwież za chwilę.' }
+  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: kliknij „Sprawdź u przewoźnika”.', info: null }
+  const info = w.istniala ? 'Przesyłka już była utworzona: nic nie wysłano drugi raz.' : `Przesyłka utworzona${w.przesylka.trackingNumber ? `, numer ${w.przesylka.trackingNumber}` : ''}.`
+  return { blad: null, info: w.info ? `${info} ${w.info}` : info }
+}
 /** Wartości po zapisie tak, jak je odda `daneDoPoprawki`: bez ulicy, kodu i miasta poprawka czyści adres (`rekordPoPoprawce`). */
 function poZapisie(p: PoprawkaDostawy): PoprawkaDostawy {
   return p.ulica || p.kodPocztowy || p.miasto ? p : { ...p, ulica: null, numerDomu: null, numerLokalu: null, kodPocztowy: null, miasto: null }
@@ -149,20 +168,18 @@ export async function utworzPrzesylkeAkcja(orderId: string, gabaryt: string | nu
   // Przewoźnik z długim sprawdzaniem (GLS, Poczta Polska) nadaje w workerze; żądanie czeka na wynik tylko chwilę.
   const w = await utworzPrzesylke(ctx.db, { orderId: id, gabaryt: g, potwierdzoneOstrzezenia: pot, ...(tek ? { potwierdzoneTeksty: tek } : {}), userId: ctx.user.id }, { interaktywne: true, wTle: { czekajMs: CZEKANIE_NA_NADANIE_MS } })
   revalidatePath(`/zamowienia/${id}`)
-  if (w.wynik === 'ODMOWA') return { blad: w.powod, info: null, ...(w.doPotwierdzenia ? { doPotwierdzenia: w.doPotwierdzenia } : {}) }
-  if (w.wynik === 'BLAD') return { blad: `Przewoźnik nie utworzył przesyłki: ${w.powod}`, info: null }
-  if (w.wynik === 'W_TOKU') return { blad: null, info: w.wTle ? KOMUNIKAT_NADANIA_W_TLE : 'Przesyłka właśnie powstaje: odśwież za chwilę.' }
-  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: kliknij „Sprawdź u przewoźnika”.', info: null }
+  const wynik = informacjaNadania(w)
+  if (w.wynik !== 'UTWORZONA') return wynik
   let druk: WynikPrzyciskuPrzesylki['druk'] = null
-  let info = w.istniala ? 'Przesyłka już była utworzona: nic nie wysłano drugi raz.' : `Przesyłka utworzona${w.przesylka.trackingNumber ? `, numer ${w.przesylka.trackingNumber}` : ''}.`
-  if (w.info) info += ` ${w.info}`
+  let info = wynik.info ?? ''
   if (stanowisko && ID_RE.test(stanowisko) && w.przesylka.labelCiphertext) {
     try {
       const z = await zlecZPanelu(ctx.db, { userId: ctx.user.id, nazwa: ctx.user.name }, { typ: 'etykieta', ids: [id], stationId: stanowisko, klucz: kluczAutomatycznejEtykiety(w.przesylka.id) })
       druk = { id: z.zlecenie.id, stanowisko: z.zlecenie.cel } // komputer z drukarką i drukarka
     } catch (e) {
-      if (e instanceof BladDruku) info += ` Druk: ${e.message}`
-      else throw e
+      if (!(e instanceof BladDruku)) throw e
+      info += ` Druk: ${e.message}`
+      await ctx.db.orderEvent.create({ data: { orderId: id, kind: NIE_ZLECONO_ETYKIETY, actorId: ctx.user.id, data: { shipmentId: w.przesylka.id } } })
     }
   }
   return { blad: null, info, druk }

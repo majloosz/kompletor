@@ -14,6 +14,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { Baner } from '@/app/ui'
+import { CZEKA_NA_KSEF } from '@/lib/fakturownia/oczekiwanie-ksef'
 import { daneKarty } from '@/lib/karta/dane'
 import { komunikatZAdresu } from '@/lib/karta/komunikaty'
 import { powodSciezki, szczegolyBledu } from '@/lib/karta/komunikaty-serwer'
@@ -155,7 +156,9 @@ export default async function Zamowienie({ params, searchParams }: Props) {
           ? <Baner ton="uwaga" tytul="ZK · sprawdź przesyłkę">{rezerwacjaFakturowni.lastError}</Baner>
           : <Baner ton="info" tytul="ZK · RES potwierdzona">Fakturownia potwierdziła rezerwację całego towaru.</Baner>)}
         {zk?.stan === 'ANULOWANA' && zk.powod && <Baner ton="uwaga" tytul="ZK · anulowane">{zk.powod}</Baner>}
-        {etapFakturowni?.deliveryError ? (
+        {etapFakturowni?.deliveryError === CZEKA_NA_KSEF ? (
+          <Baner ton="info" tytul="Oczekiwanie na KSeF">{CZEKA_NA_KSEF}</Baner>
+        ) : etapFakturowni?.deliveryError ? (
           <Baner ton="uwaga" tytul={etapFakturowni.pdfSavedAt ? 'PDF zapisany. Zamówienie czeka na zakończenie wysyłki.' : 'Generowanie dokumentu wstrzymane.'}>
             {etapFakturowni.deliveryError}
           </Baner>

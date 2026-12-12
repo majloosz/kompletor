@@ -72,6 +72,7 @@ export class FakeAllegroZapis {
   waybillForNew: string | null = 'AL000111222PL'
   /** Przewoźnik w Allegro (`carrier`) nowo utworzonej przesyłki (np. INPOST = paczka nadawana w automacie, bez odbioru). */
   carrierForNew = 'ALLEGRO'
+  cancelWithoutConfirmation = false
   /** Allegro przyjmuje komendę utworzenia, ale jej odczyt zwraca 404 (opóźnienie po stronie Allegro). */
   hideCreateCommands = false
   /** ile pierwszych odczytów komendy stanów zwróci `taskCount.total = 0` (zadania jeszcze niepoliczone). */
@@ -360,7 +361,7 @@ export class FakeAllegroZapis {
       if (this.cancelCommands.has(id)) return json(409, { errors: [{ code: 'COMMAND_ALREADY_EXISTS' }] })
       const shipmentId = String((body['input'] as Record<string, unknown> | undefined)?.['shipmentId'] ?? '')
       const ok = this.created.includes(shipmentId) && !this.cancelled.includes(shipmentId)
-      if (ok) {
+      if (ok && !this.cancelWithoutConfirmation) {
         this.cancelled.push(shipmentId)
         const s = this.wys.shipments.get(shipmentId)
         if (s) s['canceledDate'] = new Date(this.base.clock()).toISOString()

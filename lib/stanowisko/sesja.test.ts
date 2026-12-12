@@ -35,10 +35,10 @@ describe('poPrzelaczeniu', () => {
 })
 
 describe('komunikatPrzelaczenia', () => {
-  it('mówi, co zostaje niespakowane, i wprost, że odhaczenia giną; braki zostają', () => {
+  it('wskazuje odłożone zamówienie oraz zapisane ilości i braki', () => {
     expect(komunikatPrzelaczenia('SD 2/1', { numer: 'SD 1/1', zapisane: false, odhaczone: false, braki: false })).toBe('Przełączono na SD 2/1; SD 1/1 zostaje niespakowane.')
     expect(komunikatPrzelaczenia('SD 2/1', { numer: 'SD 1/1', zapisane: false, odhaczone: true, braki: true })).toBe(
-      'Przełączono na SD 2/1; SD 1/1 zostaje niespakowane. Odhaczenia z SD 1/1 wyzerowane, po ponownym skanie zbierasz je od nowa. Zapisane braki „Na półce nie było” zostają.',
+      'Przełączono na SD 2/1; SD 1/1 zostaje niespakowane. Zapisane ilości z SD 1/1 zobaczysz po ponownym otwarciu. Zapisane braki „Na półce nie było” zostają.',
     )
   })
   it('poprzednie już zapisane albo brak okna: zwykłe otwarcie', () => {

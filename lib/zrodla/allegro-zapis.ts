@@ -31,9 +31,9 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 /** Id formularza zamówienia: w Allegro UUID; dopuszczamy bezpieczny znakowo identyfikator (atrapy, sandbox). */
 const FORM = '[A-Za-z0-9-]{1,64}'
 
-type Method = 'GET' | 'PUT' | 'POST'
+export type AllegroWriteMethod = 'GET' | 'PUT' | 'POST' | 'PATCH'
 
-const WRITE_PATHS: readonly { method: Method; re: RegExp }[] = [
+const WRITE_PATHS: readonly { method: AllegroWriteMethod; re: RegExp }[] = [
   { method: 'PUT', re: new RegExp(`^/sale/offer-quantity-change-commands/${UUID}$`) },
   { method: 'GET', re: new RegExp(`^/sale/offer-quantity-change-commands/${UUID}(/tasks)?$`) },
   // zakończenie oferty przy stanie 0 i wznowienie oferty zakończonej przez Kompletor (END / ACTIVATE)
@@ -52,6 +52,8 @@ const WRITE_PATHS: readonly { method: Method; re: RegExp }[] = [
   { method: 'GET', re: new RegExp(`^/shipment-management/pickups/create-commands/${UUID}$`) },
   // wystawienie oferty (osobny wyłącznik konta `wystawianieOfertWlaczone`, lib/oferty/wystawianie.ts)
   { method: 'POST', re: /^\/sale\/product-offers$/ },
+  { method: 'PATCH', re: /^\/sale\/product-offers\/[0-9]{1,20}$/ },
+  { method: 'GET', re: new RegExp(`^/sale/product-offers/[0-9]{1,20}/operations/${UUID}$`) },
   // wiadomość do kupującego przypięta do zamówienia (osobny wyłącznik konta `wiadomosciWlaczone`)
   { method: 'POST', re: /^\/messaging\/messages$/ },
 ]
@@ -74,6 +76,7 @@ export interface AllegroWriteResult {
   bytes: Buffer | null
   contentType: string | null
   retryAfterMs: number | null
+  location?: string
 }
 
 /** Kody błędów Allegro z odpowiedzi (`errors[].code`), bez treści komunikatów (mogą powtarzać dane z żądania). */
@@ -160,7 +163,7 @@ export class AllegroWriter {
    * Jedno żądanie, bez ponowień. Sieć/timeout = SourceError (retryable: dla GET bezpieczny, dla zapisu decyduje adapter).
    * `binary` = oczekiwana odpowiedź w pliku (etykieta): Accept `application/octet-stream`.
    */
-  async send(method: Method, path: string, body: unknown, accessToken: string, o: { binary?: boolean; query?: Record<string, string>; timeoutMs?: number } = {}): Promise<AllegroWriteResult> {
+  async send(method: AllegroWriteMethod, path: string, body: unknown, accessToken: string, o: { binary?: boolean; query?: Record<string, string>; timeoutMs?: number } = {}): Promise<AllegroWriteResult> {
     assertAllegroWritePath(method, path)
     await this.throttle.wait()
     const headers: Record<string, string> = {
@@ -175,7 +178,7 @@ export class AllegroWriter {
       res = await fetchWithTimeout(
         this.fetchImpl,
         `${this.base}${path}${qs && qs.size ? `?${qs}` : ''}`,
-        { method, headers, ...(method !== 'GET' && body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}) },
+        { method, headers, ...(path.includes('/operations/') ? { redirect: 'manual' } : {}), ...(method !== 'GET' && body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}) },
         o.timeoutMs ?? WRITE_TIMEOUT_MS,
       )
     } catch {
@@ -209,6 +212,7 @@ export class AllegroWriter {
         json = null
       }
     }
-    return { status: res.status, body: json, lista, bytes: null, contentType, retryAfterMs }
+    const location = res.headers.get('location')
+    return { status: res.status, body: json, lista, bytes: null, contentType, retryAfterMs, ...(location ? { location } : {}) }
   }
 }

@@ -20,6 +20,8 @@ import { NUMER_NADANIA_GOTOWY } from '@/lib/wysylka/zdarzenia'
 import { sledzeniePrzesylek } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { zapiszSledzeniePrzewoznikow } from '@/lib/wysylka/automaty'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
+import { ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { packOrder } from '@/lib/rdzen/rozchod'
 import { checkoutForm } from './allegro-atrapa'
 import { defaultOption } from './allegro-wysylam-atrapa'
 import { API, AUTH, deliveryProposal, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegroZapis, UA } from './allegro-zapis-atrapa'
@@ -100,7 +102,7 @@ describe('bramki', () => {
 })
 
 describe('nadanie przez Wysyłam z Allegro', () => {
-  it('nadaje z profilu Allegro także wtedy, gdy reguła wskazuje fizycznego przewoźnika DPD', async () => {
+  it.each(['ręczne', 'automatyczne'] as const)('nadanie %s z profilu Allegro także gdy reguła wskazuje DPD', async (tryb) => {
     await regula()
     await db.carrierRule.updateMany({ where: { carrier: 'ALLEGRO' }, data: { carrier: 'DPD' } })
     const deliveryMethod = 'Allegro Kurier DPD'
@@ -124,15 +126,36 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     const b = await bramkaNadania(db, orderId!, deps())
     expect(b?.carrier).toBe('DPD')
     expect(b?.gabaryty.filter((g) => g.kod.startsWith('profil_'))).toEqual([{ kod: 'profil_flakon', nazwa: 'Karton na flakon' }])
-    const w = await utworzPrzesylke(db, { orderId: orderId!, gabaryt: 'profil_flakon', userId: 'u-test' }, deps())
+    let dane: ZlecenieNadania = { orderId: orderId!, gabaryt: 'profil_flakon', userId: 'u-test' }
+    if (tryb === 'automatyczne') {
+      const st = await db.printStation.create({ data: { code: 'allegro-1', name: 'Stanowisko Allegro', tokenHash: 'test-allegro-1', lastReportAt: new Date(), printers: [{ rola: 'TERMICZNA_1', nazwa: 'Zebra', stan: 'DOSTEPNA', zleceniaWKolejce: 0 }] } })
+      await packOrder(db, orderId!)
+      const drill = await db.packDrill.create({ data: { orderId: orderId!, actorId: 'u-test', startedAt: T0, finishedAt: T0, outcome: 'SPAKOWANE', parcelSize: 'DPD' } })
+      dane = { orderId: orderId!, userId: 'u-test', poPakowaniu: { drillId: drill.id, stationId: st.id } }
+      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('wyłączone') })
+      const para = { stationId: st.id, ruleId: b!.regula!.id }
+      expect(await ustawNadaniePoPakowaniu(db, para, true, 'u-test')).toBe(true)
+      await zapiszProfilePaczek(db, [profil, { ...profil, id: 'flakon_2' }], 'u-test')
+      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('jednego profilu') })
+      await zapiszProfilePaczek(db, [profil, { ...profil, id: 'shipx', operator: 'shipx' }], 'u-test')
+      expect(fake.created).toHaveLength(0)
+    }
+    const w = await utworzPrzesylke(db, dane, deps())
     expect(w).toMatchObject({ wynik: 'UTWORZONA' })
     expect([...fake.createCommands.values()][0]?.input.packages).toMatchObject([
       { type: 'PACKAGE', length: { value: 32 }, width: { value: 24 }, height: { value: 12 }, weight: { value: 1.3 } },
     ])
+    if (tryb === 'automatyczne') {
+      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'UTWORZONA', istniala: true })
+      expect(fake.created).toHaveLength(1)
+      expect(await db.shipment.count({ where: { orderId: orderId! } })).toBe(1)
+      expect(await db.printJob.findMany()).toMatchObject([{ stationId: dane.poPakowaniu!.stationId, status: 'OCZEKUJE' }])
+    }
   })
 
   it('przesyłka, numer nadania, etykieta i zdarzenie; powtórne kliknięcie nie tworzy drugiej', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     const w = await utworz(id)
     expect(w, JSON.stringify(w)).toMatchObject({ wynik: 'UTWORZONA', istniala: false })
@@ -221,6 +244,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
 
   it('anulowanie: komenda w Allegro, przesyłka ANULOWANA, ślad; następna przesyłka z nową referencją', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
@@ -252,6 +276,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
 
   it('po anulowaniu oczekujący zapis numeru do kanału zamknięty bez alertu, numer zamówienia wyczyszczony', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
@@ -272,6 +297,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
 
   it('zapis numeru po wyczerpanych ponowieniach (BLAD z alertem) zamknięty przy anulowaniu razem z alertem; cudzy alert zostaje', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
@@ -288,6 +314,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
 
   it('widok przesyłki pyta o anulowanie ten rejestr, który dostał (bez anulowania = bez przycisku)', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const reg = defaultRegistry()
@@ -297,6 +324,17 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     } } as unknown as AdapterRegistry
     expect((await widokPrzesylki(db, id, new Date(), reg))!.moznaAnulowac).toBe(true)
     expect((await widokPrzesylki(db, id, new Date(), bezAnulowania))!.moznaAnulowac).toBe(false)
+  })
+
+  it('usługa z carrierId ALLEGRO zachowuje etykietę i nie pokazuje anulowania', async () => {
+    await regula()
+    const id = await zamowienie()
+    expect((await utworz(id)).wynik).toBe('UTWORZONA')
+    const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
+    expect((await widokPrzesylki(db, id))?.moznaAnulowac).toBe(false)
+    expect(await anulujPrzesylke(db, s.id, { userId: 'u-test', deps: deps() })).toMatchObject({ wynik: 'BLAD' })
+    expect(fake.cancelCommands.size).toBe(0)
+    expect(await db.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { state: true } })).toEqual({ state: 'UTWORZONA' })
   })
 
   it('przewoźnik bez anulowania z Kompletora: odmowa bez żądania', async () => {

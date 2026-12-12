@@ -13,6 +13,7 @@ import { BladTresci } from './dokument'
 import { sprawdzSprzedaz, uzgodnij } from './faktury'
 import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
 import { czyZamowienieWObieguZk, mapujPozycjeZk, obiegZkWlaczony, pelnePozycjeZk } from './obieg-zk'
+import { BLAD_KSEF, stanKsefFakturowni } from './oczekiwanie-ksef'
 import { ilosciZAkcji, pasujeDoRezerwacji, rezerwacjaPowiazana, type PozycjeRezerwacji } from './rezerwacje'
 import { bezNabywcy, daneSprzedazy, nabywcaFaktury } from './sprzedaz-dane'
 import { FAKTUROWNIA_KEY, identyfikatorFakturowni as id, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
@@ -30,7 +31,7 @@ async function znajdz(api: KlientFakturowni, oid: string) {
 }
 
 export async function sprzedaj(db: PrismaClient, api: KlientFakturowni, orderId: string, u: UstawieniaFakturowni,
-  towary: ReadonlyMap<string, number>, now: Date, fetchApi: FetchLike, secrets: SecretSource): Promise<'UZGODNIONY' | 'CZEKA' | 'POMINIETY'> {
+  towary: ReadonlyMap<string, number>, now: Date, fetchApi: FetchLike, secrets: SecretSource): Promise<'UZGODNIONY' | 'CZEKA' | 'CZEKA_KSEF' | 'POMINIETY'> {
   if (!obiegZkWlaczony(u) || !u.dokumenty || !u.magazynId) return 'POMINIETY'
   const organizationId = organizationIdOf(db)
   const where = { organizationId_orderId: { organizationId, orderId } }
@@ -143,7 +144,9 @@ export async function sprzedaj(db: PrismaClient, api: KlientFakturowni, orderId:
   const wzId = String(id(doc.warehouse_document_id))
   if (migawka.doKsef) {
     const ksef = await api.odczyt(url, { 'fields[invoice]': 'gov_status,gov_id' })
-    if (ksef?.gov_status !== 'ok' || !ksef.gov_id) return 'CZEKA'
+    const stanKsef = stanKsefFakturowni(ksef?.gov_status, ksef?.gov_id)
+    if (stanKsef === 'BLAD_KSEF') throw new BladTresci(BLAD_KSEF)
+    if (stanKsef === 'CZEKA_KSEF') return stanKsef
   }
   await runTx(db, async tx => {
     await aktualne(tx)

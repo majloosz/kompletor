@@ -3,7 +3,7 @@
 // zakładki ze słownika (bez „naprawdę / na sucho”), tryb raz w nagłówku, „Pakuj” przy zamówieniu i kurierze
 // (okno pakowania nad kolejką), lokalizacja i koszyk przy pozycjach, przyciski „Otwórz stanowisko” i „Koszyki”.
 import Link from 'next/link'
-import { CARRIER_SHORT, countdownText, dayLabel } from '@/lib/pakowanie/harmonogram'
+import { CARRIER_SHORT, countdownText, dayLabel, warsawMinute } from '@/lib/pakowanie/harmonogram'
 import { isUrgent, zakladkiKolejki, type QueueGroup } from '@/lib/pakowanie/kolejka'
 import { arrivalText, isQueueTab, packingQueue, QUEUE_TABS, type QueueRow, type QueueTab } from '@/lib/pakowanie/dane'
 import { tekstPodgladu, tekstRaportu } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
@@ -19,7 +19,8 @@ import { idZamowien } from '@/lib/stanowisko/zamowienia'
 import { Miniatura } from '../_komponenty/miniatura'
 import { StanDrukarek } from '../_komponenty/stan-drukarek'
 import { KlikalneWiersze } from '../_komponenty/wiersze'
-import { przyjechal } from './akcje'
+import { przypnijDoKolejki, przyjechal } from './akcje'
+import { Odliczanie } from './odliczanie'
 import { NakladkaPakowania } from './nakladka'
 import { PrzyjechalPrzycisk, Zaznaczanie, ZaznaczKuriera, ZaznaczoneWKurierze } from './zaznaczanie'
 import { PanelKuriera, PrzelacznikKuriera, SekcjaKuriera } from './sekcja-kuriera'
@@ -270,6 +271,7 @@ function Wiersze({ rows, now, canPack, back, zones }: { rows: QueueRow[]; now: D
               </td>
               <td data-label="Status">
                 <StatusZamowienia status={o.status} />
+                {o.termin && <TerminZamowienia termin={o.termin} now={now} />}
               </td>
               <td data-label="Strefa i koszyk">
                 <div className="chips">
@@ -297,6 +299,14 @@ function Wiersze({ rows, now, canPack, back, zones }: { rows: QueueRow[]; now: D
                     <PrzyciskLink href={pakujHref(back, [o.id])} prefetch={false} scroll={false} rozmiar="sm" aria-label={`Pakuj ${o.number}`}>
                       Pakuj
                     </PrzyciskLink>
+                  )}
+                  {!spakowane && (
+                    <form action={przypnijDoKolejki}>
+                      <input type="hidden" name="orderId" value={o.id} />
+                      <button className="btn small" type="submit" name="przypnij" value={o.pinnedAt ? 'nie' : 'tak'} aria-label={`${o.pinnedAt ? 'Odepnij' : 'Przypnij'} ${o.number} w kolejce najpilniejszych`}>
+                        {o.pinnedAt ? 'Odepnij' : 'Przypnij'}
+                      </button>
+                    </form>
                   )}
                 </td>
               )}
@@ -327,6 +337,21 @@ function Wiersze({ rows, now, canPack, back, zones }: { rows: QueueRow[]; now: D
   )
 }
 
+function TerminZamowienia({ termin, now }: { termin: NonNullable<QueueRow['termin']>; now: Date }) {
+  const { allegro, odbior, ostrzezenie } = termin
+  const chwila = allegro?.length === 10 ? null : allegro ? new Date(allegro) : null
+  const data = (t: Date) => dayLabel(toWarsaw(t).day, warsawMinute(t), now)
+  const odliczaj = odbior ?? chwila
+  return (
+    <>
+      {allegro && <span className="sub">Nadanie Allegro {chwila ? data(chwila) : dayLabel(allegro, null, now)}</span>}
+      {odbior && <span className="sub">Odbiór {data(odbior)}</span>}
+      {odliczaj && <span className="sub"><Odliczanie doMs={odliczaj.getTime()} terazMs={now.getTime()} doOdbioru={!!odbior} /></span>}
+      {ostrzezenie && <span className="sub"><Odznaka ton="ostrzezenie">{ostrzezenie}</Odznaka></span>}
+    </>
+  )
+}
+
 export default async function Pakowanie({ searchParams }: Props) {
   const ctx = await requireSession()
   const sp = await searchParams
@@ -334,7 +359,8 @@ export default async function Pakowanie({ searchParams }: Props) {
   const anyWork = accs.some((a) => a.active && a.statusMode === 'PRACA')
   const zadana: QueueTab = isQueueTab(one(sp.zakladka)) ? (one(sp.zakladka) as QueueTab) : anyWork ? 'naprawde' : 'na_sucho'
   const page = Math.max(1, Number(one(sp.strona)) || 1)
-  const zapytaj = (tab: QueueTab) => packingQueue(ctx.db, { tab, zone: one(sp.strefa) ?? ZONE_FILTER_ALL, page, accounts: accs })
+  const pilne = one(sp.kolejnosc) === 'pilne'
+  const zapytaj = (tab: QueueTab) => packingQueue(ctx.db, { tab, zone: one(sp.strefa) ?? ZONE_FILTER_ALL, page, accounts: accs, najpilniejsze: pilne })
   const [pierwsza, automaty] = await Promise.all([zapytaj(zadana), automatyWysylki(ctx.db)])
   // pusta „Pakowanie próbne” jest ukryta, a jej adres pokazuje „Do spakowania” (bez pustej strony)
   const { zakladka: tab, widoczne: zakladki } = zakladkiKolejki(pierwsza.tabCounts, zadana)
@@ -344,7 +370,7 @@ export default async function Pakowanie({ searchParams }: Props) {
   const now = q.now
   const qs = (patch: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams()
-    const all = { zakladka: tab, strefa: zone, strona: q.page, ...patch }
+    const all = { zakladka: tab, strefa: zone, strona: q.page, kolejnosc: pilne ? 'pilne' : undefined, ...patch }
     for (const [k, v] of Object.entries(all)) {
       if (v === undefined || (k === 'strona' && Number(v) === 1) || (k === 'strefa' && v === ZONE_FILTER_ALL)) continue
       p.set(k, String(v))
@@ -357,9 +383,9 @@ export default async function Pakowanie({ searchParams }: Props) {
   const canSettings = ctx.permissions.has('ustawienia')
   const canPack = ctx.permissions.has('pakowanie.stanowisko')
   // zamawianie kuriera: tylko z uprawnieniem do „Przyjechał” i tylko u przewoźników z włączonym zamawianiem w koncie
-  const kurier = canArrive && tab !== 'na_sucho' ? await stanZamawianiaKuriera(ctx.db) : new Map<string, StanKuriera>()
+  const kurier = canArrive && tab !== 'na_sucho' && !pilne ? await stanZamawianiaKuriera(ctx.db) : new Map<string, StanKuriera>()
   // pola zaznaczenia mają tylko niespakowane (spakowane liczy pasek kuriera)
-  const onPage = q.groups.reduce((s, g) => s + idDoPakowania(g.orders).length, 0)
+  const onPage = q.najpilniejsze ? idDoPakowania(q.najpilniejsze).length : q.groups.reduce((s, g) => s + idDoPakowania(g.orders).length, 0)
   // rozwinięte sekcje kurierów z ciasteczka (domyślnie wszystkie zwinięte)
   const rozwiniete = new Set(rozwinieteZ((await cookies()).get(CIASTKO_ROZWINIETE)?.value))
   // okno pakowania nad kolejką: bez uprawnienia stanowiska parametr nic nie otwiera
@@ -370,7 +396,7 @@ export default async function Pakowanie({ searchParams }: Props) {
       ? `${SLOWNIK.pakowanieProbne}: ${q.zoneCounts.wszystkie} zamówień. Sklep i stany bez zmian, ćwiczenie przed przejściem.`
       : tab === 'etykiety'
         ? 'Zamówienia spakowane, którym brakuje etykiety przewoźnika.'
-        : `${q.zoneCounts.wszystkie} do spakowania · kurierzy od najbliższego odbioru`
+        : `${q.zoneCounts.wszystkie} do spakowania`
   return (
     <>
       <NaglowekStrony
@@ -428,6 +454,13 @@ export default async function Pakowanie({ searchParams }: Props) {
         </PustyStan>
       ) : (
         <>
+          <Zakladki
+            etykieta="Kolejność pakowania"
+            zakladki={[
+              { href: qs({ kolejnosc: undefined, strona: undefined }), etykieta: 'Według kuriera', aktywna: !pilne },
+              { href: qs({ kolejnosc: 'pilne', strona: undefined }), etykieta: 'Najpilniejsze', aktywna: pilne },
+            ]}
+          />
           {q.zones.length > 0 && (
             <div className="zones" role="group" aria-label="Strefa magazynu">
               <span className="lbl">Strefa:</span>
@@ -441,19 +474,20 @@ export default async function Pakowanie({ searchParams }: Props) {
             </div>
           )}
 
-          {q.groups.length === 0 ? (
+          {(q.najpilniejsze?.length ?? q.groups.length) === 0 ? (
             <PustyStan
               tytul="Nic do spakowania"
               akcja={tab === 'naprawde' && !anyWork && probne ? <PrzyciskLink href={qs({ zakladka: 'na_sucho', strona: undefined, strefa: undefined })}>{SLOWNIK.pakowanieProbne}</PrzyciskLink> : undefined}
             >
               {tab === 'naprawde' && !anyWork && probne
                 ? `Żadne konto sprzedaży nie jest jeszcze aktywne. Zamówienia z kont „${SLOWNIK.tylkoPodglad}” są w zakładce „${SLOWNIK.pakowanieProbne}”.`
-                : 'Zamówienia do realizacji pojawią się tu same, pogrupowane po kurierach.'}
+                : 'Zamówienia do realizacji pojawią się tu automatycznie.'}
             </PustyStan>
           ) : (
             <Zaznaczanie key={JSON.stringify(sp)} naStronie={onPage} canPack={canPack} tuKolejka={back} idsKuriera={q.idsKuriera}>
               <KlikalneWiersze>
-                {q.groups.map((g) => {
+                {q.najpilniejsze && <Wiersze rows={q.najpilniejsze} now={now} canPack={canPack} back={back} zones={q.zones} />}
+                {!q.najpilniejsze && q.groups.map((g) => {
                   const klucz = kluczKuriera(g.carrier)
                   const wszystkich = q.idsKuriera[klucz]?.length ?? null
                   return (

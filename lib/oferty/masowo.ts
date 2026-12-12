@@ -37,7 +37,19 @@ export interface PozycjaRaportu {
   blad?: string
 }
 
+export interface PodgladWierszaAllegro {
+  productId: string
+  klucz: string
+  skrot: string
+  tytul: string
+  kategoria: string | null
+  cena: string | null
+  stan: number
+  parametry: { nazwa: string; wartosc: string }[]
+}
+
 export interface RaportPrzygotowania {
+  gotoweAllegro?: PodgladWierszaAllegro[]
   produkty: number
   kanaly: RaportKanalu[]
   lista: PozycjaRaportu[]
@@ -110,6 +122,10 @@ export async function policzRaport(
           continue
         }
         if (!bledy.length) {
+          if (kafel.skrotPublikacji && (r.gotoweAllegro?.length ?? 0) < OFERTY_MASOWO_MAX_LISTY) {
+            (r.gotoweAllegro ??= []).push({ productId, klucz: k.klucz, skrot: kafel.skrotPublikacji, tytul: kafel.tytul, kategoria: kafel.kategoria, cena: kafel.cena, stan: kafel.stan,
+              parametry: kafel.parametry.flatMap(p => p.wartosc ? [{ nazwa: p.nazwa, wartosc: p.wartosc }] : []) })
+          }
           rk.gotowe++
           continue
         }
@@ -220,7 +236,14 @@ export function przebiegZeStats(stats: Prisma.JsonValue | null): { produkty: num
     return [{ productId: p['productId'], klucz: p['klucz'], kanal, problemy: pr, ...(typeof p['blad'] === 'string' ? { blad: p['blad'] } : {}) }]
   })
   const pominieto = liczba(stats['pominieto'])
-  return { produkty, raport: { produkty, kanaly, lista, ...(pominieto ? { pominieto } : {}) } }
+  const gotoweAllegro: PodgladWierszaAllegro[] = ((Array.isArray(stats['gotoweAllegro']) ? stats['gotoweAllegro'] : []) as unknown[]).filter(isObj).flatMap(w => {
+    if (typeof w['productId'] !== 'string' || !ID_RE.test(w['productId']) || typeof w['klucz'] !== 'string' || !/^ALLEGRO\.[a-z0-9_-]+$/i.test(w['klucz']) || typeof w['skrot'] !== 'string' || !/^[a-f0-9]{64}$/.test(w['skrot']) || typeof w['tytul'] !== 'string') return []
+    const parametry = (Array.isArray(w['parametry']) ? w['parametry'] : []).filter(isObj).flatMap(p => typeof p['nazwa'] === 'string' && typeof p['wartosc'] === 'string'
+      ? [{ nazwa: p['nazwa'], wartosc: p['wartosc'] }] : [])
+    return [{ productId: w['productId'], klucz: w['klucz'], skrot: w['skrot'], tytul: w['tytul'], kategoria: typeof w['kategoria'] === 'string' ? w['kategoria'] : null,
+      cena: typeof w['cena'] === 'string' ? w['cena'] : null, stan: liczba(w['stan']), parametry }]
+  })
+  return { produkty, raport: { produkty, kanaly, lista, ...(pominieto ? { pominieto } : {}), ...(gotoweAllegro.length ? { gotoweAllegro } : {}) } }
 }
 
 const SELECT_PRZEBIEGU = { id: true, status: true, startedAt: true, finishedAt: true, error: true, stats: true } as const

@@ -15,6 +15,19 @@ const iso = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toIS
 const LOOKBACK = { initialLookbackMs: 24 * 3600_000 }
 const registry = new AdapterRegistry([ALLEGRO_DEFINITION])
 
+it('odczytuje termin nadania z dispatch.to i zachowuje datę bez godziny', () => {
+  const raw = checkoutForm({ id: 'termin', updatedAt: iso(0) })
+  const odczyt = (to: unknown) => allegroOrderFromApi({
+    ...raw,
+    delivery: { ...(raw.delivery as Record<string, unknown>), time: { to: '2026-11-05T13:00:00Z', dispatch: { to } } },
+  })
+  expect(odczyt('2026-11-03T14:00:00+01:00').dispatchDue).toBe('2026-11-03T13:00:00.000Z')
+  expect(odczyt('2026-11-04').dispatchDue).toBe('2026-11-04')
+  expect(odczyt(null).dispatchDue).toBeNull()
+  expect(odczyt('2026-02-31').dispatchDue).toBeUndefined()
+  expect(allegroOrderFromApi(raw).dispatchDue).toBeUndefined()
+})
+
 interface Opts {
   expiresAt?: string
   extraSecrets?: Record<string, string>

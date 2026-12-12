@@ -91,7 +91,7 @@ describe('strażnik ścieżek zapisu', () => {
   const U = '00000000-0000-4000-8000-000000000000'
   it.each([
     ['PUT', '/sale/offers/123'],
-    ['PATCH', `/sale/product-offers/123`],
+    ['PATCH', '/sale/product-offers/123/stock'],
     ['POST', `/sale/offer-quantity-change-commands/${U}`],
     ['DELETE', `/order/checkout-forms/${U}/shipments`],
     ['PUT', `/order/checkout-forms/${U}/fulfillment?x=1`],

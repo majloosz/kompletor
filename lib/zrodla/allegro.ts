@@ -247,7 +247,7 @@ export async function pollAllegroDeviceToken(c: AllegroOAuthClient, deviceCode: 
 export type AllegroGet = <T>(path: string, query: [string, string][]) => Promise<AllegroResponse<T>>
 
 /** jedyne ścieżki odczytu do ofertowania (kategorie, parametry, dopasowanie, katalog, oferty po sygnaturze). */
-export const ODCZYT_OFERT_ALLEGRO_RE = /^\/sale\/(categories(\/[0-9A-Za-z-]{1,64}(\/parameters)?)?|matching-categories|products|offers)$/
+export const ODCZYT_OFERT_ALLEGRO_RE = /^\/sale\/(categories(\/[0-9A-Za-z-]{1,64}(\/parameters)?)?|matching-categories|products|offers|product-offers\/[0-9]{1,20})$/
 
 /** Błąd odczytu katalogu/kategorii: status HTTP inny niż 2xx i 404. */
 export class AllegroOdczytError extends Error {
