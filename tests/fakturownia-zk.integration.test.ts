@@ -11,6 +11,7 @@ import { runTx } from '@/lib/rdzen/stan'
 import { cancelOrder, ingestOrder } from '@/lib/rdzen/zamowienia'
 import { bramkaNadania, pobierzEtykiete } from '@/lib/wysylka/nadanie'
 import { bramkaRecznej, zapiszReczna } from '@/lib/wysylka/reczna'
+import { wczytajZamowienia } from '@/lib/stanowisko/zamowienia'
 import { ORG_A, testDb, truncateAll } from './db'
 import { AtrapaFakturowni } from './fakturownia-atrapa'
 import { ACC, bundle, order, product, seedBase, T0 } from './rdzen-fixtures'
@@ -40,6 +41,46 @@ beforeEach(async () => {
 const przebieg = (api: AtrapaFakturowni) => przebiegFakturowni(db, { organizationId: ORG_A, now: T0, secrets: { env, envFallback: false }, fetch: api.fetch.bind(api), minIntervalMs: 0 })
 
 describe('ZK i kompletność RES', () => {
+  it('rezerwuje po SKU kanału bez katalogu, sumuje powtórki i sprawdza migawkę', async () => {
+    await db.orderStatusDef.create({ data: { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' } })
+    const api = new AtrapaFakturowni()
+    const id = (await ingestOrder(db, order([
+      { offerExternalId: '1', sku: 'LEDC4', qty: 1 },
+      { offerExternalId: '2', sku: 'ledc4', qty: 2 },
+    ]), { now: T0 })).orderId!
+    expect(await db.reservation.count({ where: { orderId: id } })).toBe(0)
+    expect(await przebieg(api)).toMatchObject({ rezerwacje: { BLAD: 1 } })
+    expect(await stan(id)).toMatchObject({ stan: 'OCZEKUJE', powod: expect.stringContaining('ledc4') })
+    expect(api.dokumenty).toHaveLength(0)
+
+    api.towary.push({ id: 101, code: 'LEDC4' })
+    expect(await przebieg(api)).toMatchObject({ rezerwacje: { UTWORZONA: 1 }, bledy: [] })
+    expect(api.dokumenty).toMatchObject([{ warehouse_actions: [{ product_id: 101, quantity: 3 }] }])
+    expect(await stan(id)).toMatchObject({ stan: 'POTWIERDZONA', pelne: { lokalnyMagazynId: 'glowny' } })
+    expect(await startPicking(db, id)).toBe('ZBIERANIE')
+    expect(await packOrder(db, id)).toMatchObject({ status: 'SPAKOWANE' })
+    await db.orderLine.updateMany({ where: { orderId: id, offerId: '1' }, data: { channelSku: 'INNY' } })
+    expect(await stan(id)).toMatchObject({ stan: 'OCZEKUJE', powod: expect.stringContaining('różnią się') })
+  })
+
+  it('łączy lokalne rezerwacje Allegro z towarem dostępnym tylko w Fakturowni', async () => {
+    await db.orderStatusDef.create({ data: { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' } })
+    const api = new AtrapaFakturowni()
+    api.towary.push({ id: 101, code: 'SKU-A' }, { id: 102, code: 'LEDC4' })
+    await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: { statusMode: 'PRACA' } })
+    const a = await product(db, 'SKU-A', 10)
+    const id = (await ingestOrder(db, order([
+      { productId: a, qty: 2 },
+      { offerExternalId: '18168737529', name: 'Lampki', sku: 'LEDC4', qty: 1 },
+    ], { channel: 'ALLEGRO' }), { now: T0 })).orderId!
+    expect(await przebieg(api)).toMatchObject({ rezerwacje: { UTWORZONA: 1 }, bledy: [] })
+    expect(api.dokumenty).toMatchObject([{ warehouse_actions: [{ product_id: 101, quantity: 2 }, { product_id: 102, quantity: 1 }] }])
+    expect(await stan(id)).toMatchObject({ stan: 'POTWIERDZONA' })
+    expect(await db.reservation.count({ where: { orderId: id } })).toBe(1)
+    const [paczka] = await wczytajZamowienia(db, [id])
+    expect(paczka?.pozycje).toContainEqual(expect.objectContaining({ nazwa: 'Lampki', sku: 'LEDC4', ilosc: 1 }))
+  })
+
   it('wznawia brakujące SKU spoza listy synchronizacji, rezerwuje cały zestaw i zwalnia RES po anulowaniu', async () => {
     const api = new AtrapaFakturowni()
     api.towary.push({ id: 101, code: 'SKU-A' })

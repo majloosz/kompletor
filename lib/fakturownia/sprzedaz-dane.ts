@@ -83,6 +83,30 @@ export async function daneSprzedazy(db: PrismaClient, api: KlientFakturowni, ord
   if (d.kind === 'ERROR') throw new BladTresci(d.message)
   if (!u.magazynId || d.paczkiDodatkowe || d.o.parentOrderId) throw new BladTresci('Wymagany magazyn i pełna paczka')
   const platnosc = formaPlatnosci(d.o.paymentMethod, d.o.paymentState, d.cfg.platnosci) === 'cod' ? 'cod' : 'transfer'
+  const linie = d.o.lines.filter(l => !l.removed)
+  const karty = new Map<number, Dok>()
+  const kartaTowaru = async (id: number, sku: string) => {
+    const card = karty.get(id) ?? await api.odczyt(`/products/${id}.json`)
+    if (!card || identyfikatorFakturowni(card.id) !== id || normalizujSku(card.code) !== sku || !tekst(card.name)) throw new BladTresci('Nie potwierdzono towaru do sprzedaży')
+    karty.set(id, card)
+    return card
+  }
+  for (const [i, pozycja] of d.pozycje.entries()) {
+    const row = linie[i]
+    if (row?.productId !== null || pozycja.qty <= pozycja.qtyOdrzucone) continue
+    const sku = normalizujSku(row.channelSku)
+    if (!sku) throw new BladTresci('Pozycja zamówienia nie ma SKU do sprawdzenia w Fakturowni')
+    const id = towary.get(sku)
+    if (!id) throw new BladTresci(`Brak jednoznacznego towaru dla SKU ${sku} w Fakturowni`)
+    pozycja.sku = sku
+    pozycja.rodzaj = 'STOCKED'
+    pozycja.naOferte = 1
+    pozycja.nazwa = tekst(row.channelName) || tekst((await kartaTowaru(id, sku)).name)
+    if (pozycja.stawkaVat === null) {
+      const { tax } = await kartaTowaru(id, sku)
+      pozycja.stawkaVat = String(tax) === '-1' ? 'zw' : stawka(String(tax))
+    }
+  }
   const p = zlozPozycjeDokumentu({
     totalGross: d.totalGross, pozycje: d.pozycje, wysylka: d.cfg.wysylka, kosztWysylki: d.kosztWysylki,
     rabatMaksProcent: d.cfg.rabatMaksProcent, pobranie: platnosc === 'cod', towarBezPowiazania: true,
@@ -99,7 +123,6 @@ export async function daneSprzedazy(db: PrismaClient, api: KlientFakturowni, ord
   const vatUe = !!vies && await viesAktywny(fetchApi, vies.kraj, vies.numer)
   const fs = d.chceFakture || vatUe || d.waluta !== 'PLN'
   const zagraniczna = [kontrahent.country, odbiorca?.dostawa?.kraj].some(kraj => kraj && kraj.toUpperCase() !== 'PL')
-  const karty = new Map<number, Dok>()
   for (const l of p.linie) {
     if (l.wysylka || l.usluga) continue
     if (zagraniczna && !vatUe && Number(l.stawkaVat) >= 17 && Number(l.stawkaVat) <= 27) l.stawkaVat = '23'
@@ -108,18 +131,13 @@ export async function daneSprzedazy(db: PrismaClient, api: KlientFakturowni, ord
     const sku = normalizujSku(l.sku)
     const vatZKarty = !vatUe && u.vatZKartySku?.includes(sku)
     if (!fs || vatZKarty) {
-      if (!karty.has(id)) {
-        const card = await api.odczyt(`/products/${id}.json`)
-        if (!card || identyfikatorFakturowni(card.id) !== id || normalizujSku(card.code) !== sku || !tekst(card.name)) throw new BladTresci('Nie potwierdzono towaru do sprzedaży')
-        karty.set(id, card)
-      }
-      const card = karty.get(id)!
+      const card = await kartaTowaru(id, sku)
       if (vatZKarty) l.stawkaVat = String(card.tax) === '-1' ? 'zw' : stawka(String(card.tax))
       else if (!fs && l.stawkaVat === '23' && u.paragonVat8Sku?.includes(sku)) l.stawkaVat = '8'
       if (!fs) l.nazwa = tekst(card.name)
     }
     if (fs) {
-      const row = d.o.lines[l.pozycja]
+      const row = linie[l.pozycja]
       if (row?.productId && !l.zestawSku && d.skuProduktu.get(row.productId) === l.sku && row.channelName?.trim()) l.nazwa = row.channelName.trim()
     }
   }

@@ -152,6 +152,16 @@ describe('podsumowanie pod pozycjami', () => {
   const html = (el: ReactElement) => renderToStaticMarkup(el)
   const karta = async (id: string) => (await daneKarty(db, id, { userId: 'u-test', uprawnienia: WLASCICIEL }, { env: ENV }))!
 
+  it('w ZK pokazuje SKU Allegro bez ostrzeżenia o lokalnym katalogu', async () => {
+    const { Pozycje } = await import('@/app/(panel)/zamowienia/[id]/pozycje')
+    const id = (await ingestOrder(db, order([{ offerExternalId: '18168737529', sku: 'LEDC4', qty: 1 }], { channel: 'ALLEGRO' }), { now: T0 })).orderId!
+    const d = await karta(id)
+    const s = html(h(Pozycje, { d, uprawnienia: WLASCICIEL, obiegZk: true }))
+    expect(s).toContain('LEDC4')
+    expect(s).not.toContain('bez powiązania z produktem')
+    expect(html(h(Pozycje, { d, uprawnienia: WLASCICIEL }))).toContain('bez powiązania z produktem')
+  })
+
   it('dostawa w spisie i „Razem do zapłaty” równe kwocie zamówienia; w edycji pole kosztu z kwotą z renderu', async () => {
     const { Pozycje } = await import('@/app/(panel)/zamowienia/[id]/pozycje')
     const a = await product(db, 'TEST-KUBEK', 10)

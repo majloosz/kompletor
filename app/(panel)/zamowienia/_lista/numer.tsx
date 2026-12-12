@@ -1,28 +1,22 @@
 'use client'
-// Pełny numer zamówienia z przyciskiem „Kopiuj” (numer Allegro bez ucinania „ALG 48c7f1b-4…”). Numer łamie
-// się w kolumnie zamiast znikać pod wielokropkiem; przycisk kopiuje sam numer z kanału, bez przedrostka.
-import Link from 'next/link'
+
 import { useState } from 'react'
 
-export function NumerZamowienia({ href, przedrostek, numer }: { href: string; przedrostek: string; numer: string }) {
-  const [skopiowany, setSkopiowany] = useState(false)
+export function NumerZamowienia({ etykieta, numer, tekst = numer }: { etykieta: string; numer: string; tekst?: string }) {
+  const [wynik, setWynik] = useState('')
   const kopiuj = async () => {
     try {
       await navigator.clipboard.writeText(numer)
-      setSkopiowany(true)
-      setTimeout(() => setSkopiowany(false), 1500)
+      setWynik('Skopiowano')
     } catch {
-      // bez dostępu do schowka: numer i tak da się zaznaczyć
+      setWynik('Nie udało się skopiować')
     }
+    setTimeout(() => setWynik(''), 1500)
   }
   return (
-    <span className="zl-numer">
-      <Link className="ord zl-numer-link" href={href}>
-        <span className="zl-przedrostek">{przedrostek}</span> {numer}
-      </Link>
-      <button type="button" className="zl-kopiuj" onClick={kopiuj} aria-label={`Kopiuj numer ${numer}`} title="Kopiuj numer">
-        {skopiowany ? 'Skopiowano' : 'Kopiuj'}
-      </button>
-    </span>
+    <button type="button" className="numer-zamowienia" onClick={kopiuj} aria-label={`Kopiuj numer ${etykieta} ${numer}`} title={`Kopiuj ${numer}`}>
+      {etykieta} {tekst}
+      <span className="small" role="status">{wynik && ` · ${wynik}`}</span>
+    </button>
   )
 }

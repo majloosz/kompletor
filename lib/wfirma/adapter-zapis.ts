@@ -10,7 +10,7 @@
 // na inny towar niż w paczce byłyby gorsze niż ręczna robota.
 //
 // Dane kontrahenta żyją tylko w pamięci tego wywołania (`odbiorca`): nie trafiają do logu, alertu ani komunikatu błędu.
-import type { Order, OrderPayment, PrismaClient } from '@prisma/client'
+import type { Order, OrderLine, OrderPayment, PrismaClient } from '@prisma/client'
 import type { OrderRecipient } from '../adaptery/kontrakt'
 import { kontrahentDoWystawienia } from '../odbiorca/przejscia'
 import { type FakturyWfirma, type InvoiceLine, type IssueResult, validateFound, WfirmaLimitError } from '../rdzen/rozchod'
@@ -143,7 +143,7 @@ export async function daneDokumentuZamowienia(
   | {
       kind: 'OK'
       o: Pick<Order, 'id' | 'parentOrderId' | 'paymentMethod' | 'paymentState' | 'wantInvoiceNip' | 'flags'> & {
-        lines: { channelName: string | null; productId: string | null }[]
+        lines: Pick<OrderLine, 'channelName' | 'channelSku' | 'productId' | 'removed'>[]
         payments: Pick<OrderPayment, 'kind' | 'amount' | 'paidAt'>[]
       }
       cfg: ReturnType<typeof parseKonfiguracjaFaktur>

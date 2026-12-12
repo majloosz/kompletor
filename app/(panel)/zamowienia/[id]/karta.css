@@ -132,15 +132,22 @@
 .kz-przyciski-regul { display: flex; flex-wrap: wrap; gap: var(--odstep-2); }
 .kz-przyciski-regul form { margin: 0; }
 
-/* ---------- układ karty (pomysł układu z TwojOMS, MIT; style własne na tokenach) ----------
-   nagłówek → trzy równe karty danych → pozycje → przesyłka | płatność → dokument | zwroty i notatki → historia */
-.kz-dane { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--odstep-4); align-items: stretch; margin-bottom: var(--odstep-4); }
-.kz-dane > .card + .card { margin-top: 0; }
-/* formularz danych klienta (`?edytuj=klient`) zajmuje dwie kolumny, „Szczegóły zamówienia” trzecią */
-.kz-dane-formularz { grid-column: span 2; }
-.kz-dane .dl { overflow-wrap: anywhere; }
-.kz-dwie { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--odstep-4); align-items: start; margin-bottom: var(--odstep-4); }
-.kz-dwie > .card + .card { margin-top: 0; }
+.kz-dane, .kz-dwie { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--odstep-4); align-items: start; margin-bottom: var(--odstep-4); }
+.kz-dane { align-items: stretch; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kz-dane > .card + .card, .kz-dwie > .card + .card { margin-top: 0; }
+.kz-dane-formularz { grid-column: 1 / -1; }
+.kz-dane .dl, .kz-informacje .dl { row-gap: var(--odstep-1); overflow-wrap: anywhere; }
+.kz-informacje.card { padding: 0; gap: 0; align-items: stretch; }
+.kz-informacje > .card { border: 0; box-shadow: none; background: transparent; }
+.kz-informacje > .card + .card { border-left: 1px solid var(--kolor-linia); border-radius: 0; }
+#dostawa { margin-bottom: var(--odstep-4); }
+:is(.kz-dane, #pozycje, #dostawa, .kz-dwie) .ui-sekcja-glowa h2 {
+  font-size: var(--tekst-lg); letter-spacing: normal; text-transform: none; color: var(--kolor-tekst);
+}
+:is(.kz-dane, .kz-dwie) .ui-sekcja:not(.ui-sekcja-w-edycji) > .ui-sekcja-glowa,
+:is(#pozycje, #dostawa):not(.ui-sekcja-w-edycji) > .ui-sekcja-glowa { background: transparent; }
+.kz-dane .ui-sekcja-edytuj, #pozycje .ui-sekcja-edytuj { border: 1px solid var(--kolor-linia-mocna); padding-inline: var(--odstep-2); color: var(--kolor-tekst-2); }
+.kz-informacje .btn, #dostawa .btn { border-radius: var(--promien-pelny); }
 .kz-kolumna { display: flex; flex-direction: column; gap: var(--odstep-4); min-width: 0; }
 .kz-kolumna > .card + .card { margin-top: 0; }
 .kz-kolumna:empty { display: none; }
@@ -167,7 +174,7 @@
 }
 @media (max-width: 760px) {
   .kz-dane, .kz-dwie { grid-template-columns: minmax(0, 1fr); }
-  .kz-dane-formularz { grid-column: 1 / -1; }
+  .kz-informacje > .card + .card { border-left: 0; border-top: 1px solid var(--kolor-linia); }
   .kz-suma { align-items: stretch; text-align: left; }
   .kz-suma-kwoty { justify-content: space-between; gap: var(--odstep-2) var(--odstep-4); }
 }

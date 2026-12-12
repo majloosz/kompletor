@@ -41,6 +41,7 @@ function Linia({ l }: { l: ListLine }) {
           {l.bundle && <span className="zp-z"> (zestaw)</span>}
           {l.digital && <span className="zp-z"> (bez stanu)</span>}
         </span>
+        {l.sku && <span className="zp-sku">SKU: {l.sku}</span>}
         {miss && <span className="zp-brak">{missingText(l)}</span>}
         {/* brak z przedsprzedaży: towar dopiero przyjdzie, to nie zwykły brak */}
         {miss && l.przedsprzedaz && <span className="chip blue" style={{ marginLeft: 6 }}>Przedsprzedaż</span>}

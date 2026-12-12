@@ -345,7 +345,7 @@ export async function wczytajZamowienia(db: Db, ids: string[], opcje: { tx?: Pri
       const p = l.productId ? lineProd.get(l.productId) : undefined
       const opcje = opcjeLinii(l.channelOptions)
       if (!p) {
-        pozycje.push({ klucz: `${l.id}:`, orderLineId: l.id, productId: null, nazwa: 'Pozycja bez powiązania z produktem', dopisek: null, ...opcje, sku: null, lokalizacja: null, ilosc: q, jednostka: 'szt' })
+        pozycje.push({ klucz: `${l.id}:`, orderLineId: l.id, productId: null, nazwa: l.channelName || l.channelSku || 'Pozycja bez powiązania z produktem', dopisek: null, ...opcje, sku: l.channelSku, lokalizacja: null, ilosc: q, jednostka: 'szt' })
         continue
       }
       // produkt bez stanu (e-book): bez rezerwacji, nie do zebrania — poza kartą i oknem pakowania

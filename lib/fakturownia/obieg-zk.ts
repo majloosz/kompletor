@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Order, Prisma } from '@prisma/client'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { obiekt } from '../pomocniki/json'
-import { loadCatalog, partsOf, type Db, type Tx } from '../rdzen/stan'
+import { DEFAULT_WAREHOUSE, loadCatalog, partsOf, type Db, type Tx } from '../rdzen/stan'
 import { FAKTUROWNIA_KEY, normalizujSku, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
 
 type ZamowienieZk = Pick<Order, 'id' | 'channel' | 'channelAccountId' | 'flags' | 'status'>
@@ -35,11 +35,18 @@ export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<Peln
   ])
   const katalog = await loadCatalog(db, linie.flatMap((l) => l.productId && l.qty > l.qtyRejected ? [l.productId] : []))
   const oczekiwane = new Map<string, number>()
+  const zKanalu = new Map<string, number>()
   for (const l of linie) {
     const ilosc = l.qty - l.qtyRejected
     if (ilosc <= 0) continue
-    const produkt = l.productId && katalog.get(l.productId)
-    if (!produkt) return { powod: l.channelSku ? `Brak powiązania produktu dla SKU ${l.channelSku}.` : 'Pozycja zamówienia nie ma przypisanego produktu z SKU.' }
+    if (!l.productId) {
+      const sku = normalizujSku(l.channelSku)
+      if (!sku) return { powod: 'Brak SKU pozycji z kanału. Nie można sprawdzić towaru w Fakturowni.' }
+      zKanalu.set(sku, (zKanalu.get(sku) ?? 0) + ilosc * 1000)
+      continue
+    }
+    const produkt = katalog.get(l.productId)
+    if (!produkt) return { powod: 'Brakuje produktu magazynowego w katalogu Kompletora.' }
     const skladniki = partsOf(produkt)
     if (produkt.kind === 'BUNDLE' && !skladniki.length) return { powod: 'Zestaw nie ma składników magazynowych.' }
     for (const s of skladniki) oczekiwane.set(JSON.stringify([l.id, s.productId]), s.perUnit * ilosc)
@@ -56,7 +63,7 @@ export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<Peln
   if (brak || poLinii.size !== oczekiwane.size || [...oczekiwane].some(([klucz, ilosc]) => poLinii.get(klucz) !== ilosc))
     return { powod: 'Czeka na lokalną rezerwację całego towaru z zamówienia.' }
   if (magazyny.size > 1) return { powod: 'Pozycje zamówienia są zarezerwowane w kilku magazynach.' }
-  const lokalnyMagazynId = [...magazyny][0] ?? null
+  const lokalnyMagazynId = [...magazyny][0] ?? (zKanalu.size ? DEFAULT_WAREHOUSE : null)
   const produkty = await db.product.findMany({
     where: { id: { in: [...poProdukcie.keys()] } },
     select: { id: true, sku: true, unit: true, kind: true },
@@ -69,8 +76,10 @@ export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<Peln
     if (!sku) return { powod: 'Produkt magazynowy nie ma SKU w Kompletorze.' }
     const tysiaczne = poProdukcie.get(p.id)! * (p.unit === 'KG' ? 1 : 1000)
     if (p.kind !== 'STOCKED' || !Number.isSafeInteger(tysiaczne) || tysiaczne <= 0) return { powod: `Nieprawidłowa pozycja magazynowa SKU ${sku}.` }
-    pozycje.push({ id: p.id, sku, tysiaczne })
+    pozycje.push({ id: p.id, sku, tysiaczne: tysiaczne + (zKanalu.get(sku) ?? 0) })
+    zKanalu.delete(sku)
   }
+  for (const sku of [...zKanalu.keys()].sort()) pozycje.push({ id: `sku:${sku}`, sku, tysiaczne: zKanalu.get(sku)! })
   const migawka = createHash('sha256').update(JSON.stringify([lokalnyMagazynId, pozycje])).digest('hex')
   return { pozycje, lokalnyMagazynId, migawka }
 }

@@ -7,6 +7,7 @@
 // wyszukiwanie klienta po skrócie e-maila/telefonu albo po liście zamówień z wyszukiwania fragmentem (lib/klienci).
 import type { Carrier, Channel, InvoiceState, OrderStatus, PaymentState, Prisma, PrismaClient, ReturnStatus, ShipmentState } from '@prisma/client'
 import { cache } from 'react'
+import { wejsciaWStatus } from '@/lib/automaty/silnik'
 import { organizationIdOf } from '@/lib/db'
 import { fromWarsaw } from '@/lib/rdzen/kalendarz'
 import { flagsOf } from '@/lib/rdzen/rezerwacja'
@@ -284,22 +285,17 @@ export function ileFiltrow(f: FiltryListy): number {
 
 const DOBA_MS = 24 * 60 * 60_000
 
-/** Największa wartość kolumny `Int` w Postgresie (numer zamówienia BL). */
 const INT_MAX = 2_147_483_647
 
-/**
- * zamówienie po każdym ze swoich numerów: identyfikator z kanału, numer widoczny w kanale i numer zamówienia
- * BL (lista i karta pokazują go jako numer główny, np. Empik „EMP 165103969”). Numer BL tylko całą liczbą, bo to `Int`.
- */
 export function warunkiNumeru(fraza: string): Prisma.OrderWhereInput[] {
   const q = fraza.trim()
   if (!q) return []
   const out: Prisma.OrderWhereInput[] = []
   // numer przepisany z listy razem z przedrostkiem kanału („EMP 165103969”): szukamy też samego numeru
-  const bezPrzedrostka = /^\p{L}{2,4}\s+(\S+)$/u.exec(q)?.[1]
+  const bezPrzedrostka = /^(?:\p{L}{2,4}|Kompletor)\s+(\S+)$/u.exec(q)?.[1]
   for (const n of bezPrzedrostka ? [q, bezPrzedrostka] : [q]) {
     out.push({ externalId: { contains: n, mode: 'insensitive' } }, { channelNumber: { contains: n, mode: 'insensitive' } })
-    if (/^\d{1,10}$/.test(n) && Number(n) > 0 && Number(n) <= INT_MAX) out.push({ blOrderId: Number(n) })
+    if (/^\d{1,10}$/.test(n) && Number(n) > 0 && Number(n) <= INT_MAX) out.push({ blOrderId: Number(n) }, { kompletorNo: Number(n) })
   }
   return out
 }
@@ -373,11 +369,12 @@ export const SORT_DOMYSLNY: SortTabeli = { klucz: 'data', kierunek: 'malejaco' }
 
 function kolejnosc(s: SortTabeli): Prisma.OrderOrderByWithRelationInput[] {
   const d = s.kierunek === 'rosnaco' ? 'asc' : 'desc'
-  const pole: Prisma.OrderOrderByWithRelationInput = s.klucz === 'kwota' ? { totalGross: d } : s.klucz === 'numer' ? { externalId: d } : { createdAtChannel: d }
+  const pole: Prisma.OrderOrderByWithRelationInput = s.klucz === 'kwota' ? { totalGross: d } : s.klucz === 'numer' ? { kompletorNo: d } : { createdAtChannel: d }
   return [pole, { id: 'asc' }]
 }
 
 export interface WierszListy {
+  kompletorNo: number
   id: string
   channel: Channel
   channelAccountId: string
@@ -398,6 +395,7 @@ export interface WierszListy {
   paymentMethod: string
   totalGross: number
   createdAtChannel: Date
+  wStatusieOd: Date
   reservationDeadline: Date | null
   /** nieudana płatność online: kiedy towar wróci do sprzedaży / kiedy wrócił (zamówienie czeka na płatność) */
   stockReleaseAt: Date | null
@@ -454,7 +452,7 @@ export async function stronaListy(db: Db, f: FiltryListy, o: { sort: SortTabeli;
   // Konto bez konfiguracji jak w rdzeniu (`kontoWPodgladzie`): tryb pracy.
   const wPracy = (z: (typeof lista)[number]) => konta.find((k) => k.channel === z.channel && k.channelAccountId === z.channelAccountId)?.statusMode !== 'CIEN'
   const przed = lista.filter((z) => PRZED_WYSYLKA.includes(z.status) && wPracy(z))
-  const [czekalNaTowar, zFakturaBl, waluty] = await Promise.all([
+  const [czekalNaTowar, zFakturaBl, waluty, wejscia] = await Promise.all([
     przed.length
       ? db.shortage.findMany({ where: { orderId: { in: przed.map((z) => z.id) }, resolvedBy: 'system:faktura-bl' }, select: { orderId: true }, distinct: ['orderId'] })
       : [],
@@ -463,6 +461,7 @@ export async function stronaListy(db: Db, f: FiltryListy, o: { sort: SortTabeli;
       lista.filter((z) => PRZED_SPAKOWANIEM.includes(z.status as (typeof PRZED_SPAKOWANIEM)[number]) && wPracy(z)),
     ),
     walutyZamowien(db, lista), // jedno zapytanie na stronę, po id zamówień
+    wejsciaWStatus(db, lista.map((z) => z.id)),
   ])
   const czekal = new Set(czekalNaTowar.map((s) => s.orderId))
   return {
@@ -473,6 +472,7 @@ export async function stronaListy(db: Db, f: FiltryListy, o: { sort: SortTabeli;
       channel: z.channel,
       channelAccountId: z.channelAccountId,
       externalId: z.externalId,
+      kompletorNo: z.kompletorNo,
       blOrderId: z.blOrderId,
       parentOrderId: z.parentOrderId,
       channelNumber: z.channelNumber,
@@ -485,6 +485,7 @@ export async function stronaListy(db: Db, f: FiltryListy, o: { sort: SortTabeli;
       paymentMethod: z.paymentMethod,
       totalGross: num(z.totalGross),
       createdAtChannel: z.createdAtChannel,
+      wStatusieOd: wejscia.get(z.id)?.at ?? z.createdAt,
       reservationDeadline: z.reservationDeadline,
       stockReleaseAt: z.stockReleaseAt,
       stockReleasedAt: z.stockReleasedAt,

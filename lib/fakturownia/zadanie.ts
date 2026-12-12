@@ -98,10 +98,12 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
       : []
     const kwalifikacja: Prisma.OrderWhereInput = {
       status: { in: [...STATUSY_REZERWACJI] },
-      OR: konta.map((konto) => ({
-        ...konto,
-        reservations: { some: { state: 'ACTIVE', ...(!(zk && kanalObieguZk(konto.channel)) ? { productId: { in: zPodzbioru } } : {}) } },
-      })),
+      OR: konta.map((konto) => zk && kanalObieguZk(konto.channel)
+        ? { ...konto, OR: [
+            { reservations: { some: { state: 'ACTIVE' } } },
+            { lines: { some: { removed: false, productId: null } } },
+          ] }
+        : { ...konto, reservations: { some: { state: 'ACTIVE', productId: { in: zPodzbioru } } } }),
       events: { some: { kind: 'PRZYJETE', createdAt: { gte: new Date(u.rezerwacjeOd) } } },
       invoices: { none: { state: { in: ['SENDING', 'UNKNOWN', 'ISSUED'] } } },
     }

@@ -30,7 +30,7 @@ beforeEach(async () => {
   await skonfigurujObiegFakturowni(db, env, now)
 })
 
-async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, wariant?: 'cod' | 'eur') {
+async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, wariant?: 'cod' | 'eur' | 'sku' | 'tylkoSku') {
   if (allegro) {
     await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: {
       adapterKey: 'allegro.zapis.v1', statusMode: 'PRACA', config: { apiUrl: API, authUrl: AUTH, userAgent: UA, zapisWlaczony: true },
@@ -49,14 +49,20 @@ async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, war
   ]
   const wykonaj = () => przebiegFakturowni(db, { organizationId: ORG_A, now, secrets: { env, envFallback: false }, fetch: api.fetch.bind(api), minIntervalMs: 0 })
   const p = await product(db, 'BOMBKA-1', 10)
-  const totalGross = 20 + kosztWysylki
-  const orderId = (await ingestOrder(db, order([{ productId: p, qty: 2 }], {
+  const linie: Parameters<typeof order>[0] = wariant === 'tylkoSku' ? [] : [{ productId: p, qty: 2 }]
+  if (wariant === 'sku' || wariant === 'tylkoSku') {
+    await db.orderStatusDef.create({ data: { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' } })
+    api.towary.push({ id: 102, name: 'Lampki z karty', code: 'LEDC4', tax: 8 })
+    linie.push({ offerExternalId: 'LED', sku: 'ledc4', name: 'Lampki z kanału', qty: 1, vatRate: wariant === 'tylkoSku' ? null : '23.00' })
+  }
+  const totalGross = linie.reduce((suma, l) => suma + 10 * l.qty, kosztWysylki)
+  const orderId = (await ingestOrder(db, order(linie, {
     channel: allegro ? 'ALLEGRO' : 'WOO_SD', totalGross, shippingCostGross: kosztWysylki, wantInvoiceNip: faktura,
     currency: wariant === 'eur' ? 'EUR' : 'PLN',
     ...(wariant === 'cod' ? { paymentState: 'COD' as const, paymentMethod: 'za pobraniem' }
       : { paidAt: new Date('2026-10-13T23:15:00Z'), paidAmount: totalGross }),
   }), { now })).orderId!
-  await db.orderLine.updateMany({ where: { orderId }, data: { channelName: 'Bombka Woo', vatRate: wariant === 'eur' ? '19' : undefined } })
+  await db.orderLine.updateMany({ where: { orderId, productId: p }, data: { channelName: 'Bombka Woo', vatRate: wariant === 'eur' ? '19' : undefined } })
   await zapiszRekordKlienta(db, orderId, { ...PUSTY_REKORD,
     dostawa: { imieNazwisko: 'Jan Testowy', firma: null, ulica: 'Testowa 1', numerDomu: null, numerLokalu: null, kodPocztowy: '00-001', miasto: 'Testowo', kraj: wariant === 'eur' ? 'DE' : 'PL' },
     faktura: faktura ? { nazwa: 'Firma Testowa', nip: '5260001246', ulica: 'Testowa 1', kodPocztowy: '00-001', miasto: 'Testowo', kraj: 'PL' } : null,
@@ -77,6 +83,31 @@ async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, war
 }
 
 describe('Woo, od etykiety do dokumentu i rozchodu', () => {
+  it('zamyka sprzedaż z samym SKU kanału bez lokalnego ruchu magazynowego', async () => {
+    const { api, wykonaj, orderId, status } = await przygotuj(false, false, 0, 'tylkoSku')
+    expect(await db.reservation.count({ where: { orderId } })).toBe(0)
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(api.faktury).toMatchObject([{ kind: 'receipt', price_gross: '10.00', positions: [{ product_id: 102, quantity: '1', tax: '8' }] }])
+    expect(api.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 102, quantity: '1' }] }])
+    expect(await status()).toBe('WYSLANE')
+  })
+
+  it.each([false, true])('rozlicza SKU z kanału bez produktu lokalnego razem z lokalną rezerwacją (faktura: %s)', async (faktura) => {
+    const { api, wykonaj, orderId, status } = await przygotuj(faktura, false, 0, 'sku')
+    expect(await db.orderLine.findFirst({ where: { orderId, channelSku: 'ledc4' } })).toMatchObject({ productId: null })
+    expect(api.dokumenty).toMatchObject([{ kind: 'res', warehouse_actions: expect.arrayContaining([expect.objectContaining({ product_id: 102 })]) }])
+    api.ksef = true
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(api.faktury).toMatchObject([{ kind: faktura ? 'vat' : 'receipt', price_gross: '30.00', positions: expect.arrayContaining([
+      expect.objectContaining({ product_id: 101, quantity: '2' }),
+      expect.objectContaining({ product_id: 102, quantity: '1', name: faktura ? 'Lampki z kanału' : 'Lampki z karty', tax: '23', total_price_gross: '10.00' }),
+    ]) }])
+    expect(api.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: expect.arrayContaining([
+      expect.objectContaining({ product_id: 101, quantity: '2' }), expect.objectContaining({ product_id: 102, quantity: '1' }),
+    ]) }])
+    expect(await status()).toBe('WYSLANE')
+  })
+
   it('pobiera kartę płatnej dostawy, wystawia pozycję z ustawioną stawką i uzgadnia WZ bez usługi', async () => {
     const { api, wykonaj, status } = await przygotuj(false, false, 12.5)
     expect((await wykonaj()).bledy).toEqual([])
@@ -188,13 +219,14 @@ describe('Woo, od etykiety do dokumentu i rozchodu', () => {
 })
 
 describe('Allegro, od etykiety do potwierdzenia dokumentu', () => {
-  it('wstrzymuje wydanie do akceptacji PDF i nie wysyła go drugi raz', async () => {
-    const { api, wykonaj, status, orderId } = await przygotuj(true, true)
+  it.each([undefined, 'tylkoSku'] as const)('wstrzymuje wydanie do akceptacji PDF i nie wysyła go drugi raz (%s)', async (wariant) => {
+    const { api, wykonaj, status, orderId } = await przygotuj(true, true, 0, wariant)
     api.ksef = true
     await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
     const r = await wykonaj()
     expect(r.bledy).toEqual([expect.stringContaining('weryfikację PDF')])
     expect(await status()).toBe('SPAKOWANE')
+    await expect(moveOrder(db, orderId, 'ODEBRANE')).rejects.toThrow('tylko dla zamówienia bez wysyłki')
     const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'test', secrets: { env, envFallback: false }, fetch: async () => { throw new Error('brak połączenia') } })
     expect(Buffer.from(pdf.bytes).toString()).toContain('%PDF-')
     expect(api.dokumentyAllegro).toEqual([pdf.numer])

@@ -8,7 +8,7 @@
 // zamówienia — „Wysyłka” (odbiorca, adres, punkt, kontakt, sposób wysyłki, przewoźnik, koszt) i „Dane do faktury”.
 // Obie w odczycie; przy zamówieniu ręcznym „Edytuj” (`?edytuj=klient`) zamienia je na ten sam formularz co dotąd
 // (te same pola, akcja `wpiszKlienta`), a zapis i „Anuluj” wracają do odczytu.
-// (E2): zamówienie z kanału ma dwa osobne formularze: „Edytuj kupującego” w karcie „Wysyłka” (imię i nazwisko,
+// (E2): zamówienie z kanału ma dwa osobne formularze: „Edytuj kupującego” w karcie „Kupujący” (imię i nazwisko,
 // firma, telefon, e-mail; `?edytuj=kupujacy`) i „Edytuj” w „Dane do faktury” (bez danych / faktura imienna / na firmę,
 // nazwa, NIP, adres; `?edytuj=faktura`). W „Tylko podgląd” oba nieaktywne z powodem trybu, dane do faktury także po
 // dokumencie sprzedaży (`powodBlokadyFaktury`); na paczce dodatkowej oba nieaktywne z odsyłaczem do zamówienia
@@ -192,14 +192,14 @@ function Para({ e, children }: { e: string; children: React.ReactNode }) {
   )
 }
 
-/** Kontakt i kupujący w karcie „Wysyłka” (kupujący tylko, gdy jest kimś innym niż odbiorca albo ma login w kanale). */
+/** Kontakt i kupujący w karcie „Kupujący” (kupujący tylko, gdy jest kimś innym niż odbiorca albo ma login w kanale). */
 function Kontakt({ r, zamowieniaKlienta }: { r: RekordKlienta; zamowieniaKlienta: string | null }) {
   const n = r.nabywca
   const odbiorca = r.dostawa?.imieNazwisko ?? null
   const kupujacy = n?.imieNazwisko ?? null
   const firma = n?.firma ?? null
   return (
-    <dl className="dl kz-punkt">
+    <dl className="dl">
       <Para e="Telefon">{r.telefon ? <a href={`tel:${r.telefon.replace(/\s+/g, '')}`}>{r.telefon}</a> : '—'}</Para>
       <Para e="E-mail">{r.email ? <a href={`mailto:${r.email}`}>{r.email}</a> : '—'}</Para>
       {kupujacy && kupujacy !== odbiorca ? <Para e="Kupujący">{kupujacy}</Para> : null}
@@ -348,7 +348,7 @@ export async function KartyKlienta({ d, klient, powod, pelne, edytuj }: { d: Dan
   const zablokowane = podglad ?? (glowne ? PACZKA_DODATKOWA : k?.stan === 'BRAK' && powod !== 'KANAL_BEZ_ZRODLA' ? odswiez : null)
   // E3: powód widocznym tekstem także bez najechania myszą (telefon): akapit w karcie, przycisk odsyła do niego
   const opisBlokady = !podglad && glowne ? 'kl-paczka' : zablokowane ? 'kl-blokada' : undefined
-  // powód braku rekordu (odśwież albo popraw adres) stoi raz, w karcie „Wysyłka”; „Edytuj” danych do
+  // powód braku rekordu (odśwież albo popraw adres) stoi raz, w karcie „Kupujący”; „Edytuj” danych do
   // faktury odsyła do tego samego akapitu
   const bezRekordu = !podglad && !glowne && zablokowane === odswiez
   const opisBlokadyFaktury = !podglad && glowne ? 'df-paczka' : bezRekordu ? 'kl-blokada' : zablokowane ? 'df-blokada' : undefined
@@ -379,17 +379,11 @@ export async function KartyKlienta({ d, klient, powod, pelne, edytuj }: { d: Dan
   const zrodlo = k?.stan === 'PELNY' ? `Dane ${ZRODLO[k.zrodlo]}, odczyt ${when(k.odczytano, now)}${k.rewizja > 1 ? `, odświeżane ${k.rewizja - 1}×` : ''}.` : null
   return (
     <>
-      <Sekcja id="wysylka" tytul="Wysyłka" edycja={linkKupujacego}>
+      <Sekcja id="wysylka" tytul="Kupujący" edycja={linkKupujacego}>
         {edycjaKupujacego ? (
-          <>
-            {r && <AdresDostawy r={r} />}
-            <FormularzKupujacego key={`kup-${wersja}`} orderId={orderId} r={r} wersja={wersja} anulujHref={odczyt} />
-          </>
+          <FormularzKupujacego key={`kup-${wersja}`} orderId={orderId} r={r} wersja={wersja} anulujHref={odczyt} />
         ) : r ? (
-          <>
-            <AdresDostawy r={r} />
-            <Kontakt r={r} zamowieniaKlienta={linkZamowienKlienta(ctx, r)} />
-          </>
+          <Kontakt r={r} zamowieniaKlienta={linkZamowienKlienta(ctx, r)} />
         ) : k?.stan === 'SKROT' ? (
           <p className="kz-bez-marginesu">
             {skrotTekst(k.skrot)} <span className="muted small">Pełne dane widzi osoba z uprawnieniem „Dane klienta: pełny podgląd”.</span>
@@ -409,7 +403,6 @@ export async function KartyKlienta({ d, klient, powod, pelne, edytuj }: { d: Dan
             Dane klienta paczki dodatkowej (podział, dosłanie) zmieniasz na karcie zamówienia głównego: <Link href={`/zamowienia/${glowne}#wysylka`}>przejdź do zamówienia głównego</Link>.
           </p>
         )}
-        <SposobWysylki d={d} />
         {(zrodlo || przyciski || usun) && (
           <div className="kz-stopka-sekcji">
             {zrodlo && <p className="muted small kz-bez-marginesu">{zrodlo}</p>}
@@ -417,6 +410,10 @@ export async function KartyKlienta({ d, klient, powod, pelne, edytuj }: { d: Dan
             {usun}
           </div>
         )}
+      </Sekcja>
+      <Sekcja id="adres-dostawy" tytul="Adres dostawy">
+        {r && <AdresDostawy r={r} />}
+        <SposobWysylki d={d} />
       </Sekcja>
       <Sekcja id="dane-faktury" tytul="Dane do faktury" edycja={linkFaktury}>
         {edycjaFaktury ? (
@@ -426,7 +423,7 @@ export async function KartyKlienta({ d, klient, powod, pelne, edytuj }: { d: Dan
         ) : k?.stan === 'SKROT' ? (
           <p className="muted small kz-bez-marginesu">Pełne dane widzi osoba z uprawnieniem „Dane klienta: pełny podgląd”.</p>
         ) : k ? (
-          <p className="muted small kz-bez-marginesu">Brak danych klienta: szczegóły w karcie „Wysyłka”.</p>
+          <p className="muted small kz-bez-marginesu">Brak danych klienta: szczegóły w karcie „Kupujący”.</p>
         ) : (
           <p className="muted small kz-bez-marginesu">{BEZ_DANYCH}</p>
         )}

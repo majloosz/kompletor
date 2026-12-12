@@ -285,7 +285,7 @@ export async function queueRows(
       cwiczenie: cwiczenia.get(o.id) ?? null,
       koszyk: koszyki.get(o.id) ?? null,
       karta: kartaZamowienia.get(o.id) ?? null,
-      lines: lines.map(({ l, p }) => ({ lokalizacja: p ? (lok.get(p.id) ?? null) : null, zdjecie: p ? (zdj.get(p.id) ?? null) : null, title: p?.title ?? (l.channelName ? `${l.channelName} (bez powiązania z produktem)` : 'pozycja bez powiązania z produktem'), sku: p?.sku ?? l.channelSku ?? null, qty: l.qty, unit: p?.unit ?? 'SZT', bundle: p?.kind === 'BUNDLE', ...opcjeLinii(l.channelOptions) })),
+      lines: lines.map(({ l, p }) => ({ lokalizacja: p ? (lok.get(p.id) ?? null) : null, zdjecie: p ? (zdj.get(p.id) ?? null) : null, title: p?.title ?? l.channelName ?? l.channelSku ?? 'pozycja bez powiązania z produktem', sku: p?.sku ?? l.channelSku ?? null, qty: l.qty, unit: p?.unit ?? 'SZT', bundle: p?.kind === 'BUNDLE', ...opcjeLinii(l.channelOptions) })),
     }
   })
   return { rows, truncated, hidden, konczyBl }

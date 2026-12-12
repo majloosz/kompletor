@@ -76,14 +76,21 @@
 .zl-stan-ikona[data-ton='info'] { border-color: var(--kolor-info-linia); background: var(--kolor-info-tlo); color: var(--kolor-info); }
 
 /* ── komórki ── */
-.ui-tabela[data-tabela='zamowienia'] { table-layout: fixed; }
+@media (min-width: 761px) {
+  .zl-glowna .ui-tabela :is(th, td) { padding-inline: var(--odstep-2); }
+  .zl-glowna .ui-tabela th { font-size: var(--tekst-xs); text-transform: uppercase; white-space: normal; }
+  .zl-glowna .ui-tabela td { padding-block: min(var(--pad-komorki-y), var(--odstep-2)); line-height: var(--interlinia-ciasna); }
+  .zl-glowna td[data-kol='produkty'] { min-width: 15rem; }
+  .zl-glowna .zl-stan { display: inline-grid; grid-template-columns: repeat(2, 1fr); }
+  .zl-glowna td[data-kol='numer'] { min-width: 8rem; }
+  .zl-glowna .z-ch { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (min-width: 761px) and (max-width: 1350px) {
+  .zl-glowna .ui-tabela-ramka { overflow-x: auto; }
+  .zl-glowna .ui-tabela th { position: static; }
+}
 .ui-tabela[data-tabela='zamowienia'] .ui-kol-ck { width: 2.5rem; }
 .zl-numer { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--odstep-1) var(--odstep-2); }
-.zl-numer-link { overflow-wrap: anywhere; word-break: break-word; font-weight: var(--waga-polmocna); }
-.zl-przedrostek { color: var(--kolor-tekst-2); white-space: nowrap; }
-.zl-kopiuj { border: 0; background: none; padding: 0; font: inherit; font-size: var(--tekst-xs); color: var(--kolor-tekst-3); text-decoration: underline; cursor: pointer; min-height: auto; }
-.zl-kopiuj:hover { color: var(--kolor-tekst); }
-.zl-kopiuj:focus-visible { outline: 3px solid var(--kolor-focus); outline-offset: 2px; }
 .zl-klient { overflow-wrap: anywhere; }
 .zl-zrodlo { margin-left: var(--odstep-2); color: var(--kolor-tekst-3); font-size: var(--tekst-xs); }
 /* termin wysyłki pod numerem (R9): dziś = bursztyn, po terminie = czerwień, reszta cicho */
@@ -97,20 +104,22 @@
 .zl-meta { display: block; color: var(--kolor-tekst-3); font-size: var(--tekst-xs); line-height: var(--interlinia-ciasna); margin-top: var(--odstep-1); overflow-wrap: anywhere; }
 .zl-nadanie { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .zl-wysylka { display: inline-flex; align-items: center; gap: var(--odstep-1); }
-.zl-data { color: var(--kolor-tekst-2); font-size: var(--tekst-sm); }
+.zl-data { font-variant-numeric: tabular-nums; font-size: var(--tekst-sm); }
+[data-kol='w_statusie_od'] .zl-data, .zl-glowna .zp-sku { color: var(--kolor-link); }
+.zl-glowna .zp-sku { display: inline-block; margin-right: var(--odstep-1); font-size: var(--tekst-xs); overflow-wrap: anywhere; }
 
 /* ── produkty (R5): miniatura 36 px + pełna nazwa do dwóch linii; „Gęsto” 28 px ── */
-.zl-glowna .zp-nazwy li { grid-template-columns: 36px minmax(0, 1fr); column-gap: var(--odstep-3); align-items: start; padding: 2px 0; }
+.zl-glowna .zp-nazwy li { grid-template-columns: 36px minmax(0, 1fr); column-gap: var(--odstep-2); align-items: start; padding: 2px 0; }
 .zl-glowna .zp-nazwy img.pimg, .zl-glowna .zp-nazwy .thumb { width: 36px; height: 36px; border-radius: var(--promien-sm); font-size: 11px; }
 .zl-glowna .zp-nazwy .zp-tresc { min-width: 0; }
 .zl-glowna .zp-nazwy .zp-n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .zl-glowna .zp-nazwy .zp-q { text-align: left; }
 .zl-glowna .zp-nazwy li.miss .zp-q { color: var(--kolor-blad); }
 .zl-glowna .zp-nazwy .zp-brak { display: inline-block; margin: 2px 0 0; }
-.zl-glowna .zp-more { margin-left: calc(36px + var(--odstep-3)); }
+.zl-glowna .zp-more { margin-left: calc(36px + var(--odstep-2)); }
 [data-gestosc='gesto'] .zl-glowna .zp-nazwy li { grid-template-columns: 28px minmax(0, 1fr); padding: 1px 0; }
 [data-gestosc='gesto'] .zl-glowna .zp-nazwy img.pimg, [data-gestosc='gesto'] .zl-glowna .zp-nazwy .thumb { width: 28px; height: 28px; font-size: 9px; }
-[data-gestosc='gesto'] .zl-glowna .zp-more { margin-left: calc(28px + var(--odstep-3)); }
+[data-gestosc='gesto'] .zl-glowna .zp-more { margin-left: calc(28px + var(--odstep-2)); }
 
 /* „Produkty (skrót)” (kolumna w „Kolumny”, domyślnie ukryta): dawny widok gęsty, miniatura i ilość w jednym rzędzie */
 .zl-glowna .zp-kody { display: flex; flex-wrap: wrap; align-items: center; gap: var(--odstep-1) var(--odstep-2); }
@@ -132,7 +141,7 @@
 
 /* ── wąski ekran: filtry pod przyciskiem „Filtry (n)” (PasekFiltrow), pola jedno pod drugim ── */
 @media (max-width: 900px) {
-  .zl-kopiuj { min-height: var(--wys-celu); padding: 0 var(--odstep-2); }
+  .zl-numer a { display: inline-flex; align-items: center; min-height: var(--wys-celu); }
   .zl-glowna .ui-filtry { flex-wrap: wrap; }
   .zl-glowna .ui-filtry-pola { flex-wrap: wrap; }
   .zl-glowna .ui-filtry-pola .field, .zl-glowna .ui-filtry-pola .zl-pole-daty { flex: 1 1 100%; }

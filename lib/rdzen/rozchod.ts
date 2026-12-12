@@ -171,9 +171,9 @@ export async function packOrderInTx(tx: Tx, orderId: string, ctx: Ctx = {}): Pro
   const active = await tx.reservation.count({ where: { orderId, state: 'ACTIVE' } })
   // OPEN i reszta „dośle później” (SHIP_LATER) — po spakowaniu paczka nie dostaje już towaru
   const open = await tx.shortage.findMany({ where: { orderId, state: { in: ['OPEN', 'SHIP_LATER'] } } })
-  // bez rezerwacji tylko zamówienie bez wysyłki: sama usługa (e-book) do faktury i żadnego braku
-  const bezWysylki = !active && !open.length && (await serviceUnits(tx, orderId)) > 0
-  if (!active && !bezWysylki) throw new PackError('Nic do spakowania: brak zarezerwowanych pozycji')
+  const zarezerwowane = active > 0 || zk?.stan === 'POTWIERDZONA'
+  const bezWysylki = !zarezerwowane && !open.length && (await serviceUnits(tx, orderId)) > 0
+  if (!zarezerwowane && !bezWysylki) throw new PackError('Nic do spakowania: brak zarezerwowanych pozycji')
   const target = o.paymentState === 'COD' ? 'COD_REDUCED' : 'REFUND_PENDING'
   if (open.length) await tx.shortage.updateMany({ where: { id: { in: open.map((s) => s.id) } }, data: { state: target, resolvedAt: now } })
   // braki zamknięte zwrotem oddają sztuki do puli przedsprzedaży

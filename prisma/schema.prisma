@@ -679,6 +679,7 @@ model Order {
   // i bez numeru BL (Empik „…-A”, UUID Allegro). Nadawany raz, przy pierwszym wydruku karty (lib/stanowisko/numer-karty.ts),
   // tylko do kodu kreskowego karty; numer na ekranie i wydruku zostaje numerem z kanału.
   cardNo              Int?
+  kompletorNo         Int             @default(dbgenerated())
   // numer zamówienia widoczny w kanale, gdy inny niż externalId (Woo z numeracją wtyczki), i koszt wysyłki
   // brutto z kanału (null = kanał nie podał albo zamówienie sprzed zmiany). Numer opisowy. Koszt wysyłki ma skutek
   // księgowy: dzieli kwotę faktury na towar i wysyłkę (`kosztWysylkiZamowienia`, lib/dokumenty/pozycje.ts); aktualizacja
@@ -724,6 +725,7 @@ model Order {
   @@unique([organizationId, channel, channelAccountId, externalId])
   @@unique([organizationId, id])
   @@unique([organizationId, cardNo])
+  @@unique([organizationId, kompletorNo])
   @@index([organizationId, status, reservationDeadline])
   @@index([parentOrderId])
   @@index([organizationId, createdAtChannel]) // sprzedaż dnia/miesiąca na pulpicie
@@ -1159,6 +1161,7 @@ model Alert {
 // Firma (tenant). Self-host: jedna; hosting: wiele. `id` trafia do ustawienia sesji `app.org_id`, więc tylko
 // [a-z0-9_-]. Tabela pod RLS tak jak dane: klient firmy widzi tylko swój wiersz.
 model Organization {
+  lastOrderNo Int    @default(201000)
   id        String   @id
   slug      String   @unique
   name      String
