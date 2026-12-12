@@ -23,11 +23,18 @@ function missingText(l: ListLine): string {
 
 const pozycji = (n: number) => (n === 1 ? 'pozycja' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'pozycje' : 'pozycji')
 
+function Zdjecie({ l, size }: { l: ListLine; size: number }) {
+  const [blad, setBlad] = useState<string>()
+  const id = l.zdjecieOferty
+  if (!id || id === blad) return <Miniatura title={l.title} size={size} zdjecie={l.zdjecie} />
+  return <img className="pimg pr-sm" src={`/api/produkty/oferty/${id}`} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBlad(id)} />
+}
+
 function Linia({ l }: { l: ListLine }) {
   const miss = isMissing(l)
   return (
     <li className={miss ? 'miss' : undefined}>
-      <Miniatura title={l.title} size={36} zdjecie={l.zdjecie} />
+      <Zdjecie l={l} size={36} />
       <span className="zp-tresc">
         <span className="zp-n" title={l.title}>
           <span className="zp-q num">{amount(l)}</span> {l.title}
@@ -75,7 +82,7 @@ export function ProduktyKody({ lines }: { lines: ListLine[] }) {
         const miss = isMissing(l)
         return (
           <li key={i} className={miss ? 'miss' : undefined} title={`${amount(l)} ${l.title}${miss ? ` (${missingText(l)}${l.przedsprzedaz ? ', przedsprzedaż' : ''})` : ''}`}>
-            <Miniatura title={l.title} size={20} zdjecie={l.zdjecie} />
+            <Zdjecie l={l} size={20} />
             <span className="zp-q num">{amount(l)}</span>
             <span className="sr">
               {l.title}

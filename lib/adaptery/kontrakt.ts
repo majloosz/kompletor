@@ -472,6 +472,7 @@ export interface ChannelOrder {
   paymentOnlineConfirming?: boolean
   /** Metoda płatności offline (przelew tradycyjny, czek, pobranie) wg identyfikatora metody z kanału, nie nazwy. */
   paymentOffline?: boolean
+  paymentBankTransfer?: boolean
   /** Kwota wpłaty brutto z kanału, także przy nadpłacie. */
   paidAmount?: number | null
   paidAt?: Date

@@ -345,6 +345,7 @@ export function wooOrderZRabatem(raw: Record<string, unknown>, opts: OpcjeZamowi
     // takie zamówienie jak nieudaną płatność online (lib/rdzen/polityka.ts: onlineConfirmingExpiresAt)
     paymentOnlineConfirming: status === 'on-hold' && online,
     paymentOffline: offline,
+    paymentBankTransfer: metoda === null ? undefined : metoda === 'bacs',
     totalGross,
     currency: str(raw['currency']) ?? 'PLN',
     deliveryMethod: methods.length ? methods.join(', ') : null,

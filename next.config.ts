@@ -17,7 +17,7 @@ const CSP = [
 ].join('; ')
 
 /** Ścieżki, które dostają `no-store`: wszystko poza plikami statycznymi Next i trasami z własną pamięcią podręczną. */
-export const BEZ_PAMIECI_PODRECZNEJ = '/((?!_next/static|_next/image|api/produkty/zdjecia/|api/firma/logo).*)'
+export const BEZ_PAMIECI_PODRECZNEJ = '/((?!_next/static|_next/image|api/produkty/zdjecia/|api/produkty/oferty/|api/firma/logo).*)'
 
 const nextConfig: NextConfig = {
   output: 'standalone',

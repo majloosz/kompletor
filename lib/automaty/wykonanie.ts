@@ -16,6 +16,7 @@
 //  - „oznacz”: Order.flags; „anuluj zamówienie”: krok „ustaw status” na anulowanie (`cancelOrder`, bramka trybu pracy,
 //    bez anulowania po fakturze).
 // Każdy krok osobno w try/catch: błąd jednego kroku nie zatrzymuje następnych i trafia do wyniku (historia na karcie).
+import { czekaWZk } from '../rdzen/statusy'
 import type { ActionMode, OrderStatus, Prisma, PrismaClient } from '@prisma/client'
 import { accountDisplayName, channelPrefix } from '@/lib/panel/format'
 import { STATUS_ZAMOWIENIA, wybierzStatusFirmy, type StatusFirmyT } from '@/lib/panel/statusy'
@@ -88,6 +89,8 @@ export async function ustawStatusAutomatem(db: Db, orderId: string, klucz: strin
   if (!o) return { krok, wynik: 'POMINIETY', opis: 'nie ma zamówienia' }
   if (def.carriers.length && !def.carriers.includes(o.carrier ?? 'BRAK')) return pominiety(db, orderId, k, krok, `status „${def.name}” nie pasuje do przewoźnika zamówienia`)
   const teraz = await db.order.findUnique({ where: { id: orderId }, select: { companyStatus: true, status: true, carrier: true } })
+  if (teraz && czekaWZk(teraz) && def.baseStatus === 'DO_REALIZACJI' && def.key !== 'ZK')
+    return pominiety(db, orderId, k, krok, 'Zamówienie czeka w ZK na rezerwację w Fakturowni.')
   const obecny = teraz ? wybierzStatusFirmy(k.statusy, teraz) : null
   if (o.status === def.baseStatus && (obecny?.key === def.key || def.key.startsWith('RDZEN:'))) return { krok, wynik: 'WYKONANY', opis: `status „${def.name}” już był` }
   // każda zmiana (także samej nazwy statusu) tylko w trybie pracy, jak „Zmień status” na karcie

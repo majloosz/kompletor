@@ -189,7 +189,7 @@ export async function wykonajPobranieOfert(db: PrismaClient, payload: unknown, d
   }
   const [hasBl, hasWfirma] = await Promise.all([firmaMaBl(db, deps.secrets), firmaMaWfirme(db)])
   try {
-    return await pobierzOferty(db, ref, adapter, { hasBl, hasWfirma, actorId: 'system:kanal-oferty', now })
+    return await pobierzOferty(db, ref, adapter, { hasBl, hasWfirma, tylkoDopasuj: acc.config['tylkoDopasuj'] === true, actorId: 'system:kanal-oferty', now })
   } catch (e) {
     // przebieg ma już status FAILED i komunikat; do Job.lastError tylko nasz tekst
     throw new Error(`pobranie ofert: ${komunikatBledu(e)}`)

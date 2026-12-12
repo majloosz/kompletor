@@ -1,3 +1,4 @@
+import { czekaWZk } from '../rdzen/statusy'
 import { createHash } from 'node:crypto'
 import type { Order, Prisma } from '@prisma/client'
 import { programFaktur } from '../dokumenty/ustawienia'
@@ -98,14 +99,16 @@ type StanZk =
   | { stan: 'OCZEKUJE' | 'BEZ_TOWARU' | 'ANULOWANA'; powod: string | null }
 
 export async function stanObieguZk(db: Db | Tx, orderId: string): Promise<StanZk | null> {
-  const org = await db.organization.findFirst({ select: { settings: true } })
-  if (!org || programFaktur(org.settings) !== FAKTUROWNIA_KEY) return null
-  const u = parseUstawieniaFakturowni(org.settings)
-  if (!obiegZkWlaczony(u)) return null
-  const o = await db.order.findUnique({ where: { id: orderId }, select: { id: true, channel: true, channelAccountId: true, flags: true, status: true } })
+  const o = await db.order.findUnique({ where: { id: orderId }, select: { id: true, channel: true, channelAccountId: true, flags: true, status: true, companyStatus: true } })
   if (!o) return null
+  const czeka = kanalObieguZk(o.channel) && czekaWZk(o)
+  const org = await db.organization.findFirst({ select: { settings: true } })
+  const u = org && programFaktur(org.settings) === FAKTUROWNIA_KEY ? parseUstawieniaFakturowni(org.settings) : null
+  if (!u || !obiegZkWlaczony(u)) {
+    return czeka ? { stan: 'OCZEKUJE', powod: 'Zamówienie czeka w ZK. Rezerwacje w Fakturowni są wyłączone.' } : null
+  }
   if (!await czyZamowienieWObieguZk(db, o, u)) {
-    if (!dowodZk(o)['docId']) return null
+    if (!czeka && !dowodZk(o)['docId']) return null
     return { stan: 'OCZEKUJE', powod: 'Rozpoczęty obieg ZK został wstrzymany. Sprawdź tryb pracy konta sprzedaży.' }
   }
   const r = await db.fakturowniaRezerwacja.findFirst({ where: { orderId }, select: { docId: true, providerAccountKey: true, stan: true, lastError: true } })

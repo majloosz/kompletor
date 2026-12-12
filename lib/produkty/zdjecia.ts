@@ -84,6 +84,12 @@ export interface Przetworzone {
 const miniatura = (src: () => ReturnType<typeof sharp>) => src().resize({ width: 160, height: 160, fit: 'cover' }).webp({ quality: 78 }).toBuffer()
 const doWydruku = (src: () => ReturnType<typeof sharp>) => src().resize({ width: 96, height: 96, fit: 'contain', background: '#ffffff' }).flatten({ background: '#ffffff' }).jpeg({ quality: 70 }).toBuffer()
 
+export async function miniaturaOferty(url: URL): Promise<Buffer | null> {
+  const bytes = await pobierzPrzypiete(url, dnsLookup, 5000)
+  if (!guardUploadBytes(bytes, IMAGE_POLICY).ok) return null
+  return miniatura(() => sharp(bytes, { limitInputPixels: IMAGE_POLICY.maxPixels, failOn: 'error' }).rotate())
+}
+
 /** Dekodowanie i zapis od nowa (sharp): webp 1600 px, miniatura 160 px, wydruk JPEG 96 px. Bez metadanych. */
 export async function przetworz(bytes: Buffer): Promise<Przetworzone> {
   const src = () => sharp(bytes, { limitInputPixels: IMAGE_POLICY.maxPixels, failOn: 'error' }).rotate()

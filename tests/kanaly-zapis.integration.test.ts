@@ -376,6 +376,19 @@ describe('statusy i numery nadania (pkt 2–4)', () => {
     expect(await db.channelWrite.count({ where: { state: 'WYSLANE', lockedAt: null } })).toBe(12)
   })
 
+  it('ZK pozostaje lokalne mimo mapy Do realizacji i oczekującej powtórki', async () => {
+    await konto({ statusMode: 'PRACA', config: { zapisWlaczony: true } })
+    await zapiszMapeStatusow(db, SD, { status_DO_REALIZACJI: 'processing' }, { registry, actorId: 'test' })
+    const o = await zamowienie('DO_REALIZACJI')
+    state.writeFailures.push('PRZEJSCIOWY')
+    expect((await przebiegZapisuKanalow(db, ctx(at(M)))).ponowienia).toBe(1)
+    const drugi = await zamowienie('DO_REALIZACJI')
+    await db.order.updateMany({ where: { id: { in: [o.id, drugi.id] } }, data: { companyStatus: 'ZK' } })
+    await przebiegZapisuKanalow(db, ctx(at(3 * M)))
+    expect(await db.channelWrite.count({ where: { orderId: drugi.id } })).toBe(0)
+    expect((await db.channelWrite.findFirstOrThrow({ where: { orderId: o.id } })).result).toContain('pominięte')
+  })
+
   it('stary wiersz po ponowieniu nie cofa statusu, gdy zamówienie poszło dalej', async () => {
     await konto({ statusMode: 'PRACA', config: { zapisWlaczony: true } })
     await zapiszMapeStatusow(db, SD, { status_DO_REALIZACJI: 'processing', status_WYSLANE: 'completed' }, { registry, actorId: 'test' })

@@ -12,6 +12,7 @@
 // status firmy może nadpisać status w kanale (`config.statusyFirmy`: klucz statusu firmy → status kanału).
 // Bez wpisu idzie wartość z mapy enumu jak dotąd. Wiersz z nadpisaniem ma klucz `F:<klucz statusu firmy>`; anulowanie
 // nieopłaconego po terminie (osłona płatności) nadpisania nie bierze.
+import { czekaWZk } from '../rdzen/statusy'
 import type { Carrier, Channel, ChannelMode, OrderStatus, Prisma, PrismaClient } from '@prisma/client'
 import { parseMapaStatusowFirmy, wybierzStatusFirmy, type StatusFirmyT } from '@/lib/panel/statusy'
 import { statusyFirmy } from '@/lib/panel/statusy-firmy-dane'
@@ -344,6 +345,7 @@ export function zapisStatusu(
   k: { mapa: StatusMap; mapaFirmy: Record<string, string>; manifest: AdapterManifest | null },
   defs: readonly StatusFirmyT[],
 ): { key: string; channelStatus: string } | null {
+  if (czekaWZk(o)) return null
   const key = kluczZamowienia(o, k.manifest)
   const zMapy = key && k.mapa[key] ? { key, channelStatus: k.mapa[key]! } : null
   if (o.status === 'ANULOWANE' && o.cancelReason === 'EXPIRED_UNPAID') return zMapy
@@ -728,6 +730,7 @@ async function wykonajJeden(db: PrismaClient, a: ChannelAdapter, w: Claimed, def
   if (!o) return { kind: 'TRWALY', reference: w.reference, message: 'zamówienia nie ma w bazie' }
   const dosylka = jestDosylka(o.externalId)
   if (w.kind === 'STATUS') {
+    if (czekaWZk(o)) return 'POMINIETE'
     // wiersz statusu dosyłki zaplanowany przed wyłączeniem dosyłek z planu: sklep ma status zamówienia głównego
     if (dosylka) return { pominiete: 'dosyłka: status w sklepie ma zamówienie główne' }
     // ponowienie starego wiersza po tym, jak zamówienie poszło dalej, cofnęłoby status w sklepie.

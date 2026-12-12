@@ -93,6 +93,7 @@ export function toIncoming(acc: Pick<ChannelAccountSettings, 'channel' | 'channe
     paymentMethod: o.paymentMethod,
     paymentFailedOnline: o.paymentFailedOnline,
     paymentOffline: o.paymentOffline,
+    paymentBankTransfer: o.paymentBankTransfer,
     paymentOnlineConfirming: o.paymentOnlineConfirming,
     paymentOnlineInProgress: o.paymentOnlineInProgress,
     paidAmount: o.paidAmount ?? null,
