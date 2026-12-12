@@ -16,6 +16,7 @@ export interface ProfilPaczki {
   widthCm: number
   heightCm: number
   weightG: number
+  wagaGabarytowa?: boolean
   operator?: OperatorProfilu
   ukryty?: boolean
 }
@@ -40,17 +41,23 @@ export function odczytajProfile(value: unknown): ProfilPaczki[] {
     if (typeof p.id !== 'string' || !ID.test(p.id) || ids.has(p.id) || typeof p.nazwa !== 'string' || !p.nazwa.trim() || p.nazwa.length > 60) return []
     if (p.operator !== undefined && p.operator !== 'shipx' && p.operator !== 'allegro' && p.operator !== 'basecourier') return []
     if (p.ukryty !== undefined && typeof p.ukryty !== 'boolean') return []
-    const values = [p.lengthCm, p.widthCm, p.heightCm, p.weightG]
+    const weightG = p.wagaGabarytowa === true
+      ? Math.ceil(Number(p.lengthCm) * Number(p.widthCm) * Number(p.heightCm) / 4)
+      : p.weightG
+    const values = [p.lengthCm, p.widthCm, p.heightCm, weightG]
     if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 100_000)) return []
     ids.add(p.id)
     profile.push({
       id: p.id, nazwa: p.nazwa.trim(), lengthCm: p.lengthCm as number, widthCm: p.widthCm as number,
-      heightCm: p.heightCm as number, weightG: p.weightG as number,
+      heightCm: p.heightCm as number, weightG: weightG as number,
+      ...(p.wagaGabarytowa === true && { wagaGabarytowa: true }),
       ...(p.operator && { operator: p.operator }),
       ...(p.ukryty && { ukryty: true }),
     })
   }
-  return profile
+  const objetosc = (p: ProfilPaczki) => p.lengthCm * p.widthCm * p.heightCm
+  const paczkomat = (p: ProfilPaczki) => Number(/paczkomat/i.test(p.nazwa))
+  return profile.sort((a, b) => paczkomat(b) - paczkomat(a) || objetosc(a) - objetosc(b))
 }
 
 export function miesciSieWLimicie(p: ProfilPaczki, limit: { length: number; width: number; height: number }): boolean {

@@ -234,6 +234,8 @@ export function NadaniePrzesylki({
   const wpis = stan.reczna?.wpis ?? null
   const gabaryty = gabarytZPakowania ? stan.gabaryty.filter((g) => g.kod === gabarytZPakowania || g.kod.startsWith('profil_')) : stan.gabaryty
   const lista = gabaryty.length ? gabaryty : [{ kod: '', nazwa: stan.modul ?? 'przewoźnik' }]
+  const kartony = lista.filter((g) => g.kod.startsWith('profil_'))
+  const standardowe = lista.filter((g) => !g.kod.startsWith('profil_'))
   // ostrzeżenia do potwierdzenia jako zwykły krok przed nadaniem (z podglądu od razu, z odpowiedzi nadania,
   // gdy podgląd się zestarzał), a nie odmowa po pierwszym kliknięciu
   const doPotwierdzenia = aktywna || stan.powod ? [] : polaczPotwierdzenia(stan.doPotwierdzenia ?? [], wynik?.doPotwierdzenia ?? [])
@@ -251,6 +253,16 @@ export function NadaniePrzesylki({
       if (s?.przesylka && s.przesylka.stan !== 'BLAD' && s.przesylka.stan !== 'ANULOWANA') setPotwierdzone([])
       else setPotwierdzone((x) => zaznaczeniaPoOdmowie(x, w.doPotwierdzenia))
     })
+  const przyciskiStandardowe = (
+    <div className="ui-akcje-lista np-utworz">
+      {standardowe.map((g) => (
+        <Przycisk key={g.kod || 'jeden'} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
+          {doPotwierdzenia.length ? `Potwierdzam i tworzę przesyłkę: ${g.nazwa}` : `Utwórz przesyłkę: ${g.nazwa}`}
+        </Przycisk>
+      ))}
+    </div>
+  )
+
   const sprawdz = () =>
     start(async () => {
       setWynik(await sprawdzPrzesylkeAkcja(orderId, p!.id))
@@ -393,13 +405,16 @@ export function NadaniePrzesylki({
 
       {!aktywna && (
         <>
-          <div className="ui-akcje-lista np-utworz">
-            {lista.map((g) => (
-              <Przycisk key={g.kod || 'jeden'} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen && (!g.kod.startsWith('profil_') || noweDoPotwierdzenia) ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
-                {doPotwierdzenia.length ? `Potwierdzam i tworzę przesyłkę: ${g.nazwa}` : `Utwórz przesyłkę: ${g.nazwa}`}
-              </Przycisk>
-            ))}
-          </div>
+          {kartony.length > 0 && (
+            <div className="ui-akcje-lista np-utworz">
+              {kartony.map((g) => (
+                <Przycisk key={g.kod} wariant="glowny" ladowanie={pending} powodWylaczenia={stan.powod ?? (brakZaznaczen && noweDoPotwierdzenia ? 'Najpierw zaznacz pola w „Sprawdź przed nadaniem”.' : null)} onClick={() => utworz(g.kod)}>
+                  {g.nazwa}
+                </Przycisk>
+              ))}
+            </div>
+          )}
+          {standardowe.length > 0 && (kartony.length ? <details className="ui-zaawansowane"><summary>Inne gabaryty</summary>{przyciskiStandardowe}</details> : przyciskiStandardowe)}
           {stan.powod && <p className="ui-akcja-powod">{stan.powod}</p>}
           {!p && stan.poprzednia && (
             <p className="small" role="note">

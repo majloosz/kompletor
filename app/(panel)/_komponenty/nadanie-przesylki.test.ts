@@ -143,3 +143,8 @@ describe('przesyłka do sprawdzenia: „Rozstrzygnij ręcznie” widoczne jako a
     expect(t).not.toContain('Rozstrzygnij ręcznie')
   })
 })
+
+it('pokazuje kartony jako główne przyciski, a zwykłe gabaryty w rozwijanej sekcji', () => {
+  const html = render(stan({ gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_a', nazwa: 'Kart. paczkomat A' }, { kod: 'profil_maly', nazwa: '35×25×8' }] }))
+  expect(html).toMatch(/Kart\. paczkomat A.*35×25×8.*<details[^>]*><summary>Inne gabaryty<\/summary>.*Utwórz przesyłkę: InPost A/s)
+})

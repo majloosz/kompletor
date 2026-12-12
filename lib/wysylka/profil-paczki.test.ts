@@ -50,3 +50,17 @@ describe('profil paczki z planu KOMP-9', () => {
     expect(miesciSieWLimicie(profil, { length: 24, width: 25, height: 8 })).toBe(false)
   })
 })
+
+it('liczy wagę gabarytową w gramach i sortuje po objętości z paczkomatami na początku', () => {
+  const karton = (id: string, nazwa: string, lengthCm: number, widthCm: number, heightCm: number) => ({ id, nazwa, lengthCm, widthCm, heightCm, wagaGabarytowa: true })
+  const lista = odczytajProfile([
+    karton('duzy', '45×35×15', 45, 35, 15),
+    karton('c', 'Kart. paczkomat C', 64, 38, 31),
+    karton('sredni', '45×25×8', 45, 25, 8),
+    karton('a', 'Kart. paczkomat A', 64, 38, 8),
+    karton('maly', '35×25×8', 35, 25, 8),
+    karton('b', 'Kart. paczkomat B', 64, 38, 15),
+  ])
+  expect(lista.map(p => [p.id, p.weightG])).toEqual([['a', 4864], ['b', 9120], ['c', 18848], ['maly', 1750], ['sredni', 2250], ['duzy', 5907]])
+  expect(odczytajProfile([{ ...lista[0], heightCm: 10 }])[0]?.weightG).toBe(6080)
+})

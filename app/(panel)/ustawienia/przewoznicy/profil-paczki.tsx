@@ -13,7 +13,7 @@ const pola = [
   { nazwa: 'lengthCm', etykieta: 'Długość', jednostka: 'cm' },
   { nazwa: 'widthCm', etykieta: 'Szerokość', jednostka: 'cm' },
   { nazwa: 'heightCm', etykieta: 'Wysokość', jednostka: 'cm' },
-  { nazwa: 'weightG', etykieta: 'Waga', jednostka: 'g' },
+  { nazwa: 'weightG', etykieta: 'Waga (puste pole liczy kg z wymiarów w cm ÷ 4000)', jednostka: 'g' },
 ] as const
 
 export function FormularzProfiluPaczki({ profile }: { profile: ProfilPaczki[] }) {
@@ -44,7 +44,7 @@ function FormularzProfilu({ profil }: { profil?: ProfilPaczki }) {
       <PoleTekstowe id={`${id}-nazwa`} name="nazwa" etykieta="Nazwa przycisku" required maxLength={60} defaultValue={profil?.nazwa} />
       <Wybor id={`${id}-operator`} name="operator" etykieta="Pokaż dla modułu" opcje={operatorzy} defaultValue={profil?.operator ?? ''} />
       {pola.map(({ nazwa, etykieta, jednostka }) => (
-        <PoleLiczbowe key={nazwa} id={`${id}-${nazwa}`} name={nazwa} etykieta={etykieta} jednostka={jednostka} min={0.01} max={100_000} step="any" required defaultValue={profil?.[nazwa]} />
+        <PoleLiczbowe key={nazwa} id={`${id}-${nazwa}`} name={nazwa} etykieta={etykieta} jednostka={jednostka} min={0.01} max={100_000} step="any" required={nazwa !== 'weightG'} defaultValue={nazwa === 'weightG' && profil?.wagaGabarytowa ? undefined : profil?.[nazwa]} />
       ))}
       {profil && <Przelacznik id={`${id}-ukryty`} name="ukryty" etykieta="Ukryj przycisk" defaultChecked={profil.ukryty} />}
       <div>
