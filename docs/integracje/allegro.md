@@ -1,6 +1,6 @@
 # Allegro: połączenie, stany, statusy, numery nadania i Wysyłam z Allegro
 
-> **Stan na 06.11.2026: przygotowane, sprawdzone na symulowanym koncie Allegro.** Nowe konto Allegro jest nieaktywne i nie pobiera zamówień. Przed włączeniem wyklucz je w aktywnych regułach automatycznych. Tryb „Tylko podgląd” i zapis do Allegro pozostają osobnymi ustawieniami.
+> **Stan na 06.11.2026: przygotowane, sprawdzone na symulowanym koncie Allegro.** Nowe konto Allegro jest nieaktywne i nie pobiera zamówień. Po włączeniu konta aktywne reguły będą działać na zamówieniach Allegro zgodnie z ich warunkami. Tryb „Tylko podgląd” i zapis do Allegro pozostają osobnymi ustawieniami.
 
 Ten opis jest dla osoby, która sprzedaje na Allegro i chce podłączyć konto do Kompletora bez terminala, a potem, gdy będzie gotowa, pozwolić Kompletorowi aktualizować stany ofert, status realizacji, numery nadania i nadawać paczki Wysyłam z Allegro (to samo, co robi BaseLinker albo inny system do zamówień).
 
