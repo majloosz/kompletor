@@ -7,6 +7,11 @@
 //   tsx scripts/org.ts adres-startu                     — entrypoint (web): adres kreatora /start, gdy nie ma kont
 //   npm run org:create -- --slug moja-firma --name "Moja firma" [--inventory 12345] [--wfirma-magazyn 678]
 //   npm run org:list
+//   tsx scripts/org.ts przewoznicy --firma <slug> [--wykonaj --srodowisko sandbox|produkcja] [--przed-wlasnymi]
+//                                                         — preset umów, domyślnie na sucho; nowe reguły mają nadawanie wyłączone
+//                                                         Allegro InPost → ShipX; pozostałe metody z „Allegro” → Wysyłam z Allegro
+//                                                         Woo paczkomaty i kurier InPost (także ogólne „Kurier”) → Base Courier
+//                                                         --przed-wlasnymi: pozwól na pierwszeństwo przed własnymi regułami firmy
 //   npm run org:automaty -- <nazwa> [--sucho] [--plik <ścieżka>]  — tylko automatyczne akcje z presetu do istniejącej firmy
 //                                                         brakujące klucze reguł, raport; --sucho = bez zapisu
 //   npm run rola:aplikacji [-- --sprawdz [--czekaj 90]]  — rola LOGIN klienta firmy z hasłem z APP_DATABASE_URL;
@@ -32,6 +37,7 @@ import { uzupelnijZdjeciaZOfert } from '../lib/kanaly/oferty'
 import { przeniesZdjeciaDoMagazynu, przeniesZdjeciaZDysku, sierotyZdjec } from '../lib/produkty/zdjecia'
 import { PresetError, sciezkaPresetu, wczytajPreset } from '../lib/preset-plik'
 import { bramkaOpcji } from '../lib/cli/opcje'
+import { zastosujPresetUmow } from '../lib/wysylka/preset-umow'
 
 /** Pomoc polecenia (`-h`, `--help`): ten sam opis co na górze pliku. */
 const POMOC = `kompletor org (pomoc: -h, --help)
@@ -45,6 +51,11 @@ Firmy w bazie (kod systemowy).
   tsx scripts/org.ts adres-startu                     — entrypoint (web): adres kreatora /start, gdy nie ma kont
   npm run org:create -- --slug moja-firma --name "Moja firma" [--inventory 12345] [--wfirma-magazyn 678]
   npm run org:list
+  tsx scripts/org.ts przewoznicy --firma <slug> [--wykonaj --srodowisko sandbox|produkcja] [--przed-wlasnymi]
+                                                        — preset umów, domyślnie na sucho; nowe reguły mają nadawanie wyłączone
+                                                        Allegro InPost → ShipX; pozostałe metody z „Allegro” → Wysyłam z Allegro
+                                                        Woo paczkomaty i kurier InPost (także ogólne „Kurier”) → Base Courier
+                                                        --przed-wlasnymi: pozwól na pierwszeństwo przed własnymi regułami firmy
   npm run org:automaty -- <nazwa> [--sucho] [--plik <ścieżka>]  — tylko automatyczne akcje z presetu do istniejącej firmy
                                                         brakujące klucze reguł, raport; --sucho = bez zapisu
   npm run rola:aplikacji [-- --sprawdz [--czekaj 90]]  — rola LOGIN klienta firmy z hasłem z APP_DATABASE_URL;
@@ -67,7 +78,7 @@ const arg = (name: string) => {
 }
 
 async function main(): Promise<number> {
-  bramkaOpcji({ pomoc: POMOC, opcje: ['--czekaj', '--firma', '--inventory', '--limit-s', '--name', '--partia', '--plik', '--slug', '--sprawdz', '--sucho', '--wfirma-magazyn', '--wykonaj'] })
+  bramkaOpcji({ pomoc: POMOC, opcje: ['--czekaj', '--firma', '--inventory', '--limit-s', '--name', '--partia', '--przed-wlasnymi', '--srodowisko', '--plik', '--slug', '--sprawdz', '--sucho', '--wfirma-magazyn', '--wykonaj'] })
   const cmd = process.argv[2]
   const sys = createSystemClient({ poolMax: 1 })
   try {
@@ -126,6 +137,27 @@ async function main(): Promise<number> {
       console.log(`[org] ${preset.slug} automatyczne akcje (${sciezka}): ${opisRaportu(r)}`)
       if (r.regulyNowe.length) console.log(`[org] nowe reguły: ${r.regulyNowe.join(', ')}`)
       return r.bledy.length ? 1 : 0
+    }
+    if (cmd === 'przewoznicy') {
+      const slug = arg('--firma')
+      if (!slug || slug.startsWith('--')) throw new Error('Podaj --firma <slug> istniejącej firmy')
+      const firma = await sys.organization.findUnique({ where: { slug }, select: { id: true } })
+      if (!firma) throw new Error(`Nie ma firmy ${slug}`)
+      const wykonaj = process.argv.includes('--wykonaj') && !process.argv.includes('--sucho')
+      const srodowisko = arg('--srodowisko')
+      if (srodowisko !== undefined && srodowisko !== 'sandbox' && srodowisko !== 'produkcja') throw new Error('Wybierz --srodowisko sandbox lub produkcja.')
+      const plan = await sys.$transaction((tx) => zastosujPresetUmow(tx, firma.id, {
+        wykonaj, srodowisko,
+        przedWlasnymi: process.argv.includes('--przed-wlasnymi'),
+      }))
+      if (plan.powodOdmowy) {
+        console.error(`[org] ${slug}: ${plan.powodOdmowy} Nic nie zapisano.`)
+        return 1
+      }
+      console.log(`[org] ${slug}: ${wykonaj ? 'zapisano' : 'NA SUCHO, nic nie zapisano'}; nowych reguł ${plan.nowe.length}, już istniejących ${plan.istniejace}`)
+      for (const r of plan.nowe) console.log(`[org] ${r.priority}: ${r.channel} / ${r.pattern} → ${r.carrier} / ${r.adapterKey}`)
+      console.log('[org] Dotychczasowe reguły, konta i konfiguracja pozostają. Nowym regułom ustaw konto w Przewoźnikach i osobno włącz nadawanie w Kontach przewoźników. Zamówienia już przyjęte nie są przeliczane.')
+      return 0
     }
     if (cmd === 'create') {
       const slug = arg('--slug')

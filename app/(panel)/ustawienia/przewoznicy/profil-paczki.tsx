@@ -6,7 +6,7 @@ import { LIMIT_PROFILI_PACZEK, OPERATORZY_PROFILU, type ProfilPaczki } from '@/l
 import { zapiszProfil } from './akcje-profilu'
 
 const operatorzy = [
-  { wartosc: '', etykieta: 'InPost ShipX lub Wysyłam z Allegro' },
+  { wartosc: '', etykieta: 'Wszystkie obsługiwane moduły' },
   ...Object.entries(OPERATORZY_PROFILU).map(([wartosc, etykieta]) => ({ wartosc, etykieta })),
 ]
 const pola = [

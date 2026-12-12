@@ -272,6 +272,24 @@ describe('zapis z włączonym wyłącznikiem (atrapa)', () => {
     return ad
   }
 
+  it.each([true, false])('profil COD sprawdza obsługę pobrania w punkcie (%s) przed zakupem', async (pobranie) => {
+    const a = inpostAtrapa()
+    a.reply(json({ name: 'KRA010', status: 'Operating', payment_available: pobranie }))
+    const wynik = await wlaczony(a).createShipment({ ...REQ, parcel: { ...PARCEL, profilPaczkiId: 'maly', codAmount: 80 }, waluta: 'PLN' }, 'cod')
+    expect(a.calls.map(c => c.method)).toEqual(pobranie ? ['GET', 'POST'] : ['GET'])
+    expect(wynik.kind).toBe(pobranie ? 'OK' : 'TRWALY')
+    if (pobranie) expect(a.calls[1]!.body).toMatchObject({ cod: { amount: 80, currency: 'PLN' }, insurance: { amount: 80, currency: 'PLN' } })
+  })
+
+  it('profil opłacony dodaje darmowe ubezpieczenie bez COD', async () => {
+    const a = inpostAtrapa()
+    const ad = adapter(INPOST_SHIPX_ZAPIS_KEY, a.fetchImpl, { zapisWlaczony: true, bezplatneUbezpieczenie: 'inpost_locker_standard:PLN:100' })
+    if (!hasShipmentCreator(ad)) throw new Error('bez shipment.create')
+    await ad.createShipment({ ...REQ, parcel: { ...PARCEL, profilPaczkiId: 'maly' }, wartoscZamowienia: 90, waluta: 'PLN' }, 'paid')
+    expect(a.calls[0]!.body).toMatchObject({ insurance: { amount: 90, currency: 'PLN' } })
+    expect(a.calls[0]!.body).not.toHaveProperty('cod')
+  })
+
   it('POST z referencją; OK z id przesyłki; wynik bez danych odbiorcy', async () => {
     const a = inpostAtrapa()
     const ad = wlaczony(a)

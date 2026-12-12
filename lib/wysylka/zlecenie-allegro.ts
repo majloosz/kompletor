@@ -3,10 +3,10 @@
 // (lib/zrodla/allegro-wysylam.ts) odmawia `create-commands`. Wartość robocza (wymiary, waga, pobranie) nie jest
 // potwierdzona: każde ostrzeżenie musi być świadomie przyjęte w argumencie.
 // `suggestedInput` z `delivery-proposals` przychodzi w argumencie i żyje tylko w pamięci (nadawca i odbiorca to dane
-// osobowe; system nie przechowuje adresów klientów). Nadpisujemy w nim wyłącznie `packages` i `cashOnDelivery`.
+// osobowe; system nie przechowuje adresów klientów). Nadpisujemy `packages` i `cashOnDelivery`, a profil kartonu wybiera wyłącznie potwierdzone darmowe `insurance`.
 // Bez `deliveryMethodId` i `credentialsId` (przestarzałe: Allegro bierze metodę z zamówienia). Błędy bez wartości pól.
 import type { PreparedParcel } from '../adaptery/kontrakt'
-import type { WymiaryPaczkiCm } from './allegro'
+import type { AllegroKwota, WymiaryPaczkiCm } from './allegro'
 import { isObj } from '../pomocniki/json'
 
 export interface OpcjeKomendyAllegro {
@@ -21,6 +21,8 @@ export interface OpcjeKomendyAllegro {
    * w koronach opisana jako PLN to inna kwota (albo odmowa metody dostawy).
    */
   walutaPobrania?: string
+  /** Profil kartonu: wyłącznie potwierdzone darmowe ubezpieczenie; null usuwa propozycję Allegro. */
+  ubezpieczenieProfilu?: AllegroKwota | null
 }
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
@@ -35,12 +37,14 @@ export function buildCreateCommandPayload(draft: PreparedParcel, suggestedInput:
   if (opcje.labelFormat !== 'PDF' && opcje.labelFormat !== 'ZPL') throw new Error('labelFormat: PDF albo ZPL')
   if (!isObj(suggestedInput) || !isObj(suggestedInput['sender']) || !isObj(suggestedInput['receiver'])) throw new Error('suggestedInput bez nadawcy albo odbiorcy (sender, receiver)')
   if (draft.sideXCm === null || draft.sideYCm === null || draft.sideZCm === null || draft.weightKg === null || !(draft.weightKg > 0)) throw new Error('Przesyłka bez wymiarów albo wagi')
-  const { deliveryMethodId: _metoda, credentialsId: _konto, packages: _paczki, cashOnDelivery: staryCod, ...reszta } = suggestedInput
+  const { deliveryMethodId: _metoda, credentialsId: _konto, packages: _paczki, cashOnDelivery: staryCod, insurance: stareUbezpieczenie, ...reszta } = suggestedInput
   // kolejność jak w gabarycie: wysokość (A/B/C), szerokość, długość
   const wym = opcje.wymiary ?? { length: draft.sideZCm, width: draft.sideYCm, height: draft.sideXCm }
   if (!(wym.length > 0 && wym.width > 0 && wym.height > 0)) throw new Error('Przesyłka z wymiarem zerowym albo nieczytelnym')
   const input: Record<string, unknown> = {
     ...reszta,
+    ...(opcje.ubezpieczenieProfilu === undefined && 'insurance' in suggestedInput ? { insurance: stareUbezpieczenie } : {}),
+    ...(opcje.ubezpieczenieProfilu ? { insurance: { amount: opcje.ubezpieczenieProfilu.amount.toFixed(2), currency: opcje.ubezpieczenieProfilu.currency } } : {}),
     packages: [
       {
         type: 'PACKAGE',

@@ -126,6 +126,21 @@ describe('utworzenie przesyłki', () => {
     expect(a.calls).toEqual([])
   })
 
+  it('karton kuriera InPost bez punktu z pobraniem i bezpłatną ochroną', async () => {
+    const a = bcAtrapa()
+    const parcel = { ...paczka({ carrier: 'INPOST_KURIER', gabaryt: 'INPOST_KURIER', pickupPoint: null, paymentState: 'COD' }, WYMIARY), profilPaczkiId: 'maly' }
+    const ad = wlaczony(a, { bezplatneUbezpieczenie: 'inpost:PLN:100' })
+    expect(await ad.createShipment({ carrier: 'INPOST_KURIER', parcel, recipient: ODBIORCA, wartoscZamowienia: 89.9, waluta: 'PLN' }, 'karton')).toMatchObject({ kind: 'OK' })
+    expect(utworzenie(a)['CourierSearch']).toMatchObject({ courier_code: 'inpost', uptake: 89.9, cover: 89.9 })
+  })
+
+  it('profil nie wysyła płatnego cover ze zwykłej reguły ani kwoty EUR jako PLN', async () => {
+    const a = bcAtrapa()
+    const ad = wlaczony(a, { ubezpieczenie: '200', bezplatneUbezpieczenie: 'paczkomaty:EUR:200' })
+    await ad.createShipment({ carrier: 'PACZKOMATY', parcel: { ...paczka(), profilPaczkiId: 'maly' }, recipient: ODBIORCA, wartoscZamowienia: 89.9, waluta: 'EUR' }, 'karton')
+    expect(utworzenie(a)['CourierSearch']).not.toHaveProperty('cover')
+  })
+
   it('pobranie: kwota z zamówienia jako uptake, bez ubezpieczenia domyślnie; rachunek zwrotu z ustawień; bez rachunku = odmowa bez żądania', async () => {
     const a = bcAtrapa()
     const cod = paczka({ paymentState: 'COD', totalGross: 123.45 })

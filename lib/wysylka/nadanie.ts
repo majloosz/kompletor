@@ -63,7 +63,7 @@ import { odciskGls } from './gls'
 import { konfiguracjaZKontem } from './ustawienia-konta'
 import { problemTelefonu } from './telefon'
 import { profilePaczki } from './profile-paczki-baza'
-import { odczytajProfile, profilDlaModulu, type ProfilPaczki } from './profil-paczki'
+import { gabarytProfilu, odczytajProfile, profilDlaModulu, type ProfilPaczki } from './profil-paczki'
 import { obiekt } from '../pomocniki/json'
 import { CARRIER_LABEL, numerDoPokazaniaPelny } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
@@ -197,7 +197,9 @@ export async function adapterNadania(db: Db, regula: RegulaNadania, orderId: str
     if (regula.config['formatEtykiety'] === 'ZPL' || regula.config['formatEtykiety'] === 'PDF') config['formatEtykiety'] = regula.config['formatEtykiety']
     // „Przewoźnik odbioru” z karty Wysyłam z Allegro (ustawienia firmy nad regułą), ten sam co przy zamawianiu kuriera
     const org = await db.organization.findUnique({ where: { id: organizationIdOf(db) }, select: { settings: true } })
-    const przewoznik = konfiguracjaZKontem(org?.settings, key, regula.config)['przewoznikOdbioru']
+    const ustawienia = konfiguracjaZKontem(org?.settings, key, regula.config)
+    if (typeof ustawienia['bezplatneUbezpieczenie'] === 'string') config['bezplatneUbezpieczenie'] = ustawienia['bezplatneUbezpieczenie']
+    const przewoznik = ustawienia['przewoznikOdbioru']
     if (typeof przewoznik === 'string' && przewoznik.trim()) config['przewoznikOdbioru'] = przewoznik.trim()
     return createWysylamAdapter(db, registry, o.channelAccountId, zrodloSekretow(deps), { fetch: deps.fetch, now: deps.now, adapterKey: key, config, ...(deps.http ? { http: deps.http } : {}), ...oslonaNadania(deps) })
   }
@@ -249,9 +251,9 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
   if (!regula) return wynik(powod)
   const key = kluczReguly(regula)
   if (!key) return wynik('Reguła przewoźnika nie ma modułu wysyłki: ustaw moduł w Ustawienia → Wysyłka i druk → Przewoźnicy.')
-  if (WYSYLAM_KEY_RE.test(key) || key.startsWith('inpost.shipx')) {
+  if (WYSYLAM_KEY_RE.test(key) || key.startsWith('inpost.shipx') || key.startsWith('basecourier.')) {
     for (const profil of await profilePaczki(db)) {
-      if (profilDlaModulu(profil, key)) gabaryty.push({ kod: `profil_${profil.id}`, nazwa: profil.nazwa })
+      if (gabarytProfilu(profil, key, z.carrier)) gabaryty.push({ kod: `profil_${profil.id}`, nazwa: profil.nazwa })
     }
   }
   const def = (deps.registry ?? defaultRegistry()).get(key)
@@ -532,11 +534,10 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
 
   // termin podjazdu z harmonogramu odbiorów firmy (używa go tylko moduł z włączonym zamawianiem podjazdu)
   const podjazd = await propozycjaPodjazduFirmy(db, b.carrier!, teraz(deps))
-  // waluta kwoty pobrania (`Order.currency`); tylko przy pobraniu, bez pobrania nikt jej nie czyta
-  const waluta = p.parcel.codAmount !== null ? await walutaZamowieniaPoId(db, o.id) : null
+  const waluta = p.parcel.profilPaczkiId ? o.currency : p.parcel.codAmount !== null ? await walutaZamowieniaPoId(db, o.id) : null
   const numerEtykiety = await numerNaEtykiete(db, o)
   const out = await executeWrite(adapter, s.reference, () =>
-    adapter.createShipment({ parcel: p.parcel, carrier: b.carrier!, recipient: odb.recipient!, metodaDostawy: o.deliveryMethod, punktOdbioru: odb.punktOdbioru?.kod ?? null, potwierdzoneOstrzezenia: potwierdzone, orderExternalId: o.externalId, orderNumber: numerEtykiety, ponowienie, podjazd, ...(waluta ? { waluta } : {}) }, s.reference),
+    adapter.createShipment({ parcel: p.parcel, carrier: b.carrier!, recipient: odb.recipient!, metodaDostawy: o.deliveryMethod, punktOdbioru: odb.punktOdbioru?.kod ?? null, potwierdzoneOstrzezenia: potwierdzone, orderExternalId: o.externalId, orderNumber: numerEtykiety, ponowienie, podjazd, ...(waluta ? { waluta } : {}), ...(p.parcel.profilPaczkiId ? { wartoscZamowienia: p.wartoscZamowienia } : {}) }, s.reference),
   )
   return zapiszWynik(db, s, adapter, out, { userId: z.userId, deps })
 }

@@ -63,6 +63,30 @@ describe('profil paczki i nadanie ShipX według KOMP-9', () => {
       parcels: [{ template: 'medium', dimensions: { length: 320, width: 240, height: 120, unit: 'mm' }, weight: { amount: 1.3, unit: 'kg' } }],
     })
   })
+  it('nadaje ShipX za pobraniem jednym kliknięciem przy znanym limicie, zweryfikowanym punkcie i darmowym ubezpieczeniu', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    await db.order.update({ where: { id }, data: { paymentState: 'COD', paymentMethod: 'Pobranie', currency: 'PLN', totalGross: 30 } })
+    await db.carrierRule.updateMany({ where: { carrier: 'PACZKOMATY' }, data: { config: { baseUrl: INPOST_SANDBOX, organizationId: INPOST_ORG, zapisWlaczony: true, codLimit: 5000, bezplatneUbezpieczenie: 'inpost_locker_standard:PLN:5000' } } })
+    const shipx = inpostAtrapa()
+    const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, { fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true } })
+    expect(w).toMatchObject({ wynik: 'UTWORZONA' })
+    expect(shipx.calls.some((c) => c.path === '/v1/points/POZ08M')).toBe(true)
+    expect(shipx.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ cod: { amount: 30, currency: 'PLN' }, insurance: { amount: 30, currency: 'PLN' } })
+  })
+
+  it('odmawia ShipX COD przy niepotwierdzonym pobraniu w punkcie, bez POST przesyłki', async () => {
+    const id = await zamowienie('Paczkomaty InPost')
+    await db.order.update({ where: { id }, data: { paymentState: 'COD', paymentMethod: 'Pobranie', currency: 'PLN', totalGross: 30 } })
+    await db.carrierRule.updateMany({ where: { carrier: 'PACZKOMATY' }, data: { config: { baseUrl: INPOST_SANDBOX, organizationId: INPOST_ORG, zapisWlaczony: true, codLimit: 5000, bezplatneUbezpieczenie: 'inpost_locker_standard:PLN:5000' } } })
+    const shipx = inpostAtrapa()
+    const fetchImpl = async (url: string, init?: RequestInit) => new URL(url).pathname === '/v1/points/POZ08M'
+      ? new Response(JSON.stringify({ name: 'POZ08M', type: ['parcel_locker'], status: 'Operating', payment_available: false }), { status: 200, headers: { 'content-type': 'application/json' } })
+      : shipx.fetchImpl(url, init)
+    const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, { fetch: fetchImpl, env, secrets: { env, envFallback: true } })
+    expect(w.wynik).not.toBe('UTWORZONA')
+    expect(shipx.calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+
   it('odmawia, gdy profil zmienił się w czasie przygotowania nadania', async () => {
     const id = await zamowienie('Paczkomaty InPost')
     const shipx = inpostAtrapa()

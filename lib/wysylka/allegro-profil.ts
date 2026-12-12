@@ -1,8 +1,8 @@
 import type { PreparedParcel } from '../adaptery/kontrakt'
 import { isObj } from '../pomocniki/json'
-import { dopasujWymiaryDoLimitu, parseDeliveryOptions, type WymiaryPaczkiCm } from './allegro'
+import { dopasujWymiaryDoLimitu, parseDeliveryOptions, type AllegroKwota, type WymiaryPaczkiCm } from './allegro'
 
-export function sprawdzPropozycjeProfilu(body: unknown, p: PreparedParcel, o: { orderId: string; metoda: string | null; kraj: string | null; punkt: string | null; waluta: string | null }): { ok: true; wymiary: WymiaryPaczkiCm } | { ok: false; blad: string } {
+export function sprawdzPropozycjeProfilu(body: unknown, p: PreparedParcel, o: { orderId: string; metoda: string | null; kraj: string | null; punkt: string | null; waluta: string | null }): { ok: true; wymiary: WymiaryPaczkiCm; limitUbezpieczenia: AllegroKwota | null } | { ok: false; blad: string } {
   if (!isObj(body) || !isObj(body.suggestedInput) || !Array.isArray(body.deliveryOptions)) return { ok: false, blad: 'Brak propozycji dostawy.' }
   if (body.orderId !== o.orderId || !o.metoda || !o.kraj || !isObj(body.suggestedInput.sender) || !isObj(body.suggestedInput.receiver)) return { ok: false, blad: 'Brak zgodnego zamówienia, metody, kraju lub nadawcy.' }
   if (body.suggestedInput.sender.countryCode !== 'PL') return { ok: false, blad: 'Kraj nadawcy różni się od kraju nadania.' }
@@ -20,9 +20,9 @@ export function sprawdzPropozycjeProfilu(body: unknown, p: PreparedParcel, o: { 
   const dop = dopasujWymiaryDoLimitu({ length: p.sideZCm, width: p.sideYCm, height: p.sideXCm }, [parsed])
   if (dop.przyciete || p.weightKg > parsed.limits.weightKg) return { ok: false, blad: 'Paczka przekracza limit usługi.' }
   const cod = body.suggestedInput.cashOnDelivery
-  if (p.codAmount === null) return cod == null ? { ok: true, wymiary: dop.wymiary } : { ok: false, blad: 'Propozycja zawiera pobranie, którego nie ma w zamówieniu.' }
+  if (p.codAmount === null) return cod == null ? { ok: true, wymiary: dop.wymiary, limitUbezpieczenia: parsed.limits.insurance } : { ok: false, blad: 'Propozycja zawiera pobranie, którego nie ma w zamówieniu.' }
   if (!o.waluta || !isObj(cod) || cod.currency !== o.waluta || Number(cod.amount) !== p.codAmount) return { ok: false, blad: 'Kwota lub waluta pobrania różni się od zamówienia.' }
   const limit = parsed.limits.cashOnDelivery
   if (!limit || limit.currency !== o.waluta || p.codAmount > limit.amount) return { ok: false, blad: 'Brak zgodnego limitu pobrania.' }
-  return { ok: true, wymiary: dop.wymiary }
+  return { ok: true, wymiary: dop.wymiary, limitUbezpieczenia: parsed.limits.insurance }
 }

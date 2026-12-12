@@ -1,6 +1,10 @@
+import type { Carrier } from '@prisma/client'
+import type { Gabaryt } from '../stanowisko/gabaryty'
+
 export const OPERATORZY_PROFILU = {
   shipx: 'InPost ShipX',
   allegro: 'Wysyłam z Allegro',
+  basecourier: 'Base Courier (BL Paczka)',
 } as const
 
 type OperatorProfilu = keyof typeof OPERATORZY_PROFILU
@@ -21,7 +25,8 @@ export const LIMIT_PROFILI_PACZEK = 20
 
 export function profilDlaModulu(profil: ProfilPaczki, klucz: string): boolean {
   const operator = /^inpost\.shipx(?:\.zapis)?\.v\d+$/.test(klucz) ? 'shipx'
-    : /^allegro\.wysylam(?:\.zapis)?\.v\d+$/.test(klucz) ? 'allegro' : null
+    : /^allegro\.wysylam(?:\.zapis)?\.v\d+$/.test(klucz) ? 'allegro'
+      : /^basecourier(?:\.zapis)?\.v\d+$/.test(klucz) ? 'basecourier' : null
   return !profil.ukryty && operator !== null && (!profil.operator || profil.operator === operator)
 }
 
@@ -33,7 +38,7 @@ export function odczytajProfile(value: unknown): ProfilPaczki[] {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
     const p = entry as Record<string, unknown>
     if (typeof p.id !== 'string' || !ID.test(p.id) || ids.has(p.id) || typeof p.nazwa !== 'string' || !p.nazwa.trim() || p.nazwa.length > 60) return []
-    if (p.operator !== undefined && p.operator !== 'shipx' && p.operator !== 'allegro') return []
+    if (p.operator !== undefined && p.operator !== 'shipx' && p.operator !== 'allegro' && p.operator !== 'basecourier') return []
     if (p.ukryty !== undefined && typeof p.ukryty !== 'boolean') return []
     const values = [p.lengthCm, p.widthCm, p.heightCm, p.weightG]
     if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 100_000)) return []
@@ -52,4 +57,18 @@ export function miesciSieWLimicie(p: ProfilPaczki, limit: { length: number; widt
   const boki = [p.lengthCm, p.widthCm, p.heightCm].sort((a, b) => b - a)
   const limity = [limit.length, limit.width, limit.height].sort((a, b) => b - a)
   return limity.every((v, i) => Number.isFinite(v) && v > 0 && boki[i]! <= v)
+}
+
+export function gabarytProfilu(profil: ProfilPaczki, klucz: string, carrier: Carrier | null): Gabaryt | null {
+  if (!profilDlaModulu(profil, klucz)) return null
+  if (klucz.startsWith('allegro.wysylam')) return 'ALLEGRO_A'
+  if (carrier === 'PACZKOMATY') {
+    const kody = ['INPOST_A', 'INPOST_B', 'INPOST_C'] as const
+    return kody.find((_, i) => miesciSieWLimicie(profil, { length: 64, width: 38, height: [8, 19, 41][i]! })) ?? null
+  }
+  if (carrier === 'INPOST_KURIER') {
+    if (klucz.startsWith('basecourier.') && (Math.max(profil.lengthCm, profil.widthCm, profil.heightCm) > 120 || profil.lengthCm + profil.widthCm + profil.heightCm > 220)) return null
+    return 'INPOST_KURIER'
+  }
+  return null
 }

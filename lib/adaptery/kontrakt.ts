@@ -1013,6 +1013,7 @@ export interface ShipmentCreateRequest {
    * Tylko opisowy: przewoźnik, który pisze numer w polu „zawartość/uwagi”, bierze go stąd, nie z `orderExternalId`.
    */
   orderNumber?: string
+  wartoscZamowienia?: number
   /**
    * Waluta zamówienia (ISO 4217, `Order.currency`): w niej jest `parcel.codAmount`. Brak = PLN. Używa jej
    * moduł, który przekazuje walutę pobrania przewoźnikowi (Wysyłam z Allegro); pozostałe pobierają tylko w złotych.

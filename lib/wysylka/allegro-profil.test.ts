@@ -15,13 +15,13 @@ function propozycja() {
 
 describe('profil paczki: zgodność propozycji Allegro z zamówieniem (KOMP-9)', () => {
   it('akceptuje usługę Packeta PL–CZ z zgodnym pobraniem i wymiarami', () => {
-    expect(sprawdzPropozycjeProfilu(propozycja(), paczka, zamowienie)).toEqual({ ok: true, wymiary: { length: 25, width: 25, height: 8 } })
+    expect(sprawdzPropozycjeProfilu(propozycja(), paczka, zamowienie)).toEqual({ ok: true, wymiary: { length: 25, width: 25, height: 8 }, limitUbezpieczenia: null })
   })
   it('akceptuje krajową usługę Allegro ORLEN Paczka bez pobrania', () => {
     const body = deliveryProposal('checkout-form', [defaultOption({ deliveryType: 'PICKUP_POINT' })])
     const input = body.suggestedInput as Record<string, unknown>
     input.cashOnDelivery = null
-    expect(sprawdzPropozycjeProfilu(body, { ...paczka, codAmount: null }, { orderId: 'checkout-form', metoda: 'Allegro ORLEN Paczka', kraj: 'PL', punkt: 'WAW01A', waluta: null })).toEqual({ ok: true, wymiary: { length: 25, width: 25, height: 8 } })
+    expect(sprawdzPropozycjeProfilu(body, { ...paczka, codAmount: null }, { orderId: 'checkout-form', metoda: 'Allegro ORLEN Paczka', kraj: 'PL', punkt: 'WAW01A', waluta: null })).toEqual({ ok: true, wymiary: { length: 25, width: 25, height: 8 }, limitUbezpieczenia: { amount: 5000, currency: 'PLN' } })
   })
   it('zatrzymuje brak metody, inny punkt, kraj, walutę albo kwotę', () => {
     for (const z of [{ ...zamowienie, metoda: null }, { ...zamowienie, punkt: 'CZ124' }, { ...zamowienie, kraj: 'PL' }, { ...zamowienie, waluta: 'PLN' }]) {

@@ -6,9 +6,9 @@ import type { PowodNiepewnejKwoty, PreparedParcel, ShipmentInput, ShipmentProble
 import { GABARYTY, isGabaryt, type Gabaryt } from '../stanowisko/gabaryty'
 
 /** Kody `CourierSearch.courier_code` z wtyczki BLPaczka; pełną listę zwraca `couriers` (do potwierdzenia na sandboxie). */
-export const COURIER_CODES = ['paczkomaty', 'paczkomaty_eco', 'paczkomaty_allegro_smart', 'dpd', 'dhl', 'poczta', 'orlen'] as const
+export const COURIER_CODES = ['inpost', 'paczkomaty', 'paczkomaty_eco', 'paczkomaty_allegro_smart', 'dpd', 'dhl', 'poczta', 'orlen'] as const
 
-const DOMYSLNY_KOD: Partial<Record<Carrier, string>> = { PACZKOMATY: 'paczkomaty', DPD: 'dpd', DPD_EMPIK: 'dpd' }
+const DOMYSLNY_KOD: Partial<Record<Carrier, string>> = { INPOST_KURIER: 'inpost', PACZKOMATY: 'paczkomaty', DPD: 'dpd', DPD_EMPIK: 'dpd' }
 
 /** InPost: pola „gabaryt” w API nie ma, tylko wymiary (basecourier.com/przewoznicy/inpost). */
 export const WYMIARY_INPOST: Partial<Record<Gabaryt, readonly [number, number, number]>> = {
@@ -167,7 +167,8 @@ export function wyliczPrzesylke(input: ShipmentInput, u: UstawieniaPrzesylki): P
   const wym = wymiary(input, u)
   problems.push(...wym.problemy)
   const pickupPoint = input.pickupPoint?.trim() || null
-  if (!pickupPoint && input.carrier !== 'DPD') problems.push(blad('punkt', 'Brak punktu odbioru w danych zamówienia.'))
+  if (!pickupPoint && input.carrier !== 'DPD' && input.carrier !== 'INPOST_KURIER') problems.push(blad('punkt', 'Brak punktu odbioru w danych zamówienia.'))
+  if (input.carrier === 'INPOST_KURIER' && pickupPoint) problems.push(blad('punkt_kurier', 'Dostawa kurierem InPost wymaga adresu bez punktu odbioru.'))
   const w = waga(input, u)
   problems.push(...w.problemy)
   const dpdPickup = input.carrier === 'DPD_EMPIK' || (input.carrier === 'DPD' && pickupPoint !== null)
