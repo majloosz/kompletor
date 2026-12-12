@@ -239,6 +239,19 @@ describe('test połączenia', () => {
 })
 
 describe('pobranie ofert, firma bez BL i bez wFirmy', () => {
+  it('konto tylko do dopasowań wiąże istniejące SKU i nie tworzy własnych produktów', async () => {
+    await firma(db)
+    const a = await dodajSklep()
+    shop.simple(10, 'HERB-1', 7)
+    await wykonajPobranieOfert(db, a, deps())
+    const b = await dodajSklep(db, 'Drugi')
+    const row = await db.channelConfig.findFirstOrThrow({ where: b })
+    await db.channelConfig.updateMany({ where: b, data: { config: { ...row.config as Record<string, string>, tylkoDopasuj: true } } })
+    shop.simple(11, 'HERB-2', 5)
+    expect(await wykonajPobranieOfert(db, b, deps())).toMatchObject({ newProducts: 0, newOffers: 1, bezProduktu: 1 })
+    expect(await db.product.count()).toBe(1)
+  })
+
   it('przykład: oferty → produkty i stany; zamówienie bez „Do wyjaśnienia”, rezerwacja, dostępny spada', async () => {
     await firma(db)
     shop.simple(10, 'HERB-1', 7)

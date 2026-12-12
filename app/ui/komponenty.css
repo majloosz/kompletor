@@ -611,3 +611,5 @@ h2 { letter-spacing: -0.015em; }
   .work.work-kafle .n { font-size: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { .work.work-kafle a:hover { transform: none; } }
+
+.btn.np-z-historii { outline: 3px solid var(--kolor-focus); outline-offset: 3px; }

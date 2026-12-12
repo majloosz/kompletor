@@ -76,7 +76,7 @@ describe('włącznik „Zamawianie kuriera z Kompletora” na karcie Wysyłam z 
     await firma({ wlacznik: false })
     await przesylka(P(1))
     const karta = (await kontaPrzewoznikow(db, defaultRegistry(), undefined, { zWysylamZAllegro: true })).find((k) => k.id === 'allegro')
-    expect(karta?.pola.map((p) => p.key)).toEqual(['zamawianieKuriera', 'zamawianieKurieraAutomat', 'zamawianieKurieraAutomatLimit', 'przewoznikOdbioru', 'limityPolOdbiorcy'])
+    expect(karta?.pola.map((p) => p.key)).toEqual(['zamawianieKuriera', 'zamawianieKurieraAutomat', 'zamawianieKurieraAutomatLimit', 'przewoznikOdbioru', 'limityPolOdbiorcy', 'bezplatneUbezpieczenie'])
     expect(karta?.pola[0]).toMatchObject({ wartosc: '' })
     expect((await stanZamawianiaKuriera(db, deps())).size).toBe(0)
     expect(await zamow()).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('wyłączone') })

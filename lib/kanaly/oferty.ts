@@ -79,6 +79,7 @@ export interface OfertyOpts {
   hasBl: boolean
   /** Firma ma wFirmę: produktów nie zakładamy (zakłada je import wFirmy). */
   hasWfirma: boolean
+  tylkoDopasuj?: boolean
   actorId: string
   now?: Date
 }
@@ -239,7 +240,7 @@ export async function pobierzOferty(db: PrismaClient, ref: KontoRef, adapter: Ch
     } catch (e) {
       await issue('oferta-ean', `${ref.channel}/${ref.channelAccountId}`, `EAN ofert ze szczegółów: ${errMsg(e)}`)
     }
-    const canCreate = !opts.hasBl && !opts.hasWfirma
+    const canCreate = !opts.hasBl && !opts.hasWfirma && !opts.tylkoDopasuj
     // odczyty zbiorcze przed pętlą (zamiast zapytania albo transakcji na ofertę): stany produktów ofert już
     // powiązanych i produkty o SKU ofert bez powiązania
     const stany = await stanyDoPorownania(

@@ -6,14 +6,14 @@ import { LIMIT_PROFILI_PACZEK, OPERATORZY_PROFILU, type ProfilPaczki } from '@/l
 import { zapiszProfil } from './akcje-profilu'
 
 const operatorzy = [
-  { wartosc: '', etykieta: 'InPost ShipX lub Wysyłam z Allegro' },
+  { wartosc: '', etykieta: 'Wszystkie obsługiwane moduły' },
   ...Object.entries(OPERATORZY_PROFILU).map(([wartosc, etykieta]) => ({ wartosc, etykieta })),
 ]
 const pola = [
   { nazwa: 'lengthCm', etykieta: 'Długość', jednostka: 'cm' },
   { nazwa: 'widthCm', etykieta: 'Szerokość', jednostka: 'cm' },
   { nazwa: 'heightCm', etykieta: 'Wysokość', jednostka: 'cm' },
-  { nazwa: 'weightG', etykieta: 'Waga', jednostka: 'g' },
+  { nazwa: 'weightG', etykieta: 'Waga (puste pole oblicza wagę gabarytową w górę do pełnych kg)', jednostka: 'g' },
 ] as const
 
 export function FormularzProfiluPaczki({ profile }: { profile: ProfilPaczki[] }) {
@@ -44,7 +44,7 @@ function FormularzProfilu({ profil }: { profil?: ProfilPaczki }) {
       <PoleTekstowe id={`${id}-nazwa`} name="nazwa" etykieta="Nazwa przycisku" required maxLength={60} defaultValue={profil?.nazwa} />
       <Wybor id={`${id}-operator`} name="operator" etykieta="Pokaż dla modułu" opcje={operatorzy} defaultValue={profil?.operator ?? ''} />
       {pola.map(({ nazwa, etykieta, jednostka }) => (
-        <PoleLiczbowe key={nazwa} id={`${id}-${nazwa}`} name={nazwa} etykieta={etykieta} jednostka={jednostka} min={0.01} max={100_000} step="any" required defaultValue={profil?.[nazwa]} />
+        <PoleLiczbowe key={nazwa} id={`${id}-${nazwa}`} name={nazwa} etykieta={etykieta} jednostka={jednostka} min={0.01} max={100_000} step="any" required={nazwa !== 'weightG'} defaultValue={nazwa === 'weightG' && profil?.wagaGabarytowa ? undefined : profil?.[nazwa]} />
       ))}
       {profil && <Przelacznik id={`${id}-ukryty`} name="ukryty" etykieta="Ukryj przycisk" defaultChecked={profil.ukryty} />}
       <div>

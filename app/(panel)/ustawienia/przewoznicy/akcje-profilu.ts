@@ -14,7 +14,7 @@ export async function zapiszProfil(_stan: StanProfilu, form: FormData): Promise<
   const id = istniejacy || randomUUID().replaceAll('-', '')
   const fields = ['lengthCm', 'widthCm', 'heightCm', 'weightG'] as const
   const numbers = Object.fromEntries(fields.map((key) => [key, Number(form.get(key))]))
-  const [profil] = odczytajProfile([{ id, nazwa: form.get('nazwa'), operator: form.get('operator') || undefined, ukryty: form.has('ukryty'), ...numbers }])
+  const [profil] = odczytajProfile([{ id, nazwa: form.get('nazwa'), operator: form.get('operator') || undefined, ukryty: form.has('ukryty'), wagaGabarytowa: !String(form.get('weightG') ?? '').trim(), ...numbers }])
   if (!profil) return { komunikat: 'Podaj nazwę, operatora, dodatnie wymiary i wagę paczki.' }
   const zapisano = await zapiszProfilePaczek(ctx.db, (aktualne) => {
     if (!istniejacy) return aktualne.length < LIMIT_PROFILI_PACZEK ? [...aktualne, profil] : null

@@ -143,3 +143,36 @@ describe('przesyłka do sprawdzenia: „Rozstrzygnij ręcznie” widoczne jako a
     expect(t).not.toContain('Rozstrzygnij ręcznie')
   })
 })
+
+it('pokazuje kartony jako główne przyciski, a zwykłe gabaryty w rozwijanej sekcji', () => {
+  const html = render(stan({ gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_a', nazwa: 'Kart. paczkomat A' }, { kod: 'profil_maly', nazwa: '35×25×8' }] }))
+  expect(html).toMatch(/Kart\. paczkomat A.*35×25×8.*<details[^>]*><summary>Inne gabaryty<\/summary>.*Utwórz przesyłkę: InPost A/s)
+})
+
+it('wyróżnia wyłącznie karton z historii, bez zaznaczenia i zmiany pozostałych przycisków', () => {
+  const html = render(stan({
+    gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_maly', nazwa: 'Mały karton' }, { kod: 'profil_duzy', nazwa: 'Duży karton' }],
+    gabarytZHistorii: 'profil_maly',
+  }))
+  expect(html).toMatch(/<button[^>]*class="[^"]*np-z-historii[^>]*>Mały karton<span[^>]*>Z historii<\/span><\/button>/)
+  expect(html.match(/Z historii/g)).toHaveLength(1)
+  expect(html).toContain('Duży karton')
+  expect(html).not.toContain('aria-pressed')
+  expect(html).not.toContain('checked')
+  expect(html).not.toMatch(/<details[^>]*open=/)
+})
+
+it('rozwija inne gabaryty, jeśli to tam jest podpowiedź z historii', () => {
+  const html = render(stan({
+    gabaryty: [{ kod: 'INPOST_B', nazwa: 'InPost B' }, { kod: 'profil_maly', nazwa: 'Mały karton' }],
+    gabarytZHistorii: 'INPOST_B',
+  }))
+  expect(html).toMatch(/<details class="ui-zaawansowane" open=""><summary>Inne gabaryty<\/summary>/)
+  expect(html).toMatch(/np-z-historii[^>]*>Utwórz przesyłkę: InPost B<span[^>]*>Z historii<\/span>/)
+})
+
+it('nie pokazuje oznaczenia, jeśli podpowiedziany gabaryt nie jest dostępny', () => {
+  const html = render(stan({ gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }], gabarytZHistorii: 'profil_usuniety' }))
+  expect(html).not.toContain('Z historii')
+  expect(html).not.toContain('np-z-historii')
+})

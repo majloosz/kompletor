@@ -7,7 +7,7 @@ const CSP = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'production' ? '' : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: https://a.allegroimg.com",
   "font-src 'self'",
   "connect-src 'self'",
   "frame-ancestors 'none'",
@@ -17,7 +17,7 @@ const CSP = [
 ].join('; ')
 
 /** Ścieżki, które dostają `no-store`: wszystko poza plikami statycznymi Next i trasami z własną pamięcią podręczną. */
-export const BEZ_PAMIECI_PODRECZNEJ = '/((?!_next/static|_next/image|api/produkty/zdjecia/|api/firma/logo).*)'
+export const BEZ_PAMIECI_PODRECZNEJ = '/((?!_next/static|_next/image|api/produkty/zdjecia/|api/produkty/oferty/|api/firma/logo).*)'
 
 const nextConfig: NextConfig = {
   output: 'standalone',

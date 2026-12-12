@@ -2,6 +2,36 @@
 
 Kompletor tworzy przesyłkę u przewoźnika jednym kliknięciem, zapisuje numer nadania, pobiera etykietę od przewoźnika i drukuje ją na stanowisku. To odpowiednik przycisków gabarytów z BaseLinkera („InPost Gabaryt A”, „Kurier DPD”) i automatu „utworzono przesyłkę: drukuj etykietę”.
 
+## Jak nadawać według wymiarów kartonu
+
+1. W **Ustawienia → Wysyłka i druk → Przewoźnicy → Przyciski paczek** wybierz **Dodaj przycisk paczki**. Wpisz nazwę, np. „25×25×8”, trzy wymiary w cm i pozostaw wagę pustą, aby obliczać wagę gabarytową (długość × szerokość × wysokość / 4000 w kg, zaokrąglenie w górę do pełnego kilograma). Możesz też wpisać wagę w gramach. Wybierz **Wszystkie obsługiwane moduły**, aby używać tego samego kartonu dla trzech umów.
+2. Sprawdź kolejność reguł. Pierwsza pasująca reguła wybiera umowę przy przyjęciu zamówienia. Dla wcześniejszych zamówień sprawdź sposób wysyłki na karcie.
+
+| Źródło | Metoda | Umowa |
+|---|---|---|
+| Allegro | Paczkomat lub kurier InPost | Własna umowa ShipX |
+| Allegro | Nazwa zawiera „Allegro” i nie zawiera „InPost” | Wysyłam z Allegro, usługa z zamówienia |
+| WooCommerce | Paczkomat InPost | BL Paczka, kod `paczkomaty` |
+| WooCommerce | Kurier InPost lub „Kurier” | BL Paczka, kod `inpost` |
+
+3. Na ekranie **Konta przewoźników** sprawdź połączenie, rachunek do pobrań BL Paczki i limit pobrania ShipX. Włącz nadawanie dla odpowiednich reguł. Konto sprzedaży musi pracować w trybie PRACA.
+4. W polu `bezplatneUbezpieczenie` wpisuj tylko potwierdzone limity bezpłatnej **deklaracji wartości**. Format to `usługa:waluta:limit`, kolejne wpisy oddziel przecinkiem. Dla Allegro użyj pełnej nazwy metody z zamówienia, dla ShipX kodu `inpost_locker_standard` lub `inpost_courier_standard`, a dla BL Paczki kodu z tabeli. Pozostaw puste, jeśli ochrona podstawowa działa bez deklaracji lub nie znasz ceny. [Przy DHL za granicę](https://help.allegro.com/pl/sell/a/allegro-kurier-dhl-z-wysylka-z-polski-za-granice-informacje-dla-sprzedajacych-E7kb0G1lnf7) wpisanie dodatniej kwoty kosztuje dodatkowo.
+5. Na karcie zamówienia lub po spakowaniu kliknij przycisk kartonu. Sprawdź numer nadania i etykietę. Dla paczkomatu karton 25×25×8 cm mieści się w gabarycie A. Jeśli przewoźnik wymaga płatnej ochrony przy pobraniu, sprawdź koszt przed potwierdzeniem.
+
+[Allegro](https://developer.allegro.pl/tutorials/jak-zarzadzac-przesylkami-przez-wysylam-z-allegro-LRVjK7K21sY) proponuje wartość towarów bez dostawy. Przy pobraniu Kompletor bierze całą należność z dostawą. Waluta musi zgadzać się z usługą. ShipX i BL Paczka obsługują tu pobranie tylko w PLN.
+
+### Podpowiedź „Z historii”
+
+Jeśli ostatnio w paczkomacie A nadano 2 × `g-nob` i 1 × `g-sosny`, przy kolejnym takim zamówieniu Kompletor wyróżni A na stanowisku pakowania i użyty karton przy nadaniu. Możesz wybrać inny karton. Samo wyróżnienie nie tworzy etykiety.
+
+Liczy się ostatnie udane nadanie jednej paczki z tego samego kanału sprzedaży i z taką samą metodą dostawy. Kolejność pozycji jest dowolna. Kompletor sumuje ilości według produktu z katalogu, a dla niepowiązanych pozycji według SKU z kanału. Jeśli brakuje obu identyfikatorów, pomija podpowiedź z historii.
+
+### Dodanie reguł przez administratora
+
+Uruchom `node dist/org.cjs przewoznicy --firma SLUG` po zbudowaniu CLI. Polecenie wyświetli plan. Dla firmy z własnymi regułami opcja `--przed-wlasnymi` przyznaje pierwszeństwo nowym regułom. Sprawdź plan przed zapisem.
+
+Aby dodać reguły, dopisz `--wykonaj --srodowisko sandbox` dla firmy testowej albo `--wykonaj --srodowisko produkcja` dla firmy produkcyjnej. Środowisko dotyczy nowych reguł ShipX i BL Paczki. Allegro używa konta zamówienia. Polecenie pozostawia nadawanie wyłączone w nowych regułach i nie zmienia istniejących reguł.
+
 ## Gdzie to jest
 
 - **Karta zamówienia** (Zamówienia → numer zamówienia), sekcja „Przesyłka”: przyciski „Utwórz przesyłkę: InPost A”, „…B”, „…C”, „Utwórz przesyłkę: Allegro A”, „…B”, „…C” (Wysyłam z Allegro) albo „Utwórz przesyłkę: Kurier DPD”, zależnie od przewoźnika zamówienia. Widzą je osoby z uprawnieniem do stanowiska pakowania.

@@ -42,6 +42,7 @@ const zamowienie = (id: string, extra: Partial<ZamowienieEkranu> = {}): Zamowien
 
 const KOMUNIKAT = 'Zamówienie zmieniło się po wydruku karty: pakuj według ekranu, nie według kartki.'
 let tryb: 'CIEN' | 'PRACA' = 'CIEN'
+let daneZamowienia: Partial<ZamowienieEkranu> = {}
 const otworzZListy = vi.fn(async (id: string): Promise<WynikAkcji> => ({
   typ: 'ok',
   zamowienie: zamowienie(id, {
@@ -52,6 +53,7 @@ const otworzZListy = vi.fn(async (id: string): Promise<WynikAkcji> => ({
       { klucz: 'l-1:p-1', orderLineId: 'l-1', productId: 'p-1', nazwa: 'Produkt testowy stały', dopisek: null, sku: 'SKU-1', lokalizacja: null, ilosc: 2, jednostka: 'szt', zdjecie: null },
       { klucz: 'l-2:p-2', orderLineId: 'l-2', productId: 'p-2', nazwa: 'Produkt testowy zmieniony', dopisek: null, sku: 'SKU-2', lokalizacja: null, ilosc: 1, jednostka: 'szt', zdjecie: null },
     ],
+    ...daneZamowienia,
   } as Partial<ZamowienieEkranu>),
   cwiczenie: { drillId: `d-${id}`, startedAt: new Date(), printNo: 1, braki: [], ostrzezenie: { rodzaj: 'zmienione', komunikat: KOMUNIKAT, pozycje: ['l-2'], usuniete: 0 } },
 }))
@@ -73,7 +75,7 @@ vi.mock('./akcje', () => ({
   usunBrak: vi.fn(),
   wynikTowaruUzupelnionego: vi.fn(),
   zapiszBrak: vi.fn(),
-  zapiszWynik: () => zapiszWynik(),
+  zapiszWynik: (...args: unknown[]) => zapiszWynik(...args),
 }))
 vi.mock('./przyciski-regul', () => ({ PrzyciskiRegulStanowiska: () => null }))
 vi.mock('./akcje-druku', () => ({ stanDrukuPaczki: () => stanDrukuPaczki(), ponowDrukPaczki: vi.fn(), zapiszDecyzjeDruku: (...a: unknown[]) => zapiszDecyzjeDruku(...a) }))
@@ -109,6 +111,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', fetchPostep)
   tryb = 'CIEN'
+  daneZamowienia = {}
   kontener = document.createElement('div')
   document.body.appendChild(kontener)
   root = createRoot(kontener)
@@ -172,6 +175,7 @@ it('po spakowaniu stanowisko czeka na wybór profilu i nadaje na zapamiętanej d
   stanNadania.mockResolvedValue({
     powod: null, nieDotyczy: false, modul: 'InPost ShipX', przesylka: null, moznaPoprawic: false,
     mozeRozstrzygnac: false, poprzednia: null, podzialAdresu: null,
+    gabarytZHistorii: 'profil_mala',
     gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_mala', nazwa: 'Kartonik' }, { kod: 'profil_flakon', nazwa: 'Pudełko na flakon' }],
   })
   utworzPrzesylkeAkcja.mockResolvedValue({ blad: null, info: 'Przesyłka utworzona.', druk: { id: 'd1', stanowisko: 'Zebra 2' } })
@@ -182,8 +186,8 @@ it('po spakowaniu stanowisko czeka na wybór profilu i nadaje na zapamiętanej d
   expect(zapiszWynik).toHaveBeenCalledOnce()
   expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
   expect(nadajPoSpakowaniuAkcja).not.toHaveBeenCalled()
-  expect(przycisk('Utwórz przesyłkę: Kartonik')).toBeDefined()
-  await act(async () => przycisk('Utwórz przesyłkę: Pudełko na flakon')!.click())
+  expect(przycisk('Kartonik')?.textContent).toContain('Z historii')
+  await act(async () => przycisk('Pudełko na flakon')!.click())
   expect(utworzPrzesylkeAkcja).toHaveBeenCalledExactlyOnceWith('Z', 'profil_flakon', [], 'stan2', [])
   expect(kontener.textContent).toContain('Etykieta wysłana do druku: Zebra 2.')
 })
@@ -234,4 +238,42 @@ it('po nadaniu z jednym profilem zostaje przy paczce z błędem druku', async ()
   await act(async () => przycisk('Odłóż paczkę do wyjaśnienia')!.click())
   expect(zapiszDecyzjeDruku).toHaveBeenCalledExactlyOnceWith('Z', 'paczka', 'odloz')
   expect(przycisk('Następne zamówienie')).toBeDefined()
+})
+
+describe('stanowisko: gabaryt z historii nadania', () => {
+  it('wyróżnia historię przed heurystyką i pozwala wybrać inny gabaryt', async () => {
+    daneZamowienia = { carrier: 'PACZKOMATY', gabarytZHistorii: 'INPOST_C' }
+    zapiszWynik.mockResolvedValue({ ok: true })
+    await renderuj()
+    await act(async () => przycisk('Spakowano')!.click())
+    const hint = document.querySelector('.st-gabaryty button.hint')
+    expect(hint?.textContent).toBe('InPost CZ historii')
+    expect(document.querySelectorAll('.st-gabaryty button.hint')).toHaveLength(1)
+    expect(kontener.textContent).toContain('ostatniej udanej wysyłki takiego samego zestawu i dostawy')
+    await act(async () => przycisk('InPost A')!.click())
+    expect(zapiszWynik).toHaveBeenCalledWith(expect.objectContaining({ gabaryt: 'INPOST_A' }))
+  })
+
+  it('zachowuje ostrzeżenie o wymiarach przy podpowiedzi z historii', async () => {
+    daneZamowienia = {
+      carrier: 'PACZKOMATY', gabarytZHistorii: 'INPOST_C',
+      pozycje: [{ klucz: 'l-1:p-1', orderLineId: 'l-1', productId: 'p-1', nazwa: 'Duży produkt', dopisek: null, sku: 'DUZY', lokalizacja: null, ilosc: 1, jednostka: 'szt', zdjecie: null, wymiaryCm: [100, 100, 100] }],
+    }
+    await renderuj()
+    await act(async () => przycisk('Spakowano')!.click())
+    expect(document.querySelector('.st-gabaryty button.hint')?.textContent).toBe('InPost CZ historii')
+    expect(document.querySelector('.st-gabaryt [role="alert"]')?.textContent).toContain('nie mieści się w największej skrytce')
+  })
+
+  it.each([
+    { carrier: 'PACZKOMATY', gabarytZHistorii: 'INPOST_C', maBrak: true },
+    { carrier: 'PACZKOMATY', gabarytZHistorii: 'ORLEN_L' },
+    { carrier: 'DPD', gabarytZHistorii: 'DPD' },
+  ] as Partial<ZamowienieEkranu>[])('pomija historię przy brakach, niedostępnym gabarycie lub jednym rozmiarze: %j', async (dane) => {
+    daneZamowienia = dane
+    await renderuj()
+    await act(async () => przycisk('Spakowano')!.click())
+    expect(document.querySelector('.st-gabaryty')?.textContent).not.toContain('Z historii')
+    expect(document.querySelector('.st-gabaryty button.hint')?.textContent).toContain('podpowiedź')
+  })
 })

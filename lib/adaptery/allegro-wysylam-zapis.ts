@@ -32,8 +32,9 @@ import { AllegroWriter, type AllegroWriteResult, bledyPolAllegro, KOD_BLEDU_PRZE
 import { LIMITY_POL_MAX, LIMITY_POL_RE, opisOdmowyPolAllegro } from '../wysylka/allegro-pola'
 import { KOD_ZALEGLOSCI_RE } from '../wysylka/kurier-regula'
 import { buildCreateCommandPayload } from '../wysylka/zlecenie-allegro'
+import { darmoweUbezpieczenie } from '../wysylka/ubezpieczenie'
 import { sprawdzPropozycjeProfilu } from '../wysylka/allegro-profil'
-import { type AllegroDeliveryOption, type WymiaryPaczkiCm, dopasujWymiaryDoLimitu, parseDeliveryOptions } from '../wysylka/allegro'
+import { type AllegroDeliveryOption, type AllegroKwota, type WymiaryPaczkiCm, dopasujWymiaryDoLimitu, parseDeliveryOptions } from '../wysylka/allegro'
 import { telefonBezPrefiksu, telefonZPrefiksem } from '../wysylka/telefon'
 import { asOutcome, sleep, writeWithToken } from './allegro-zapis'
 import { ALLEGRO_WYSYLAM_MANIFEST, AllegroWysylamAdapter } from './allegro-wysylam'
@@ -186,6 +187,7 @@ export const ALLEGRO_WYSYLAM_ZAPIS_MANIFEST: AdapterManifest = {
       description:
         'Limity długości pól odbiorcy (podgląd przesyłki ostrzeże przed nadaniem, gdy pole jest dłuższe): wpisy po średniku, „fragment nazwy metody dostawy: pole=liczba”, pola: firma, odbiorca, ulica, miasto; bez nazwy metody = każda metoda. Przykład: „Allegro One: firma=30; InPost: firma=40”. Allegro nie publikuje tych limitów, dopisuj je po odmowach „pole … jest za długie”',
     },
+    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Bezpłatna deklaracja wartości dla kartonów. Wpisz pełną nazwę metody, walutę i limit w formacie NAZWA:PLN:KWOTA. Oddziel wpisy przecinkami. Ochrona w cenie przesyłki nie oznacza bezpłatnej deklaracji. W razie wątpliwości pozostaw puste.' },
     { key: 'nadawca', type: 'json', required: false, description: 'obiekt JSON z danymi nadawcy firmy (adres odbioru paczek; wstawia host przy zamawianiu kuriera)' },
   ],
   readOnly: false,
@@ -749,13 +751,24 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       const pr = await this.call<unknown>(`/shipment-management/delivery-proposals/${order}`, ZAKRES)
       if (pr.status === 404) return { kind: 'TRWALY', reference, message: `${what}: Allegro nie ma propozycji dostawy dla tego zamówienia (inna metoda dostawy niż Wysyłam z Allegro?)` }
       if (pr.status < 200 || pr.status >= 300) return { kind: 'TRWALY', reference, message: `${what}: propozycja dostawy HTTP ${pr.status}` }
+      const suggested = obj(obj(pr.body)['suggestedInput'])
       let wymiaryProfilu: WymiaryPaczkiCm | null = null
+      let ubezpieczenieProfilu: AllegroKwota | null = null
       if (req.parcel.profilPaczkiId) {
         const profil = sprawdzPropozycjeProfilu(pr.body, req.parcel, { orderId: order, metoda: req.metodaDostawy ?? null, kraj: req.recipient.kraj, punkt: req.punktOdbioru ?? null, waluta: req.waluta ?? null })
         if (!profil.ok) return { kind: 'TRWALY', reference, message: `${what}: ${profil.blad}` }
         wymiaryProfilu = profil.wymiary
+        const limit = profil.limitUbezpieczenia
+        const propozycja = obj(suggested['insurance'])
+        const wartosc = req.wartoscZamowienia
+        const cod = req.parcel.codAmount
+        if (limit && limit.currency === req.waluta && wartosc && (suggested['insurance'] == null || propozycja['currency'] === req.waluta)) {
+          const towary = Number(propozycja['amount'])
+          const kwota = cod === null && towary > 0 && towary <= wartosc ? towary : wartosc
+          const darmowa = darmoweUbezpieczenie({ wartoscZamowienia: kwota, waluta: req.waluta }, this.ctx.config['bezplatneUbezpieczenie'], req.metodaDostawy)
+          if (darmowa !== null && darmowa >= (cod ?? 0) && darmowa <= limit.amount) ubezpieczenieProfilu = { amount: darmowa, currency: limit.currency }
+        }
       }
-      const suggested = obj(obj(pr.body)['suggestedInput'])
       const proposedReceiver = obj(suggested['receiver'])
       const emailZamowienia = typeof proposedReceiver['email'] === 'string' ? proposedReceiver['email'].trim() : ''
       if (req.parcel.profilPaczkiId && !emailZamowienia) return { kind: 'TRWALY', reference, message: `${what}: Brak adresu e-mail kupującego potrzebnego do wyboru usługi z zamówienia.` }
@@ -786,7 +799,7 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       }
       let payload: Record<string, unknown>
       try {
-        payload = buildCreateCommandPayload(req.parcel, input, { commandId, labelFormat: this.ctx.config['formatEtykiety'] === 'ZPL' ? 'ZPL' : 'PDF', referenceNumber: reference.slice(0, 8), ...(wyslane ? { wymiary: wyslane } : {}), ...(req.waluta ? { walutaPobrania: req.waluta } : {}) }, req.potwierdzoneOstrzezenia ?? [])
+        payload = buildCreateCommandPayload(req.parcel, input, { commandId, labelFormat: this.ctx.config['formatEtykiety'] === 'ZPL' ? 'ZPL' : 'PDF', referenceNumber: reference.slice(0, 8), ...(wyslane ? { wymiary: wyslane } : {}), ...(req.waluta ? { walutaPobrania: req.waluta } : {}), ...(req.parcel.profilPaczkiId ? { ubezpieczenieProfilu } : {}) }, req.potwierdzoneOstrzezenia ?? [])
       } catch (e) {
         // komunikaty zlecenia mają tylko kody problemów, bez wartości pól
         return { kind: 'TRWALY', reference, message: `${what}: ${e instanceof Error ? e.message : String(e)}` }

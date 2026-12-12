@@ -13,6 +13,7 @@ import { odczytajTelefon } from './telefon'
 export interface UstawieniaZleceniaInpost {
   /** `custom_attributes.sending_method`, np. dispatch_order [NIEPEWNE: pełna lista wartości]. */
   sendingMethod: string
+  ubezpieczenie?: number | null
 }
 
 const isUsluga = (v: unknown): v is UslugaShipx => typeof v === 'string' && (USLUGI_SHIPX as readonly string[]).includes(v)
@@ -75,7 +76,8 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
       ? [{ template: szablon }]
       : [{ ...(paczkomat ? { template: szablon } : {}), dimensions: { length: (parcel.profilPaczkiId ? parcel.sideZCm! : parcel.sideXCm!) * 10, width: parcel.sideYCm! * 10, height: (parcel.profilPaczkiId ? parcel.sideXCm! : parcel.sideZCm!) * 10, unit: 'mm' }, weight: { amount: parcel.weightKg, unit: 'kg' } }],
     custom_attributes: { sending_method: ustawienia.sendingMethod, ...(paczkomat ? { target_point: parcel.pickupPoint } : {}) },
-    // [NIEPEWNE: czy pobranie wymaga ubezpieczenia co najmniej na tę kwotę] — przygotowane z ostrzeżeniem `pobranie_ubezpieczenie`
-    ...(parcel.codAmount !== null ? { cod: pln(parcel.codAmount), insurance: pln(parcel.codAmount) } : {}),
+    ...(parcel.codAmount !== null
+      ? { cod: pln(parcel.codAmount), insurance: pln(parcel.codAmount) }
+      : ustawienia.ubezpieczenie ? { insurance: pln(ustawienia.ubezpieczenie) } : {}),
   }
 }

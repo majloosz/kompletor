@@ -25,9 +25,11 @@ import { odczytajKodKoszyka } from '@/lib/koszyki/kod'
 import { skanKoszyka } from '@/lib/stanowisko/koszyk'
 import { wynikNaStanowisku, zlecTowarNaStanowisku } from '@/lib/karta/towar-uzupelniony'
 import { wnioskiTowaru, type RodzajWyniku } from '@/lib/rdzen/towar-uzupelniony'
+import { gabarytyDla, isGabaryt, type Gabaryt } from '@/lib/stanowisko/gabaryty'
+import { ostatnieNadanie } from '@/lib/wysylka/podpowiedz-gabarytu'
 
 /** Zamówienie dla ekranu: bez migawki rejestru (ekran jej nie potrzebuje). */
-export type ZamowienieEkranu = Omit<ZamowienieStanowiska, 'migawka'>
+export type ZamowienieEkranu = Omit<ZamowienieStanowiska, 'migawka'> & { gabarytZHistorii?: Gabaryt | null }
 
 export type WynikAkcji =
   | { typ: 'blokada'; blokada: Blokada; zamowienie: { id: string; numer: string; tryb: 'CIEN' | 'PRACA' } | null }
@@ -41,8 +43,17 @@ function ekran(z: ZamowienieStanowiska): ZamowienieEkranu {
   return reszta
 }
 
-function wynik(w: WynikSkanu): WynikAkcji {
-  return w.typ === 'ok' ? { typ: 'ok', zamowienie: ekran(w.zamowienie), cwiczenie: w.cwiczenie } : w
+async function wynik(db: PanelContext['db'], w: WynikSkanu): Promise<WynikAkcji> {
+  if (w.typ !== 'ok') return w
+  const z = ekran(w.zamowienie)
+  const lista = gabarytyDla(z.carrier)
+  if (lista.length > 1 && !z.maBrak && !z.brakujace.length && !w.cwiczenie.braki.length) {
+    const poprzednie = await ostatnieNadanie(db, z.id)
+    const rozmiar = poprzednie?.parcelSize
+    const rzeczywistyRozmiar = !poprzednie?.profil || rozmiar === 'INPOST_A' || rozmiar === 'INPOST_B' || rozmiar === 'INPOST_C'
+    z.gabarytZHistorii = rzeczywistyRozmiar && isGabaryt(rozmiar) && lista.includes(rozmiar) ? rozmiar : null
+  }
+  return { typ: 'ok', zamowienie: z, cwiczenie: w.cwiczenie }
 }
 
 /** Osoba z sesji; przejęcie cudzego okna tylko z uprawnieniem `pakowanie.przejecie`. */
@@ -71,18 +82,18 @@ export async function skanujKarte(tekst: string, wTrakcie: boolean, biezace: str
     if (wTrakcie && !id) return { typ: 'koszyk', ton: 'blad', tekst: 'Najpierw otwórz zamówienie, potem zeskanuj koszyk.', orderId: null, koszyk: null }
     const s = await bezpiecznie(() => skanKoszyka(ctx.db, koszyk, id, kto(ctx)))
     if (!s.ok) return { typ: 'koszyk', ton: 'blad', tekst: s.komunikat, orderId: null, koszyk: null }
-    return s.wynik.typ === 'koszyk' ? s.wynik : wynik(s.wynik.wynik)
+    return s.wynik.typ === 'koszyk' ? s.wynik : wynik(ctx.db, s.wynik.wynik)
   }
   if (wTrakcie) {
     const s = await sprawdzSkan(ctx.db, t)
     return s.typ === 'do_sesji' ? { typ: 'do_sesji', zamowienie: ekran(s.zamowienie), printId: s.karta.printId } : s
   }
-  return wynik(await rozpoznajSkan(ctx.db, t, kto(ctx)))
+  return wynik(ctx.db, await rozpoznajSkan(ctx.db, t, kto(ctx)))
 }
 
 export async function otworzZListy(orderId: string, printId: string | null): Promise<WynikAkcji> {
   const ctx = await requirePermission('pakowanie.stanowisko')
-  return wynik(await otworzZSesji(ctx.db, String(orderId ?? ''), printId ? String(printId) : null, kto(ctx)))
+  return wynik(ctx.db, await otworzZSesji(ctx.db, String(orderId ?? ''), printId ? String(printId) : null, kto(ctx)))
 }
 
 /** 19.11.2026: podgląd zamówienia w oknie pakowania, tylko odczyt: spakowanego (pozycje, przesyłka, etykieta) i od 02.12.2026 zablokowanego („NIE PAKUJ”, uwaga). */
@@ -150,7 +161,7 @@ export async function dolozDoPaczki(drillId: string, orderLineId: string) {
 export async function przejmijZamowienie(orderId: string, printId: string | null, drillId: string): Promise<WynikAkcji> {
   const ctx = await requirePermission('pakowanie.stanowisko')
   const okno = typeof drillId === 'string' && /^[a-z0-9]{1,40}$/i.test(drillId) ? drillId : null
-  return wynik(await otworzZSesji(ctx.db, String(orderId ?? ''), printId ? String(printId) : null, kto(ctx), new Date(), { przejmij: okno }))
+  return wynik(ctx.db, await otworzZSesji(ctx.db, String(orderId ?? ''), printId ? String(printId) : null, kto(ctx), new Date(), { przejmij: okno }))
 }
 
 /** Wynik „Towar uzupełniony” dla okna: zdania wyniku i ramka po zmianie (pozycje z rdzenia, jak po „Jednak jest w paczce”). */

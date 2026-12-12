@@ -28,7 +28,7 @@ const regula = new RegExp('^' + BEZ_PAMIECI_PODRECZNEJ + '$')
 describe('pamięć podręczna tras', () => {
   it('trasa z własnym max-age nie dostaje no-store z konfiguracji', () => {
     const zWlasna = trasy(path.join(ROOT, 'app')).filter((p) => /max-age=[1-9]/.test(readFileSync(p, 'utf8')))
-    expect(zWlasna.map(adres).sort()).toEqual(['/api/firma/logo', '/api/produkty/zdjecia/x'])
+    expect(zWlasna.map(adres).sort()).toEqual(['/api/firma/logo', '/api/produkty/oferty/x', '/api/produkty/zdjecia/x'])
     for (const p of zWlasna) expect(regula.test(adres(p)), adres(p)).toBe(false)
   })
 

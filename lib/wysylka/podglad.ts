@@ -23,7 +23,8 @@ import { problemKraju } from './kraj'
 import { problemUbezpieczeniaPobrania } from './zlecenie'
 import { obiekt } from '../pomocniki/json'
 import { profilePaczki } from './profile-paczki-baza'
-import { miesciSieWLimicie, profilDlaModulu } from './profil-paczki'
+import { darmoweUbezpieczenie } from './ubezpieczenie'
+import { gabarytProfilu, profilDlaModulu } from './profil-paczki'
 
 type Db = PrismaClient
 
@@ -38,7 +39,7 @@ export const PUNKT_DANE_NIEODCZYTANE = 'Punkt odbioru zostanie sprawdzony przy t
 const TEKST_PUNKTU = { BRAK: PUNKT_PRZY_NADANIU, USUNIETE: PUNKT_DANE_USUNIETE, NIEODCZYTANE: PUNKT_DANE_NIEODCZYTANE } as const
 const jestBrakPunktu = (p: ShipmentProblem) => p.kod === 'punkt' && p.poziom === 'BLAD'
 
-export type WynikPrzygotowania = { wynik: 'przygotowane'; orderId: string; packageNo: number; parcel: PreparedParcel } | { wynik: 'nie_dotyczy'; powod: string }
+export type WynikPrzygotowania = { wynik: 'przygotowane'; orderId: string; packageNo: number; parcel: PreparedParcel; wartoscZamowienia?: number } | { wynik: 'nie_dotyczy'; powod: string }
 
 // Przy pakowaniu braki zmniejszają pobranie (lib/rdzen/rozchod.ts), więc przy nich totalGross nie jest kwotą do pobrania.
 const BRAKI_ZMIENIAJACE_KWOTE = ['OPEN', 'SHIP_LATER', 'REFUND_PENDING', 'COD_REDUCED'] as const
@@ -168,23 +169,13 @@ export async function prepareForOrder(
   if (profil && !profilDlaModulu(profil, regula.adapterKey)) throw new BladPrzesylki('Przycisk paczki jest ukryty lub niedostępny dla modułu wysyłki tego zamówienia.')
   if (profil && regula.adapterKey.startsWith('inpost.shipx')) {
     const metoda = (z.metodaDostawy ?? '').toLocaleLowerCase('pl-PL')
-    const paczkomat = metoda.includes('paczkomat')
+    const paczkomat = /paczkomat|automat|locker/.test(metoda)
     const kurier = metoda.includes('kurier')
     if (!metoda.includes('inpost') || paczkomat === kurier || (z.carrier === 'PACZKOMATY' ? !paczkomat : z.carrier === 'INPOST_KURIER' ? !kurier : true)) throw new BladPrzesylki('Metoda dostawy zamówienia nie potwierdza jednoznacznie usługi InPost.')
   }
-  let gabarytProfilu: Gabaryt | null = null
-  if (profil && regula.adapterKey.startsWith('allegro.wysylam')) gabarytProfilu = 'ALLEGRO_A'
-  else if (profil && z.carrier === 'INPOST_KURIER') gabarytProfilu = 'INPOST_KURIER'
-  else if (profil && z.carrier === 'PACZKOMATY') {
-    const limity = [
-      { kod: 'INPOST_A' as const, length: 64, width: 38, height: 8 },
-      { kod: 'INPOST_B' as const, length: 64, width: 38, height: 19 },
-      { kod: 'INPOST_C' as const, length: 64, width: 38, height: 41 },
-    ]
-    gabarytProfilu = limity.find((limit) => miesciSieWLimicie(profil, limit))?.kod ?? null
-  }
-  if (profil && !gabarytProfilu) throw new BladPrzesylki('Paczka nie mieści się w dostępnych gabarytach lub moduł nie obsługuje tego przewoźnika.')
-  const wybrany = gabarytProfilu ? { gabaryt: gabarytProfilu, zPodpowiedzi: false } : await wybierzGabaryt(db, z, gabaryt)
+  const gabarytZProfilu = profil ? gabarytProfilu(profil, regula.adapterKey, z.carrier) : null
+  if (profil && !gabarytZProfilu) throw new BladPrzesylki('Paczka nie mieści się w dostępnych gabarytach lub moduł nie obsługuje tego przewoźnika.')
+  const wybrany = gabarytZProfilu ? { gabaryt: gabarytZProfilu, zPodpowiedzi: false } : await wybierzGabaryt(db, z, gabaryt)
   const waga = profil ? { gramy: profil.weightG, pelna: true } : wagaZeSkladu(z.pozycje)
   const podzielone = o.parentOrderId !== null || (await db.order.count({ where: { parentOrderId: orderId } })) > 0
   // runda 2 (wariant 2): pieniądze rodziny są na zamówieniu głównym (kwota paczki dodatkowej 0,
@@ -222,14 +213,19 @@ export async function prepareForOrder(
     if (punkt.stan === 'JEST') parcel = licz(punkt.kod)
     else if (punkt.stan === 'NIEZNANY') parcel.problems = parcel.problems.map((p): ShipmentProblem => (jestBrakPunktu(p) ? { kod: 'punkt_przy_nadaniu', poziom: 'INFO', tekst: TEKST_PUNKTU[punkt.powod] } : p))
   }
+  const wartoscZamowienia = profil && !podzielone && !o.lines.length && !o.shortages.length ? Number(o.totalGross) : undefined
+  const bezplatne = o.currency === 'PLN' ? darmoweUbezpieczenie({ wartoscZamowienia, waluta: o.currency }, regula.config['bezplatneUbezpieczenie'], parcel.courierCode) : null
   if (profil) {
     parcel.profilPaczkiId = profil.id
     parcel.sideXCm = profil.heightCm
     parcel.sideYCm = profil.widthCm
     parcel.sideZCm = profil.lengthCm
-    parcel.problems = parcel.problems.filter((p) => p.kod !== 'wymiary_domyslne').map((p) =>
-      ['nieoplacone', 'pobranie_z_metody', 'pobranie_limit_nieznany', 'pobranie_punkt', 'pobranie_kilka_paczek'].includes(p.kod) ? { ...p, poziom: 'BLAD' as const } : p,
-    )
+    parcel.problems = parcel.problems.filter((p) => p.kod !== 'wymiary_domyslne').map((p) => {
+      if (p.kod === 'pobranie_punkt' && regula.adapterKey.startsWith('inpost.shipx')) return { ...p, poziom: 'INFO' as const, tekst: 'Przed nadaniem sprawdzimy w InPost, czy punkt przyjmuje pobrania.' }
+      if (p.kod === 'pobranie_konto' && regula.adapterKey.startsWith('allegro.wysylam')) return { ...p, poziom: 'INFO' as const, tekst: 'Kwotę i walutę pobrania sprawdzimy w Allegro przed nadaniem.' }
+      if (p.kod === 'pobranie_ubezpieczenie' && bezplatne !== null && bezplatne === parcel.codAmount) return { ...p, poziom: 'INFO' as const, tekst: 'Ubezpieczenie na kwotę pobrania mieści się w bezpłatnym limicie umowy.' }
+      return ['nieoplacone', 'pobranie_z_metody', 'pobranie_limit_nieznany', 'pobranie_kilka_paczek'].includes(p.kod) ? { ...p, poziom: 'BLAD' as const } : p
+    })
   }
   // powód, dla którego kwoty paczki nie da się wyliczyć, dopisany do problemu „Nieznana kwota pobrania” adaptera
   if (paczki?.powod) for (const p of parcel.problems) if (p.kod === 'pobranie' && p.tekst.includes(POWOD_KWOTY.PODZIAL)) p.tekst = `${p.tekst.replace(/\.$/, '')} (${paczki.powod}).`
@@ -254,7 +250,7 @@ export async function prepareForOrder(
   const kraj = opcje.odbiorca !== undefined ? (opcje.odbiorca?.kraj ?? null) : await krajDostawyZBazy(db, z.id)
   const kr = problemKraju(regula.adapterKey, kraj, { punkt: !!parcel.pickupPoint || parcel.courierCode === DPD_PICKUP || z.carrier === 'PACZKOMATY', pobranie: parcel.codAmount !== null, kodPocztowy: opcje.odbiorca?.kodPocztowy ?? null })
   if (kr) parcel.problems.push(kr)
-  const ubezp = problemUbezpieczeniaPobrania(regula.adapterKey, parcel.codAmount, regula.config['ubezpieczenie'])
+  const ubezp = problemUbezpieczeniaPobrania(regula.adapterKey, parcel.codAmount, profil ? bezplatne : regula.config['ubezpieczenie'])
   if (ubezp) parcel.problems.push(ubezp)
   if (wybrany.zaDuze) parcel.problems.push({ kod: 'gabaryt_za_duzy', poziom: 'BLAD', tekst: wybrany.zaDuze })
   else if (wybrany.zPodpowiedzi) parcel.problems.push({ kod: 'gabaryt_podpowiedz', poziom: 'OSTRZEZENIE', tekst: `Gabaryt ${GABARYTY[wybrany.gabaryt]} to podpowiedź: paczka nie przeszła ćwiczenia pakowania.` })
@@ -274,7 +270,7 @@ export async function prepareForOrder(
   }
   // Bez `include` relacji: tylko wtedy Prisma robi natywne INSERT … ON CONFLICT i równoległe wywołania nie dają P2002.
   await db.preparedShipment.upsert({ where: klucz, create: { organizationId, orderId, packageNo: o.packageNo, ...dane }, update: dane })
-  return { wynik: 'przygotowane', orderId, packageNo: o.packageNo, parcel }
+  return { wynik: 'przygotowane', orderId, packageNo: o.packageNo, parcel, ...(wartoscZamowienia !== undefined ? { wartoscZamowienia } : {}) }
 }
 
 export interface PodgladPrzesylki {

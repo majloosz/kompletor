@@ -3,9 +3,11 @@
 // przewoźnika firmy wskazuje ten klucz, (2) konfiguracja ma `zapisWlaczony: true`, (3) host woła `createShipment`
 // (tylko host przesyłek lib/wysylka/nadanie.ts: pilnuje test lib/adaptery/inpost.test.ts). Bez wyłącznika klient zapisu w ogóle nie powstaje, więc
 // żadne żądanie nie wychodzi. Dane odbiorcy są tylko w argumencie `createShipment`, w pamięci; wynik ich nie ma.
+import { darmoweUbezpieczenie } from '../wysylka/ubezpieczenie'
 import { InpostZapis } from '../zrodla/inpost-zapis'
 import { INPOST_ID_RE, type InpostReadOnly } from '../zrodla/inpost'
 import { ustawieniaInpost, wyliczPrzesylkeInpost, type UstawieniaInpost } from '../wysylka/inpost'
+import { sprawdzPunkt } from '../wysylka/punkt-inpost'
 import { buildShipmentPayload } from '../wysylka/zlecenie-inpost'
 import { powodKraju, WYJSCIE_ZAGRANICA } from '../wysylka/kraj'
 import { zRozdzielonymAdresem, type OdbiorcaPrzesylki } from '../wysylka/zlecenie'
@@ -54,6 +56,7 @@ export const INPOST_SHIPX_ZAPIS_MANIFEST: AdapterManifest = {
   rateLimit: { requestsPerMinute: 60, maxConcurrent: 1, minPollIntervalMs: 0, perCapability: { 'shipment.create': { requestsPerMinute: 30 } } },
   config: [
     ...INPOST_CONFIG,
+    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity bezpłatnej deklaracji wartości dla kartonów według umowy, np. inpost_locker_standard:PLN:100. Puste pole pomija opcjonalną ochronę.' },
     { key: 'zapisWlaczony', type: 'boolean', required: false, description: 'wyłącznik: true = adapter może utworzyć przesyłkę (płatną) i pobrać etykietę; brak = nie może' },
     { key: 'labelType', type: 'string', required: false, description: 'rodzaj etykiety ShipX (np. normal albo A6)', pattern: /^[A-Za-z0-9]{1,10}$/ },
   ],
@@ -207,6 +210,7 @@ class InpostShipxZapisAdapter implements ChannelAdapter, ShipmentPreparer, Shipm
   private readonly api: InpostReadOnly
   private readonly organizationId: string
   private readonly ustawienia: UstawieniaInpost
+  private readonly limityUbezpieczenia: unknown
   private readonly sendingMethod: string
   /** null = wyłącznik nie jest włączony: nie ma czym wysłać żądania zapisu. */
   private readonly zapis: InpostZapis | null
@@ -215,6 +219,7 @@ class InpostShipxZapisAdapter implements ChannelAdapter, ShipmentPreparer, Shipm
     this.api = inpostReadOnlyFromContext(ctx)
     this.organizationId = String(ctx.config['organizationId'])
     this.ustawienia = ustawieniaInpost(ctx.config)
+    this.limityUbezpieczenia = ctx.config['bezplatneUbezpieczenie']
     this.sendingMethod = typeof ctx.config['sendingMethod'] === 'string' ? ctx.config['sendingMethod'] : DOMYSLNY_SENDING_METHOD
     this.zapis =
       ctx.config['zapisWlaczony'] === true
@@ -240,9 +245,14 @@ class InpostShipxZapisAdapter implements ChannelAdapter, ShipmentPreparer, Shipm
     if ('brak' in r) return { kind: 'TRWALY', reference, message: r.brak.includes('kraj') ? powodKraju('inpost', req.recipient.kraj, { punkt: false, pobranie: false }) ?? `odbiorca za granicą: ${WYJSCIE_ZAGRANICA}` : `brak danych odbiorcy: ${r.brak.join(', ')}` }
     let payload: Record<string, unknown>
     try {
-      payload = buildShipmentPayload(req.parcel, r, { sendingMethod: this.sendingMethod }, req.potwierdzoneOstrzezenia ?? [])
+      const ubezpieczenie = req.parcel.profilPaczkiId && req.waluta === 'PLN' ? darmoweUbezpieczenie(req, this.limityUbezpieczenia, req.parcel.courierCode) : null
+      payload = buildShipmentPayload(req.parcel, r, { sendingMethod: this.sendingMethod, ubezpieczenie }, req.potwierdzoneOstrzezenia ?? [])
     } catch (e) {
       return { kind: 'TRWALY', reference, message: e instanceof Error ? e.message : String(e) }
+    }
+    if (req.parcel.profilPaczkiId && req.parcel.codAmount !== null && req.parcel.courierCode === 'inpost_locker_standard') {
+      const punkt = await sprawdzPunkt(this.api, req.parcel.pickupPoint!).catch(() => null)
+      if (!punkt?.dziala || !punkt.pobranie) return { kind: 'TRWALY', reference, message: 'InPost nie potwierdził obsługi pobrania w wybranym punkcie.' }
     }
     return this.zapis.createShipment(payload, reference)
   }

@@ -4,6 +4,10 @@ import { type CarrierChoice, carrierFromRules, type CarrierRuleT } from './przew
 
 export type { CarrierChoice } from './przewoznicy'
 
+export function czekaWZk(o: { status: OrderStatus; companyStatus: string | null }): boolean {
+  return o.status === 'DO_REALIZACJI' && o.companyStatus === 'ZK'
+}
+
 /**
  * Reguły 7.2 firmy (tabela CarrierRule), pierwsza pasująca wygrywa. `BRAK` = nieznana metoda dostawy →
  * DO_WYJASNIENIA. Reguły ładuje `loadCarrierRules` (zamowienia.ts przy przyjęciu zamówienia).

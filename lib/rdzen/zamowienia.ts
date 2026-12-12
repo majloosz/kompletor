@@ -61,7 +61,7 @@ import {
   StockBook,
   type Tx,
 } from './stan'
-import { BEFORE_PICKING, carrierFor, initialStatus, ON_CARD, TransitionError } from './statusy'
+import { BEFORE_PICKING, carrierFor, czekaWZk, initialStatus, ON_CARD, TransitionError } from './statusy'
 
 export interface Ctx {
   now?: Date
@@ -117,6 +117,7 @@ export interface IncomingOrder {
   paymentOnlineConfirming?: boolean
   /** Kanał: metoda offline (przelew tradycyjny, czek, pobranie); zdejmuje krótką rezerwację po nieudanej płatności. */
   paymentOffline?: boolean
+  paymentBankTransfer?: boolean
   paidAmount?: number | null
   paidAt?: Date
   paidCurrency?: string
@@ -168,6 +169,21 @@ export class OrderExistsError extends Error {
 
 const PAID_STATES: PaymentState[] = ['PAID', 'COD']
 export const isPaid = (p: PaymentState) => PAID_STATES.includes(p)
+
+type PlatnoscPrzyjecia = Pick<IncomingOrder, 'paymentState' | 'paymentMethod' | 'paymentBankTransfer'>
+
+export function statusPrzyjeciaZk(o: PlatnoscPrzyjecia) {
+  const przelew = o.paymentBankTransfer ?? /^(?:bacs|wire_transfer(?: \([^)]+\))?|przelew(?: tradycyjny| bankowy| na konto)?)$/i.test(o.paymentMethod.trim())
+  return isPaid(o.paymentState) || przelew
+    ? { status: 'DO_REALIZACJI', companyStatus: 'ZK' } as const
+    : { status: 'NOWE', companyStatus: null } as const
+}
+
+async function przyjecieZk(tx: Tx, o: PlatnoscPrzyjecia & { channel: Channel }) {
+  if (o.channel !== 'WOO' && o.channel !== 'ALLEGRO') return null
+  const def = await tx.orderStatusDef.findFirst({ where: { key: 'ZK', active: true, baseStatus: 'DO_REALIZACJI' }, select: { key: true } })
+  return def ? statusPrzyjeciaZk(o) : null
+}
 
 function platnoscKanalu(o: IncomingOrder): Flags['platnoscKanalu'] {
   if ((o.channel !== 'WOO' && o.channel !== 'ALLEGRO') || (o.paymentState !== 'PAID' && o.paymentState !== 'PARTIAL')) return
@@ -738,11 +754,12 @@ async function createOrder(tx: Tx, input: IncomingOrder, now: Date, wh: string):
     : input.carrier
       ? await carrierZWyboru(tx, input.channel, input.carrier)
       : carrierFor(input.channel, input.deliveryMethod, await loadCarrierRules(tx))
+  const zk = input.cancelled ? null : await przyjecieZk(tx, input)
   const reasons: string[] = []
-  if (lines.some((l) => !l.productId || !cat.has(l.productId))) reasons.push('niezmapowana oferta')
-  if (carrier === 'BRAK') reasons.push(powodNieznanejDostawy(input.deliveryMethod))
+  if (!zk && lines.some((l) => !l.productId || !cat.has(l.productId))) reasons.push('niezmapowana oferta')
+  if (!zk && carrier === 'BRAK') reasons.push(powodNieznanejDostawy(input.deliveryMethod))
   const natural: OrderStatus = paid ? 'DO_REALIZACJI' : 'NOWE'
-  const status: OrderStatus = input.cancelled ? 'ANULOWANE' : reasons.length ? 'DO_WYJASNIENIA' : initialStatus(paid, carrier)
+  const status: OrderStatus = input.cancelled ? 'ANULOWANE' : reasons.length ? 'DO_WYJASNIENIA' : zk?.status ?? initialStatus(paid, carrier)
   const terms = paid || input.cancelled ? null : termsFor(input.createdAtChannel, policy)
   // bramka potwierdza płatność od złożenia; odczytane pierwszy raz już po progu = nieudana płatność online od razu
   const potwierdzanieOd = terms && input.paymentOnlineConfirming ? input.createdAtChannel : null
@@ -760,6 +777,7 @@ async function createOrder(tx: Tx, input: IncomingOrder, now: Date, wh: string):
       currency,
       channelStatusRank: input.channelStatusRank ?? null,
       status,
+      companyStatus: zk?.companyStatus,
       statusBeforeClarify: reasons.length ? natural : null,
       carrier,
       shippingModule,
@@ -988,6 +1006,7 @@ async function updateOrder(
 
   let patch: Partial<Order> = { ...base }
   const stage = order.status === 'DO_WYJASNIENIA' ? (order.statusBeforeClarify ?? 'NOWE') : order.status
+  const zk = order.status === 'NOWE' || czekaWZk(order) ? await przyjecieZk(tx, input) : null
   // pozycje zmienione z karty zamówienia. Kanał o tym nie wie, więc porównanie idzie ze zdjęciem kanału sprzed
   // edycji, nie z pozycjami w Kompletorze: bez zmiany w kanale edycja zostaje, ze zmianą — decyzja obsługi, bez nadpisania.
   // Zdjęcie i `zmianyWKanale` porównują tylko produkt i ilość. Sama zmiana ceny w kanale po edycji
@@ -1035,8 +1054,9 @@ async function updateOrder(
           ...(opcjeOk ? opcjeDoUtworzenia(input.lines.find((x) => x.externalLineId === inc.externalLineId)) : {}),
         },
       })
-      if (!entry) patch = { ...patch, ...setClarify({ ...order, ...patch } as Order, 'niezmapowana oferta') }
-      else if (order.carrier === 'BEZ_WYSYLKI' && entry.kind !== 'DIGITAL')
+      if (!entry) {
+        if (!zk) patch = { ...patch, ...setClarify({ ...order, ...patch } as Order, 'niezmapowana oferta') }
+      } else if (order.carrier === 'BEZ_WYSYLKI' && entry.kind !== 'DIGITAL')
         patch = { ...patch, ...setClarify({ ...order, ...patch } as Order, `towar w zamówieniu bez wysyłki: ${inc.externalLineId}`) }
     }
     await tx.orderEvent.create({ data: { orderId: order.id, kind: 'EDYCJA', actorId: `system:${input.source}`, data: { changes, bezRezerwacji: true } } })
@@ -1088,7 +1108,7 @@ async function updateOrder(
         },
       })
       if (!entry) {
-        patch = { ...patch, ...setClarify({ ...order, ...patch } as Order, 'niezmapowana oferta') }
+        if (!zk) patch = { ...patch, ...setClarify({ ...order, ...patch } as Order, 'niezmapowana oferta') }
         continue
       }
       // zamówienie bez wysyłki dostało towar: paczka potrzebuje przewoźnika, decyzja obsługi
@@ -1108,6 +1128,10 @@ async function updateOrder(
     }
     if (staleCard) patch = { ...patch, flags: mergeFlags({ ...order, ...patch } as Order, { kartaNieaktualna: true }) as Order['flags'] }
     await tx.orderEvent.create({ data: { orderId: order.id, kind: 'EDYCJA', actorId: `system:${input.source}`, data: { changes, ...(staleCard ? { kartaNieaktualna: true } : {}) } } })
+  }
+  if (zk && !patch.status && !isPaid(order.paymentState) && !isPaid(input.paymentState) && input.paymentMethod !== '(brak)') {
+    if (zk.status !== order.status) Object.assign(patch, zk)
+    patch.paymentMethod = input.paymentMethod
   }
   await tx.order.update({ where: { id: order.id }, data: patch as never })
   await updateFailedOnlinePayment(tx, book, cat, order.id, input, `system:${input.source}`, now)
@@ -1296,11 +1320,11 @@ async function reserveReleasedInTx(tx: Tx, book: StockBook, cat: Map<string, Cat
 export const POWOD_TOWAR_BEZ_WYSYLKI = 'towar w zamówieniu bez wysyłki'
 
 /**
- * Etap przed zbieraniem, w którym towar zwolniony po nieudanej płatności online może wrócić do zamówienia: Nowe albo
+ * Etap przed zbieraniem, w którym towar zwolniony po nieudanej płatności online może wrócić do zamówienia: Nowe, ZK albo
  * Do wyjaśnienia z Nowych / Do realizacji (albo bez zapisanego etapu).
  */
-export function przedZbieraniem(o: Pick<Order, 'status' | 'statusBeforeClarify'>): boolean {
-  if (o.status === 'NOWE') return true
+export function przedZbieraniem(o: Pick<Order, 'status' | 'statusBeforeClarify'> & { companyStatus?: string | null }): boolean {
+  if (o.status === 'NOWE' || (o.status === 'DO_REALIZACJI' && o.companyStatus === 'ZK')) return true
   return o.status === 'DO_WYJASNIENIA' && (o.statusBeforeClarify === null || o.statusBeforeClarify === 'NOWE' || o.statusBeforeClarify === 'DO_REALIZACJI')
 }
 
@@ -1649,7 +1673,7 @@ async function applyPaymentInTx(
   // (anulowanie ręczne, `CANCEL:CANCELLED`, zostaje)
   const anulowanieBezWplaty = current.pendingAction === 'CANCEL:EXPIRED_UNPAID'
   if (anulowanieBezWplaty) upd.pendingAction = null
-  if (current.status === 'NOWE') upd.status = 'DO_REALIZACJI'
+  if (current.status === 'NOWE') Object.assign(upd, (await przyjecieZk(tx, { ...current, paymentState: payment })) ?? { status: 'DO_REALIZACJI' })
   if (current.status === 'DO_WYJASNIENIA' && current.statusBeforeClarify === 'NOWE') upd.statusBeforeClarify = 'DO_REALIZACJI'
   // pełna wpłata po „niedopłacie po terminie”: ten powód schodzi; gdy był jedyny, zamówienie wychodzi z „Do wyjaśnienia”
   // i idzie do realizacji jak każde opłacone (inne powody zostają do decyzji obsługi)
@@ -1791,7 +1815,10 @@ export async function cofnijPobraniePodBlokada(tx: Tx, order: Order, ctx: Ctx = 
     reservationDeadline: terms.reservationDeadline,
     stockReleaseAt: null,
   }
-  if (order.status === 'DO_REALIZACJI') upd.status = 'NOWE'
+  if (order.status === 'DO_REALIZACJI') {
+    upd.status = 'NOWE'
+    if (order.companyStatus === 'ZK') upd.companyStatus = null
+  }
   if (order.status === 'DO_WYJASNIENIA' && order.statusBeforeClarify === 'DO_REALIZACJI') upd.statusBeforeClarify = 'NOWE'
   await tx.order.update({ where: { id: order.id }, data: { ...upd, flags: mergeFlags(order, { platnoscZKarty: 'UNPAID', nieudanaPlatnoscOnline: undefined, potwierdzanieOnlineOd: undefined, niedoplataPoTerminie: undefined }) } as never })
   await tx.orderEvent.create({ data: { orderId: order.id, kind: ZDARZENIE_POBRANIE_COFNIETE, actorId: ctx.actorId ?? 'system:platnosc', data: { payment: 'UNPAID' } } })
@@ -2308,7 +2335,7 @@ export async function runReservationExpiry(db: Db, ctx: Ctx = {}): Promise<Expir
         if (!o.shortageWaitUntil || o.shortageWaitUntil > now || !['NOWE', 'DO_REALIZACJI'].includes(o.status)) return false
         const active = await tx.reservation.count({ where: { orderId: id, state: { in: ['ACTIVE', 'CONSUMING', 'CONSUMED'] } } })
         // bezpiecznik: brak z przedsprzedaży nie idzie do wyjaśnienia po terminie
-        if (active > 0 || !(await hasOpenShortage(tx, id)) || (await hasOpenPresaleShortage(tx, id))) {
+        if (czekaWZk(o) || active > 0 || !(await hasOpenShortage(tx, id)) || (await hasOpenPresaleShortage(tx, id))) {
           await tx.order.update({ where: { id }, data: { shortageWaitUntil: null } })
           return false
         }
