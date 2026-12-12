@@ -25,9 +25,9 @@ const pozycji = (n: number) => (n === 1 ? 'pozycja' : n % 10 >= 2 && n % 10 <= 4
 
 function Zdjecie({ l, size }: { l: ListLine; size: number }) {
   const [blad, setBlad] = useState<string>()
-  const id = l.zdjecieOferty
-  if (!id || id === blad) return <Miniatura title={l.title} size={size} zdjecie={l.zdjecie} />
-  return <img className="pimg pr-sm" src={`/api/produkty/oferty/${id}`} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBlad(id)} />
+  const src = l.zdjecieOferty
+  if (!src || src === blad) return <Miniatura title={l.title} size={size} zdjecie={l.zdjecie} />
+  return <img className="pimg pr-sm" src={src} referrerPolicy="no-referrer" alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBlad(src)} />
 }
 
 function Linia({ l }: { l: ListLine }) {

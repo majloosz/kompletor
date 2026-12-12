@@ -14,8 +14,8 @@ it('jednym odczytem dobiera zdjęcia ofert po kanale, koncie i ofercie także be
   const url = 'https://sklep.example/produkt.jpg'
   const findMany = vi.fn().mockResolvedValue([
     { ...woo, externalId: '1', id: 'woo', imageUrls: [url] },
-    { ...allegro, externalId: '1', id: 'allegro', imageUrls: ['https://allegro.example/zdjecie.jpg'] },
-    { ...drugie, externalId: '1', id: 'drugie', imageUrls: ['http://localhost/b.jpg'] },
+    { ...allegro, externalId: '1', id: 'allegro', imageUrls: ['https://a.allegroimg.com/original/zdjecie.jpg'] },
+    { ...drugie, externalId: '1', id: 'drugie', imageUrls: ['https://a.allegroimg.com.example/b.jpg'] },
   ])
   const db = {
     orderLine: { findMany: async () => lines },
@@ -26,7 +26,7 @@ it('jednym odczytem dobiera zdjęcia ofert po kanale, koncie i ofercie także be
   const out = await orderListLines(db as never, lines.map((l) => l.orderId))
   expect(findMany).toHaveBeenCalledTimes(1)
   expect(out.get('0')![0]).toMatchObject({ zdjecie: 'lokalne', zdjecieOferty: undefined })
-  expect(out.get('1')![0]).toMatchObject({ zdjecie: 'glowne', zdjecieOferty: 'allegro' })
+  expect(out.get('1')![0]).toMatchObject({ zdjecie: 'glowne', zdjecieOferty: 'https://a.allegroimg.com/original/zdjecie.jpg' })
   expect(out.get('2')![0]).toMatchObject({ zdjecie: null, zdjecieOferty: undefined })
-  expect(out.get('3')![0]).toMatchObject({ zdjecie: null, zdjecieOferty: 'woo' })
+  expect(out.get('3')![0]).toMatchObject({ zdjecie: null, zdjecieOferty: '/api/produkty/oferty/woo' })
 })

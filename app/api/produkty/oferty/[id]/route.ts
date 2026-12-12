@@ -6,7 +6,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (ctx instanceof Response) return ctx
   const { id } = await params
   const oferta = await ctx.db.channelOfferRead.findFirst({
-    where: { id, channel: { in: ['ALLEGRO', 'WOO'] } },
+    where: { id, channel: 'WOO' },
     select: { imageUrls: true },
   })
   const url = oferta?.imageUrls.map(bezpiecznyAdresZdjecia).find((u) => !!u)

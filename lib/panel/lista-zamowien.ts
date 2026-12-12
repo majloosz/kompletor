@@ -51,8 +51,12 @@ export async function orderListLines(db: PrismaClient, orderIds: string[]): Prom
   return buildListLines(withFixes.map((l) => {
     const oferta = l.offerId && oferty.get(klucz(l.order, l.offerId))
     if (!oferta) return l
+    if (l.order.channel === 'ALLEGRO') {
+      const url = new URL(oferta.url)
+      return url.origin === 'https://a.allegroimg.com' ? { ...l, zdjecieOferty: url.href } : l
+    }
     const zdjecie = lokalne.get(JSON.stringify([l.productId, oferta.url]))
-    return zdjecie ? { ...l, zdjecie } : { ...l, zdjecieOferty: oferta.id }
+    return zdjecie ? { ...l, zdjecie } : { ...l, zdjecieOferty: `/api/produkty/oferty/${oferta.id}` }
   }), info, glowne)
 }
 
