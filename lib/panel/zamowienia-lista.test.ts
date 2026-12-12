@@ -57,6 +57,7 @@ describe('szukanie po obu numerach (numer na liście i na karcie oraz numer w ka
       { externalId: { contains: '165103969', mode: 'insensitive' } },
       { channelNumber: { contains: '165103969', mode: 'insensitive' } },
       { blOrderId: 165103969 },
+      { kompletorNo: 165103969 },
     ])
     // numer Empiku (z literą) nie jest numerem BL
     expect(warunkiNumeru(' 40102452771670-A ')).toEqual([

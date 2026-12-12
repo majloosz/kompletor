@@ -9,6 +9,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { MemberRole } from '@prisma/client'
 import { createUserWithHash, grantMembership } from '@/lib/auth/sesje'
+import { daneKarty } from '@/lib/karta/dane'
 import { krajeKlientow } from '@/lib/klienci/kraje'
 import { rekordZOdbiorcy } from '@/lib/klienci/rekord'
 import { zamowieniaKlienta } from '@/lib/klienci/szukaj-klienta'
@@ -46,6 +47,38 @@ async function zamowienie(db: typeof a, pid: string, over: { externalId?: string
 }
 
 describe('panel statusów i filtry', () => {
+  it('numer Kompletora jest wspólny dla kanałów firmy, stały po ponownym imporcie i wyszukiwalny obok numeru sklepu', async () => {
+    const linie = [{ productId: await product(a, 'HERBATA', 100), qty: 1 }]
+    const woo = order(linie, { channel: 'WOO_SD', externalId: '987', channelNumber: 'WOO-123' })
+    const allegro = order(linie, { channel: 'ALLEGRO', externalId: '8a253250-f60c-11f1-b548-fb1bbe8355ec' })
+    const pierwszy = (await ingestOrder(a, woo)).orderId!
+    await ingestOrder(a, woo)
+    const drugi = (await ingestOrder(a, allegro)).orderId!
+    const obcy = await zamowienie(b, await product(b, 'KAWA', 100))
+    const lista = async (q = '') => (await stronaListy(a, filtryZ({ widok: 'wszystkie', q }), { sort: { klucz: 'numer', kierunek: 'rosnaco' }, pomin: 0, ile: 50 })).wiersze
+    expect(await lista()).toMatchObject([
+      { id: pierwszy, kompletorNo: 201001, channelNumber: 'WOO-123' },
+      { id: drugi, kompletorNo: 201002, externalId: allegro.externalId },
+    ])
+    expect((await lista('201002')).map(o => o.id)).toEqual([drugi])
+    expect((await lista('WOO-123')).map(o => o.id)).toEqual([pierwszy])
+    expect((await daneKarty(a, drugi, { userId: 'test', uprawnienia: new Set() }))?.o.kompletorNo).toBe(201002)
+    expect((await b.order.findUniqueOrThrow({ where: { id: obcy } })).kompletorNo).toBe(201001)
+  })
+
+  it('lista i karta pokazują datę wejścia w status mimo późniejszej akcji automatu', async () => {
+    const orderId = await zamowienie(a, await product(a, 'HERBATA', 100), { createdAtChannel: T0 })
+    const od = new Date(Date.now() + 60_000)
+    await a.orderEvent.createMany({ data: [
+      { orderId, actorId: 'test', kind: STATUS_RECZNIE, createdAt: od },
+      { orderId, actorId: 'test', kind: 'AUTOMAT', data: { krok: 'oznacz' }, createdAt: new Date(od.getTime() + 60_000) },
+    ] })
+    const lista = await stronaListy(a, filtryZ({ widok: 'wszystkie' }), { sort: SORT_DOMYSLNY, pomin: 0, ile: 50 })
+    const karta = await daneKarty(a, orderId, { userId: 'test', uprawnienia: new Set() })
+    expect(lista.wiersze[0]).toMatchObject({ createdAtChannel: T0, wStatusieOd: od })
+    expect(karta?.wStatusieOd).toEqual(od)
+  })
+
   it('liczniki per przewoźnik, filtry, sortowanie i strony', async () => {
     const p = await product(a, 'PRZYPRAWA', 1000)
     const pb = await product(b, 'KAWA', 1000)

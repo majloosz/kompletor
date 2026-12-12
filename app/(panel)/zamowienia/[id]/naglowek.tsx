@@ -9,6 +9,7 @@
 // „Napisz do klienta” obok przycisków głównych otwiera formularz w sekcji „Wiadomości do klienta” (napisz-przycisk.tsx);
 // powód nieaktywności ten sam co przy wysyłce w formularzu (page.tsx liczy go raz).
 import Link from 'next/link'
+import { NumerZamowienia } from '../_lista/numer'
 import type { DaneKarty } from '@/lib/karta/dane'
 import { numeryKarty } from '@/lib/karta/opis'
 import { channelPrefix, money } from '@/lib/panel/format'
@@ -37,15 +38,10 @@ export function Naglowek({ d, uprawnienia, klient, statusFirmy, napisz }: { d: D
     <header className="page-head kz-head">
       <div className="kz-tytul">
         <h1>
-          {numer.linkWTytule && d.linkKanalu ? (
-            <>
-              {prefiks}{' '}
-              <a href={d.linkKanalu} target="_blank" rel="noopener noreferrer" title="Otwórz zamówienie w kanale">
-                {numer.numer}
-              </a>
-            </>
-          ) : (
-            nr
+          <NumerZamowienia etykieta="Kompletor" numer={String(o.kompletorNo)} />{' '}
+          <NumerZamowienia etykieta={prefiks} numer={numer.wSklepie ?? numer.numer} tekst={numer.numer} />{' '}
+          {numer.linkWTytule && d.linkKanalu && (
+            <a className="small" href={d.linkKanalu} target="_blank" rel="noopener noreferrer">Otwórz w kanale</a>
           )}{' '}
           {/* przewoźnik raz, w karcie „Wysyłka”; w tytule sam status */}
           <StatusZamowienia status={o.status} firmy={statusFirmy} />

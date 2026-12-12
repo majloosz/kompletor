@@ -107,7 +107,7 @@ export function celAkcji(akcja: AkcjaPracy, o: Pick<ZamowienieEkranu, 'carrier'>
 function powodSpakowania(o: ZamowienieEkranu, f: FaktyEkranu): string | null {
   if (f.blokadaZk) return f.blokadaZk
   if (f.fakturaBl) return `Zamówienie ma fakturę ${f.fakturaBl} z BaseLinkera: kończy je BaseLinker. Pakowanie w Kompletorze tylko po „Pakuj mimo faktury z BaseLinkera”.`
-  if (!f.aktywne && !(f.otwarteBraki === 0 && f.uslugi > 0)) return f.otwarteBraki ? 'Nic do spakowania: towar czeka na dostawę.' : 'Nic do spakowania: brak zarezerwowanych pozycji.'
+  if (!f.aktywne && !f.towarZk && !(f.otwarteBraki === 0 && f.uslugi > 0)) return f.otwarteBraki ? 'Nic do spakowania: towar czeka na dostawę.' : 'Nic do spakowania: brak zarezerwowanych pozycji.'
   return null
 }
 
@@ -179,7 +179,7 @@ export function dostepnePrzejscia(o: ZamowienieEkranu, f: FaktyEkranu, uprawnien
       spakuj(true)
       break
     case 'SPAKOWANE': {
-      const towar = f.aktywne + f.wFakturze + f.wydane
+      const towar = f.towarZk || f.aktywne + f.wFakturze + f.wydane
       if (!towar) {
         dodaj({ akcja: 'odebrane_bez_wysylki', etykieta: 'Odebrane', powod: null, glowny: true }, ruch('ODEBRANE'))
         anuluj() // klient odwołuje po spakowaniu (po fakturze tylko z osobnym uprawnieniem)

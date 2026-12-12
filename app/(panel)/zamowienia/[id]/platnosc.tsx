@@ -3,11 +3,11 @@
 // przypomnienie, wpisy płatności i akcje (tylko konto w PRACA). Tylko zapis w Kompletorze: bez banku i linków płatności.
 // akcje płatności są zawsze widoczne, gdy pasują do stanu zamówienia; konto poza trybem PRACA albo osoba bez
 // uprawnienia widzi je nieaktywne z jednym powodem pod grupą (bramki serwera w akcje-platnosc.ts bez zmian).
-// nagłówek sekcji w pasku (app/ui/sekcja.tsx); sposób płatności słowem jest w karcie „Szczegóły zamówienia”.
 // Zmiana płatności (lib/karta/pobranie.ts): „Zmień na pobranie” albo „Zmień na nieopłacone”, zawsze widoczna, nieaktywna
 // z powodem, gdy nie pasuje do zamówienia. Pobranie bez zapisanej wpłaty to „Do zapłaty przy odbiorze”, nie „Zapłacono”.
 import { Odznaka, PoleTekstowe, Przycisk, Sekcja, Wybor, StanPlatnosci } from '@/app/ui'
 import type { DaneKarty } from '@/lib/karta/dane'
+import { sposobPlatnosci } from '@/lib/karta/opis'
 import { METODY_PLATNOSCI, RODZAJ_LABEL } from '@/lib/karta/platnosci'
 import { jednostkaWaluty, money, when } from '@/lib/panel/format'
 import { toWarsaw } from '@/lib/rdzen/kalendarz'
@@ -116,6 +116,10 @@ export function Platnosc({ d, uprawnienia }: { d: DaneKarty; uprawnienia: Readon
             </dd>
           </>
         )}
+        <dt>Sposób płatności</dt>
+        <dd>{sposobPlatnosci(o.channel, o.paymentMethod, o.paymentState)}</dd>
+        <dt>Pobranie</dt>
+        <dd>{o.paymentState === 'COD' ? 'tak' : 'nie'}</dd>
         {p.pokaz && (
           <>
             <dt>Różnica</dt>

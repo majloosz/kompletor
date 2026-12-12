@@ -60,6 +60,7 @@ const SCREEN_TARGETS: OrderStatus[] = ['ZBIERANIE', 'ZEBRANE', 'DO_WYSLANIA', 'D
 export interface FaktyPrzejscia {
   blokadaWysylkiZk?: boolean
   blokadaZk?: string
+  towarZk?: boolean
   /** Rezerwacje ACTIVE: towar przed fakturą. */
   aktywne: number
   /** Rezerwacje CONSUMING: faktura w drodze. */
@@ -94,8 +95,8 @@ type DbLike = Db | Tx
 export async function faktyPrzejscia(db: DbLike, o: Pick<Order, 'id' | 'packageNo'>, opts: { zasady?: Pick<FaktyPrzejscia, 'wydanieWlasne' | 'dokumentWymagany'> } = {}): Promise<FaktyPrzejscia> {
   const res = await db.reservation.groupBy({ by: ['state'], where: { orderId: o.id, state: { in: ['ACTIVE', 'CONSUMING', 'CONSUMED'] } }, _count: { _all: true } })
   const ile = (s: string) => res.find((r) => r.state === s)?._count._all ?? 0
-  const lines = await db.orderLine.findMany({ where: { orderId: o.id, removed: false, productId: { not: null } }, select: { productId: true, qty: true, qtyRejected: true } })
-  const ids = [...new Set(lines.map((l) => l.productId!))]
+  const lines = await db.orderLine.findMany({ where: { orderId: o.id, removed: false }, select: { productId: true, qty: true, qtyRejected: true } })
+  const ids = [...new Set(lines.flatMap((l) => l.productId ? [l.productId] : []))]
   const digital = new Set(ids.length ? (await db.product.findMany({ where: { id: { in: ids }, kind: 'DIGITAL' }, select: { id: true } })).map((p) => p.id) : [])
   const zasady = opts.zasady ?? (await zasadyWydania(db, o.id))
   // zamówienie w obcej walucie nie dostanie dokumentu z Kompletora (faktura ręcznie, waluta.ts), więc
@@ -117,6 +118,7 @@ export async function faktyPrzejscia(db: DbLike, o: Pick<Order, 'id' | 'packageN
     otwarteBraki: await db.shortage.count({ where: { orderId: o.id, state: { in: ['OPEN', 'SHIP_LATER'] } } }),
     fakturaWystawiona: (await db.invoiceAttempt.count({ where: { orderId: o.id, packageNo: o.packageNo, state: 'ISSUED' } })) > 0,
     ...zasady,
+    ...(zk && lines.some(l => !l.productId && l.qty > l.qtyRejected) ? { towarZk: true } : {}),
     ...(czekaNaDokument ? { blokadaWysylkiZk: true } : {}),
     ...(zk?.powod ? { blokadaZk: zk.powod } : {}),
     ...(bezDokumentu ? { dokumentWymagany: false } : {}),
@@ -141,7 +143,7 @@ export async function zasadyWydania(db: DbLike, orderId: string | null, warehous
  * a zostaje usługa do faktury. Sam e-book (przewoźnik BEZ_WYSYLKI) albo zamówienie mieszane, w którym cały towar
  * odrzucono — decyduje towar, nie przewoźnik.
  */
-export const bezPaczki = (f: FaktyPrzejscia): boolean => f.aktywne + f.wFakturze + f.wydane === 0 && f.otwarteBraki === 0 && f.uslugi > 0
+export const bezPaczki = (f: FaktyPrzejscia): boolean => !f.towarZk && f.aktywne + f.wFakturze + f.wydane === 0 && f.otwarteBraki === 0 && f.uslugi > 0
 
 /**
  * Warunki przejścia ponad tabelę dozwolonych przejść. Zwraca komunikat dla ekranu albo null. Czysta funkcja: fakty
@@ -163,12 +165,12 @@ export function powodOdmowy(o: Pick<Order, 'status' | 'carrier' | 'pendingAction
   if (o.pendingAction && to !== 'DO_REALIZACJI') return 'Anulowanie w toku (faktura w drodze) — poczekaj na rozstrzygnięcie'
   if ((to === 'DO_WYSLANIA' || to === 'WYSLANE') && f.blokadaWysylkiZk) return 'Obieg ZK czeka na dokument sprzedaży i przekazanie PDF'
   if ((to === 'ZBIERANIE' || to === 'ZEBRANE') && f.blokadaZk) return f.blokadaZk
-  if (to === 'ZBIERANIE' && !f.aktywne) {
+  if (to === 'ZBIERANIE' && !f.aktywne && !f.towarZk) {
     if (bezPaczki(f)) return 'Zamówienie bez wysyłki: zostaje sama usługa (np. e-book), towaru nie ma albo odrzucono go w całości — bez zbierania, zamówienie przejdzie do faktury automatem'
     return 'Nic do zbierania: brak zarezerwowanych pozycji'
   }
   // towar w zamówieniu: rezerwacja przed fakturą, w fakturze albo wydana (bez towaru = zamówienie bez wysyłki)
-  const goods = f.aktywne + f.wFakturze + f.wydane
+  const goods = f.towarZk || f.aktywne + f.wFakturze + f.wydane
   if (to === 'DO_WYSLANIA' || to === 'DO_ODBIORU') {
     if (f.wFakturze || (f.aktywne && !f.wydanieWlasne)) return 'Najpierw faktura (albo „wyślij bez faktury”): towar nie jest jeszcze wydany z magazynu'
     if (!goods) return f.dokumentWymagany === false ? 'Zamówienie bez wysyłki (sama usługa, np. e-book): wybierz „Odebrane”' : 'Zamówienie bez wysyłki (sama usługa, np. e-book): po fakturze „Odebrane”'

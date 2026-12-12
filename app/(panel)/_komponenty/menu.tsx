@@ -55,7 +55,7 @@ function Licznik({ p }: { p: PozycjaMenu }) {
   )
 }
 
-/** Stan rozwinięcia grup statusów firmy (przeglądu rebase 09.11): klucze grup rozwiniętych przyciskiem. */
+/** Stan rozwinięcia grup statusów firmy. */
 interface GrupyMenu {
   otwarte: ReadonlySet<string>
   przelacz: (g: NonNullable<PozycjaMenu['grupaStatusow']>) => void
@@ -101,6 +101,7 @@ function Pozycja({ p, aktywna, sciezka, zapytanie, grupy }: PropsPozycji) {
     <li className={statusy || przelacznikGrupy ? 'nav-z-przelacznikiem' : undefined}>
       <Link
         href={adresPozycji(p, sciezka, zapytanie)}
+        onNavigate={g && !grupy.otwarte.has(g.klucz) ? () => grupy.przelacz(g) : undefined}
         aria-current={aktywna === p.href ? 'page' : undefined}
         data-w-sekcji={wSekcji ? 'tak' : undefined}
         data-pusty={pusty ? 'tak' : undefined}
@@ -171,7 +172,7 @@ export function Menu({ menu: menuSerwera, konto, children }: { menu: SekcjaMenu[
   const firma = konto.firma.id
   // liczniki odświeżane w otwartej karcie (bez przeładowania listy), start z menu z layoutu
   const menu = useMenuNaBiezaco(menuSerwera, firma)
-  // przeglądu rebase 09.11: grupy statusów firmy startują zwinięte; rozwinięte przyciskiem trzymamy w stanie (cała
+  // Grupy statusów firmy startują zwinięte; rozwinięte nazwą lub przyciskiem trzymamy w stanie (cała
   // sesja w przeglądarce) i w `localStorage` (bez grup „zwiniętych” w ustawieniach). Pierwszy render bez `localStorage`
   // (serwer = przeglądarka), odczyt po zamontowaniu i po zmianie firmy.
   const [otwarteGrupy, setOtwarteGrupy] = useState<ReadonlySet<string>>(() => new Set())

@@ -5,6 +5,7 @@ import type { ProductInfo } from './dane'
 
 export interface ListLine {
   title: string
+  sku?: string
   qty: number
   unit: Unit
   bundle: boolean
@@ -27,7 +28,7 @@ type LineIn = Pick<ListLine, 'zdjecie' | 'zdjecieOferty'> & { orderId: string; p
 const UNMAPPED = 'pozycja bez powiązania z produktem'
 
 /** Czysta część (testy jednostkowe): pozycje zamówienia z produktami i otwartymi brakami. */
-export function buildListLines(lines: LineIn[], prods: Map<string, Pick<ProductInfo, 'title' | 'unit' | 'kind'>>, zdjecia?: ReadonlyMap<string, string>): Map<string, ListLine[]> {
+export function buildListLines(lines: LineIn[], prods: Map<string, Pick<ProductInfo, 'title' | 'unit' | 'kind' | 'sku'>>, zdjecia?: ReadonlyMap<string, string>): Map<string, ListLine[]> {
   const out = new Map<string, ListLine[]>()
   for (const l of lines) {
     const p = l.productId ? prods.get(l.productId) : undefined
@@ -38,6 +39,7 @@ export function buildListLines(lines: LineIn[], prods: Map<string, Pick<ProductI
     const item: ListLine = {
       // pozycja bez produktu pokazuje nazwę z kanału z dopiskiem, żeby było widać, co klient kupił
       title: p ? p.title : l.channelName ? `${l.channelName} (bez powiązania)` : UNMAPPED,
+      sku: p?.sku,
       qty: l.qty,
       unit: p?.unit ?? 'SZT',
       bundle,

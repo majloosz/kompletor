@@ -3,6 +3,7 @@
 // dane same, jak dotąd — karta tylko osadza je w układzie. Klient bazy firmy z sesji (RLS); danych klienta tu nie ma
 // (sekcja klienta czyta je przez lib/klienci/odczyt.ts z dziennikiem podglądów).
 import type { PrismaClient } from '@prisma/client'
+import { wejscieWStatus } from '@/lib/automaty/silnik'
 import { accountName, accounts, orderDetail } from '@/lib/panel/dane'
 import { stanCoDalej, stanCoDalejPodglad, type StanCoDalej } from '@/lib/praca/dane'
 import { grosze, KOMUNIKAT_PRZESYLKA_POZYCJE, KOMUNIKAT_PRZESYLKA_POZYCJE_BEZ_ANULOWANIA, OSTRZEZENIE_PRZESYLKA_POZYCJE, powodBlokadyEdycji, powodDokumentuLubPrzesylki, PRZESYLKA_AKTYWNA } from '@/lib/rdzen/edycja'
@@ -33,6 +34,7 @@ export interface Paczka {
 }
 
 export interface DaneKarty {
+  wStatusieOd: Date
   o: NonNullable<Awaited<ReturnType<typeof orderDetail>>>
   nazwaKonta: string
   /** Konto w PRACA i instancja z EKRANY_PRACA: przyciski zmian widoczne. */
@@ -104,13 +106,14 @@ export async function daneKarty(db: Db, id: string, osoba: { userId: string; upr
   const praca = pracaKarty(konto, env)
   const powody = praca ? null : powodyPodgladu(konto)
   const rootId = o.parentOrderId ?? o.id
-  const [coDalej, paczkiRows, wpisy, zwroty, notatki, historia] = await Promise.all([
+  const [coDalej, paczkiRows, wpisy, zwroty, notatki, historia, wejscie] = await Promise.all([
     powody ? stanCoDalejPodglad(db, o.id, osoba.uprawnienia, powody.status) : stanCoDalej(db, o.id, osoba.uprawnienia, env),
     db.order.findMany({ where: { OR: [{ id: rootId }, { parentOrderId: rootId }] }, orderBy: { packageNo: 'asc' }, select: { id: true, packageNo: true, status: true } }),
     db.orderPayment.findMany({ where: { orderId: o.id }, orderBy: { paidAt: 'desc' }, select: { id: true, kind: true, amount: true, method: true, paidAt: true } }),
     db.return.findMany({ where: { orderId: o.id }, orderBy: { createdAt: 'desc' }, select: { id: true, kind: true, status: true, createdAt: true, moneyRefundedAt: true } }),
     notatkiZamowienia(db, o.id, osoba.userId, opts.now),
     historiaZamowienia(db, o.id, { tylkoLudzie: opts.tylkoLudzie }),
+    wejscieWStatus(db, o.id),
   ])
   const oferty = o.lines.filter((l) => l.productId && l.offerId).map((l) => l.offerId!)
   const per = oferty.length ? await db.channelOffer.findMany({ where: { channel: o.channel, channelAccountId: o.channelAccountId, externalId: { in: oferty } }, select: { externalId: true, qtyBasePerOffer: true } }) : []
@@ -155,6 +158,7 @@ export async function daneKarty(db: Db, id: string, osoba: { userId: string; upr
   const ostrzezenie =
     !powod && (await db.shipment.count({ where: { orderId: o.id, packageNo: o.packageNo, extraNo: 0, state: { in: [...PRZESYLKA_AKTYWNA] } } })) > 0 ? OSTRZEZENIE_PRZESYLKA_POZYCJE : null
   return {
+    wStatusieOd: wejscie?.at ?? o.createdAt,
     o,
     nazwaKonta: accountName(accs, o.channel, o.channelAccountId),
     praca,

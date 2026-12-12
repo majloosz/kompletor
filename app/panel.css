@@ -1067,6 +1067,10 @@ details.agent summary { cursor: pointer; font-weight: 600; min-height: 32px; dis
 /* karta zamówienia docelowa — nagłówek z przyciskami głównymi i menu „Więcej” (bez JavaScriptu), akcje
    pozycji i formularze; na 390 px jedna kolumna, przyciski na całą szerokość, cele dotykowe ≥ 44 px, bez przewijania w poziomie. */
 .kz-head { align-items: flex-start; }
+.numer-zamowienia { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: var(--waga-polmocna); cursor: copy; text-align: left; max-width: 100%; overflow-wrap: anywhere; user-select: text; }
+.numer-zamowienia:hover { text-decoration: underline; }
+.numer-zamowienia:focus-visible { outline: 3px solid var(--kolor-focus); outline-offset: 2px; }
+@media (max-width: 900px) { .numer-zamowienia { min-height: var(--wys-celu); } }
 .kz-tytul { min-width: 0; flex: 1 1 320px; }
 .kz-tytul .sub { overflow-wrap: anywhere; }
 .kz-cien { margin: 6px 0 0; }

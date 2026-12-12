@@ -116,11 +116,13 @@ function OpcjePozycji({ v }: { v: unknown }) {
 export function Pozycje({
   d,
   uprawnienia,
+  obiegZk,
   edytuj = false,
   sposobNowejPaczki = null,
 }: {
   d: DaneKarty
   uprawnienia: ReadonlySet<string>
+  obiegZk?: boolean
   edytuj?: boolean
   /** Wybór sposobu wysyłki dosyłki i nowej paczki z podziału; null = bez wyboru (paczka jak zamówienie). */
   sposobNowejPaczki?: StanSposobuNowejPaczki | null
@@ -240,7 +242,8 @@ export function Pozycje({
           const zamiennik = dec?.replacementProductId ? comp.get(dec.replacementProductId) : undefined
           const ilosc = product ? (product.kind === 'BUNDLE' ? `${l.qty} × zestaw` : qty(l.qty, product.unit)) : String(l.qty)
           // odznaki pod nazwą tylko, gdy jest co powiedzieć (inaczej pusty wiersz podnosił pozycję)
-          const znaczniki = (!product && !l.removed) || product?.kind === 'DIGITAL' || l.removed || lokalna
+          const brakPowiazania = !product && !l.removed && !(obiegZk && sku?.trim())
+          const znaczniki = brakPowiazania || product?.kind === 'DIGITAL' || l.removed || lokalna
           return (
             <tr key={l.id} className={l.removed ? 'removed' : sh.length ? 'row-alert' : ''}>
               <td data-label="Produkt" className="with-img kz-produkt">
@@ -276,7 +279,7 @@ export function Pozycje({
                     ))}
                     {znaczniki && (
                     <span className="kz-poz-znaczniki">
-                      {!product && !l.removed && (
+                      {brakPowiazania && (
                         <Odznaka ton="uwaga" rozmiar="sm">
                           bez powiązania z produktem
                         </Odznaka>
@@ -745,7 +748,7 @@ export function Pozycje({
       )}
       {bezProduktu.length > 0 && (
         <div className="kz-bez-produktu">
-          <h3>Pozycje bez produktu</h3>
+          <h3>Powiązania z katalogiem Kompletora</h3>
           {bezProduktu.map((l) => (
             <div key={l.id} className="kz-bez-produktu-poz">
               <p className="small kz-bez-marginesu">

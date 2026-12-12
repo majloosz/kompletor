@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { buildListLines, isMissing } from './lista-zamowien-linie'
 
 const prods = new Map([
-  ['p1', { title: 'Curry 100 g', unit: 'SZT' as const, kind: 'STOCKED' as const }],
-  ['p2', { title: 'Kurkuma', unit: 'KG' as const, kind: 'STOCKED' as const }],
-  ['z1', { title: 'Zestaw Papryka', unit: 'SZT' as const, kind: 'BUNDLE' as const }],
-  ['c1', { title: 'Papryka 30 g', unit: 'SZT' as const, kind: 'STOCKED' as const }],
-  ['c2', { title: 'Łyżeczka', unit: 'SZT' as const, kind: 'STOCKED' as const }],
-  ['d1', { title: 'E-book', unit: 'SZT' as const, kind: 'DIGITAL' as const }],
+  ['p1', { sku: 'P1', title: 'Curry 100 g', unit: 'SZT' as const, kind: 'STOCKED' as const }],
+  ['p2', { sku: 'P2', title: 'Kurkuma', unit: 'KG' as const, kind: 'STOCKED' as const }],
+  ['z1', { sku: 'Z1', title: 'Zestaw Papryka', unit: 'SZT' as const, kind: 'BUNDLE' as const }],
+  ['c1', { sku: 'C1', title: 'Papryka 30 g', unit: 'SZT' as const, kind: 'STOCKED' as const }],
+  ['c2', { sku: 'C2', title: 'Łyżeczka', unit: 'SZT' as const, kind: 'STOCKED' as const }],
+  ['d1', { sku: 'D1', title: 'E-book', unit: 'SZT' as const, kind: 'DIGITAL' as const }],
 ])
 
 describe('pozycje listy zamówień', () => {
@@ -22,6 +22,8 @@ describe('pozycje listy zamówień', () => {
     )
     const o1 = m.get('o1')!
     expect(o1.map((l) => l.title)).toEqual(['Curry 100 g', 'Kurkuma'])
+    expect(o1.map((l) => l.sku)).toEqual(['P1', 'P2'])
+    expect(m.get('o2')!.map((l) => l.sku)).toEqual([undefined])
     expect(o1.map(isMissing)).toEqual([false, true])
     expect(o1[1]).toMatchObject({ unit: 'KG', missing: 150, missingParts: [] })
     expect(m.get('o2')![0]).toMatchObject({ title: 'pozycja bez powiązania z produktem', unit: 'SZT', missing: 0 })

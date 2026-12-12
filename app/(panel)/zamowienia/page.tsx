@@ -52,16 +52,17 @@ export const metadata = { title: 'Zamówienia' }
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> }
 
 const KOLUMNY: KolumnaTabeli[] = [
-  { klucz: 'numer', etykieta: 'Numer', sortowalna: true, szerokosc: '10.5rem' },
+  { klucz: 'numer', etykieta: 'Numer', sortowalna: true, szerokosc: '8.5rem' },
   // jak w BaseLinkerze (numer, klient, produkty); tylko z uprawnieniem `klienci.dane` (filtr w ekranie)
-  { klucz: 'klient', etykieta: 'Klient', ukrywalna: true, szerokosc: '10rem' },
+  { klucz: 'klient', etykieta: 'Klient', ukrywalna: true, szerokosc: '7.5rem' },
   { klucz: 'produkty', etykieta: 'Produkty', ukrywalna: true },
   { klucz: 'kody', etykieta: 'Produkty (skrót)', ukrywalna: true, ukrytaDomyslnie: true },
-  { klucz: 'kwota', etykieta: 'Kwota', wyrownanie: 'prawo', sortowalna: true, szerokosc: '7.5rem' },
-  { klucz: 'wysylka', etykieta: 'Wysyłka', ukrywalna: true, szerokosc: '9.5rem' },
-  { klucz: 'status', etykieta: 'Status', szerokosc: '8.5rem' },
-  { klucz: 'stan', etykieta: 'Stan', ukrywalna: true, szerokosc: '7rem' },
-  { klucz: 'data', etykieta: 'Data', sortowalna: true, ukrywalna: true, szerokosc: '5rem' },
+  { klucz: 'kwota', etykieta: 'Kwota', wyrownanie: 'prawo', sortowalna: true, szerokosc: '7rem' },
+  { klucz: 'wysylka', etykieta: 'Wysyłka', ukrywalna: true, szerokosc: '7.5rem' },
+  { klucz: 'status', etykieta: 'Status', szerokosc: '7.5rem' },
+  { klucz: 'stan', etykieta: 'Stan', ukrywalna: true, szerokosc: '4.5rem' },
+  { klucz: 'data', etykieta: 'Złożone', sortowalna: true, ukrywalna: true, szerokosc: '5rem' },
+  { klucz: 'w_statusie_od', etykieta: 'W statusie od', ukrywalna: true, szerokosc: '5.5rem' },
   { klucz: 'kraj', etykieta: 'Kraj', ukrywalna: true, ukrytaDomyslnie: true, szerokosc: '4rem' },
 ]
 
@@ -166,7 +167,11 @@ export default async function Zamowienia({ searchParams }: Props) {
       komorki: {
         numer: (
           <>
-            <NumerZamowienia href={href} przedrostek={channelPrefix(o.channel, konto)} numer={numer} />
+            <span className="zl-numer">
+              <NumerZamowienia etykieta="Kompletor" numer={String(o.kompletorNo)} />
+              <Link className="small" href={href} aria-label={`Otwórz zamówienie ${o.kompletorNo}`}>Otwórz</Link>
+            </span>
+            <NumerZamowienia etykieta={channelPrefix(o.channel, konto)} numer={numer} />
             <span className="z-meta">
               <span className="z-ch">{konto}</span>
               {o.sourceLabel && <span className="zl-zrodlo">{o.sourceLabel}</span>}
@@ -213,6 +218,7 @@ export default async function Zamowienia({ searchParams }: Props) {
         ),
         stan: <IkonyStanu ikony={stanZamowienia(o, dokumenty.program)} />,
         data: <span className="zl-data">{when(o.createdAtChannel, now)}</span>,
+        w_statusie_od: <span className="zl-data">{when(o.wStatusieOd, now)}</span>,
         kraj: o.country ?? undefined,
       },
     }

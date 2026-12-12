@@ -97,7 +97,7 @@ export async function stanCoDalej(db: Db, orderId: string, uprawnienia: Readonly
     przyciski,
     bezPaczki: bezPaczki(f),
     przewoznicy: przyciski.some((p) => p.wyborPrzewoznika || p.numerNadania) ? await przewoznicyFirmy(db, o.channel) : [],
-    stanowisko: ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE'].includes(o.status) && f.aktywne > 0,
+    stanowisko: ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE'].includes(o.status) && (f.aktywne > 0 || (!!f.towarZk && !f.blokadaZk)),
     przesylka: przyciski.some((p) => p.numerNadania) ? await przesylkaPaczki(db, o.id, o.packageNo) : null,
     wymagaPrzewoznikaNadania: o.carrier === 'ALLEGRO',
   }

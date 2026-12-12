@@ -213,26 +213,19 @@ export async function faktyZamowien(
 ): Promise<Map<string, { fakty: FaktyWarunkow; wejscie: { at: Date; id: string } | null }>> {
   const out = new Map<string, { fakty: FaktyWarunkow; wejscie: { at: Date; id: string } | null }>()
   const ids = [...new Set(orderIds)]
-  const zmiany = ZMIANY_STATUSU.filter((k) => k !== ZDARZENIE_AUTOMATU)
   for (let i = 0; i < ids.length; i += PORCJA_FAKTOW) {
     const porcja = ids.slice(i, i + PORCJA_FAKTOW)
     const [orders, wejscia, przesylki] = await Promise.all([
       db.order.findMany({ where: { id: { in: porcja } }, select: POLA }),
-      // ten sam warunek co `wejscieWStatus`: ostatni wpis zmiany statusu (reguła tylko z krokiem „ustaw status”)
-      db.$queryRaw<{ orderId: string; id: string; createdAt: Date }[]>`
-        SELECT DISTINCT ON ("orderId") "orderId", id, "createdAt" FROM "OrderEvent"
-        WHERE "orderId" = ANY(${porcja}::text[])
-          AND (kind = ANY(${zmiany}::text[]) OR (kind = ${ZDARZENIE_AUTOMATU} AND data->'krok' = '"ustawStatus"'::jsonb))
-        ORDER BY "orderId", "createdAt" DESC, id DESC`,
+      wejsciaWStatus(db, porcja),
       db.$queryRaw<{ orderId: string; carrierStatus: string | null }[]>`
         SELECT DISTINCT ON ("orderId") "orderId", "carrierStatus" FROM "Shipment"
         WHERE "orderId" = ANY(${porcja}::text[]) AND "extraNo" = 0
         ORDER BY "orderId", "createdAt" DESC, id DESC`,
     ])
-    const wejscieZ = new Map(wejscia.map((e) => [e.orderId, { at: e.createdAt, id: e.id }]))
     const przesylkaZ = new Map(przesylki.map((s) => [s.orderId, s.carrierStatus]))
     for (const o of orders) {
-      const wejscie = wejscieZ.get(o.id) ?? null
+      const wejscie = wejscia.get(o.id) ?? null
       const fakty: FaktyWarunkow = {
         channel: o.channel,
         channelAccountId: o.channelAccountId,
@@ -248,6 +241,18 @@ export async function faktyZamowien(
     }
   }
   return out
+}
+
+export async function wejsciaWStatus(db: Db, orderIds: readonly string[]): Promise<Map<string, { at: Date; id: string }>> {
+  if (!orderIds.length) return new Map()
+  const ids = [...new Set(orderIds)]
+  const zmiany = ZMIANY_STATUSU.filter((k) => k !== ZDARZENIE_AUTOMATU)
+  const rows = await db.$queryRaw<{ orderId: string; id: string; createdAt: Date }[]>`
+    SELECT DISTINCT ON ("orderId") "orderId", id, "createdAt" FROM "OrderEvent"
+    WHERE "orderId" = ANY(${ids}::text[])
+      AND (kind = ANY(${zmiany}::text[]) OR (kind = ${ZDARZENIE_AUTOMATU} AND data->'krok' = '"ustawStatus"'::jsonb))
+    ORDER BY "orderId", "createdAt" DESC, id DESC`
+  return new Map(rows.map((e) => [e.orderId, { at: e.createdAt, id: e.id }]))
 }
 
 /** Ostatnia zmiana statusu zamówienia z dziennika: chwila i id wpisu (okazja zdarzenia czasowego). */

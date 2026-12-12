@@ -4,9 +4,7 @@
 // w ciasteczku szczegółów).
 // Dane przez lib/karta/dane.ts (bloki przesyłki i KSeF czytają swoje jak dotąd). Przyciski zmian tylko na koncie
 // w trybie PRACA; w podglądzie status, podglądy i historia z banerem „Tylko podgląd”.
-// (pomysł układu z TwojOMS, licencja MIT; kod i style własne): nowa kolejność — nagłówek → trzy równe
-// karty danych („Wysyłka”, „Dane do faktury”, „Szczegóły zamówienia”) → pozycje pełną szerokością z podsumowaniem
-// netto / VAT / brutto → „Przesyłka” | „Płatność” → „Dokument sprzedaży” | zwroty i notatki → historia. Sekcje
+// Sekcje
 // w odczycie, „Edytuj” w pasku nagłówka sekcji włącza edycję przez adres (`?edytuj=pozycje|klient|kupujacy|faktura`, lib/karta/uklad.ts);
 // akcje zapisu przekierowują na kartę bez parametru, więc zapis wraca do odczytu. Błąd zapisu zostaje banerem nad
 // sekcjami do następnego wejścia, toast jak dotąd.
@@ -238,15 +236,15 @@ export default async function Zamowienie({ params, searchParams }: Props) {
       </div>
 
       {/* najpierw co jest w paczce, potem dla kogo (uwaga z 09.11) */}
-      <Pozycje d={d} uprawnienia={ctx.permissions} edytuj={edytuj === 'pozycje'} sposobNowejPaczki={sposobNowejPaczki} />
-      <div className="kz-dane">
-        <KartyKlienta d={d} klient={klient} powod={powod} pelne={pelne} edytuj={edytuj === 'klient' || edytuj === 'kupujacy' || edytuj === 'faktura' ? edytuj : null} />
+      <Pozycje d={d} obiegZk={!!(zk || etapFakturowni)} uprawnienia={ctx.permissions} edytuj={edytuj === 'pozycje'} sposobNowejPaczki={sposobNowejPaczki} />
+      <div className="card kz-dwie kz-informacje">
         <Szczegoly d={d} />
-      </div>
-      <div className="kz-dwie">
-        <Dostawa d={d} ctx={ctx} podzialAdresu={klient?.stan === 'PELNY' && potrzebnyPodzialRekordu(klient.rekord)} telefonOdbiorcy={klient?.stan === 'PELNY' ? { telefon: klient.rekord.telefon, kraj: klient.rekord.dostawa?.kraj ?? null } : undefined} />
         <Platnosc d={d} uprawnienia={ctx.permissions} />
       </div>
+      <div className="kz-dane">
+        <KartyKlienta d={d} klient={klient} powod={powod} pelne={pelne} edytuj={edytuj === 'klient' || edytuj === 'kupujacy' || edytuj === 'faktura' ? edytuj : null} />
+      </div>
+      <Dostawa d={d} ctx={ctx} podzialAdresu={klient?.stan === 'PELNY' && potrzebnyPodzialRekordu(klient.rekord)} telefonOdbiorcy={klient?.stan === 'PELNY' ? { telefon: klient.rekord.telefon, kraj: klient.rekord.dostawa?.kraj ?? null } : undefined} />
       <div className="kz-dwie">
         <Faktura d={d} ctx={ctx} zk={etapFakturowni || zk ? { numer: etapFakturowni?.invoiceAttempt?.number, pdf: !!etapFakturowni?.pdfSavedAt } : undefined} />
         <div className="kz-kolumna">

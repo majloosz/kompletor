@@ -19,6 +19,8 @@ describe('dostepnePrzejscia: mapa statusów', () => {
   it.each<[string, ZamowienieEkranu, FaktyEkranu, string[]]>([
     ['nowe', zam('NOWE', { paymentState: 'UNPAID' }), TOWAR, ['oplacone', 'anuluj']],
     ['do realizacji, paczka', zam('DO_REALIZACJI'), TOWAR, ['zbieranie', 'spakuj', 'anuluj']],
+    ['tylko RES w Fakturowni', zam('DO_REALIZACJI'), { ...TOWAR, aktywne: 0, towarZk: true }, ['zbieranie', 'spakuj', 'anuluj']],
+    ['tylko RES przed WZ', zam('SPAKOWANE'), { ...TOWAR, aktywne: 0, towarZk: true, blokadaWysylkiZk: true }, ['wydanie!', 'anuluj']],
     ['do realizacji, sam e-book', zam('DO_REALIZACJI', { carrier: 'BEZ_WYSYLKI' }), EBOOK, ['spakuj', 'anuluj']],
     ['W-3: mieszane, cały towar odrzucony, przewoźnik paczki', zam('DO_REALIZACJI'), EBOOK, ['spakuj', 'anuluj']],
     ['do realizacji, towar czeka na dostawę', zam('DO_REALIZACJI'), { ...TOWAR, aktywne: 0, otwarteBraki: 1 }, ['zbieranie!', 'spakuj!', 'anuluj']],
