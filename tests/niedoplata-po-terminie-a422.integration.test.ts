@@ -57,7 +57,7 @@ const zdarzenia = async (orderId: string, kind: string) => db.orderEvent.findMan
 
 /** Formularz Allegro: 2 sztuki po 10 zł (razem 20 zł), `paid` = kwota wpłaty (brak = bez wpłaty). */
 function formAllegro(id: string, updatedAt: Date, paid?: number) {
-  return allegroOrderFromApi(checkoutForm({ id, updatedAt: iso(updatedAt), boughtAt: iso(T0), lines: [{ id: `${id}-l1`, offerId: '10', qty: 2, price: 10 }], paid }))
+  return allegroOrderFromApi(checkoutForm({ id, updatedAt: iso(updatedAt), boughtAt: iso(T0), lines: [{ id: `${id}-l1`, offerId: '10', qty: 2, price: 10 }], paid, deliveryMethod: 'Allegro One Box' }))
 }
 async function przyjmijAllegro(id: string, updatedAt: Date, paid?: number) {
   await handleChannelOrder(db, allegro, formAllegro(id, updatedAt, paid), updatedAt)
@@ -379,7 +379,7 @@ describe('wpłata do anulowanego i alerty o zwrocie', () => {
 
   it('anulowanie w sklepie zamówienia z częściową wpłatą: alert „zwrot wpłaty” z kwotą ze sklepu', async () => {
     const o = await przyjmijAllegro('ALG-A422-14', min(1), 8)
-    const form = checkoutForm({ id: 'ALG-A422-14', updatedAt: iso(min(30)), boughtAt: iso(T0), lines: [{ id: 'ALG-A422-14-l1', offerId: '10', qty: 2, price: 10 }], paid: 8, status: 'CANCELLED' })
+    const form = checkoutForm({ id: 'ALG-A422-14', updatedAt: iso(min(30)), boughtAt: iso(T0), lines: [{ id: 'ALG-A422-14-l1', offerId: '10', qty: 2, price: 10 }], paid: 8, status: 'CANCELLED', deliveryMethod: 'Allegro One Box' })
     await handleChannelOrder(db, allegro, allegroOrderFromApi(form), min(30))
     const po = await db.order.findUniqueOrThrow({ where: { id: o.id } })
     expect(po.status).toBe('ANULOWANE')

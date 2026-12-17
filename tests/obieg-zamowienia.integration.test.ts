@@ -136,7 +136,7 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   const nowImport = minutesLater(3)
   if (allegro) {
     al.base.clock = () => nowImport.getTime()
-    const form = checkoutForm({ id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], paid: 20, invoice: faktura, pickupPoint: { id: 'WAW01A', name: 'Punkt fikcyjny' } })
+    const form = checkoutForm({ id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], paid: 20, invoice: faktura, deliveryMethod: 'Allegro One Box', pickupPoint: { id: 'WAW01A', name: 'Punkt fikcyjny' } })
     if (!faktura) delete form.invoice
     al.base.forms.set(AL_ID, form)
     const proposal = deliveryProposal(AL_ID)
@@ -164,6 +164,7 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   expect(await poll()).toMatchObject({ nowe: 1, doPonowienia: 0, bledyTrwale: 0 })
   expect(await poll()).toMatchObject({ nowe: 0, doPonowienia: 0, bledyTrwale: 0 })
   const order = await db.order.findFirstOrThrow({ where: { ...konto, externalId } })
+  if (allegro) expect(order).toMatchObject({ status: 'DO_REALIZACJI', carrier: 'ALLEGRO', shippingModule: 'WYSYLAM_Z_ALLEGRO' })
   const orderId = order.id
   await zapiszZKanalu(db, orderId, { registry, secrets, actorId: 'system:test', fetch: transport.fetch, now: () => nowImport })
   expect(await db.orderCustomer.count({ where: { orderId } })).toBe(1)
