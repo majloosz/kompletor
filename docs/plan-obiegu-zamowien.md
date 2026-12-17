@@ -7,14 +7,15 @@ Jak przejąć zamówienia z WooCommerce i Allegro, zarezerwować towar w Fakturo
 Stan po wdrożeniu na Mikrusie 12.12.2026. Automatyczny obieg ZK jest wyłączony.
 
 - [ ] **WooCommerce** działa w trybie „Praca”. Sprawdzić na zamówieniu, czy sklep otrzymuje właściwy status i numer przesyłki.
-- [ ] **Allegro** działa w trybie „Cień”. Porównać import z Base, sprawdzić uprawnienia do zapisu i przełączyć konto na „Pracę” na czas pilotażu.
-- [ ] **Wysyłam z Allegro** ma regułę nadawania. Sprawdzić nadanie, numer przesyłki i wydruk etykiety.
-- [ ] **InPost ShipX** wymaga podłączenia konta. Wprowadzić token w ustawieniach, dodać regułę nadawania i sprawdzić etykietę.
+- [ ] **Allegro** działa w trybie „Cień”. Porównać import z Base, sprawdzić uprawnienia do zapisu i przełączyć tylko konto pilotażowe na „Pracę”. Drugie pozostawić w „Tylko podgląd”.
+- [ ] **Wysyłam z Allegro** obsługuje Allegro DPD. Sprawdzić nadanie, numer przesyłki i wydruk etykiety.
+- [ ] **InPost ShipX** obsługuje Allegro InPost na stawkach Allegro. Sprawdzić token, ID organizacji, reguły i usługę na etykiecie.
+- [ ] **Base Courier** obsługuje Woo InPost (paczkomat i kurier). Sprawdzić [reguły i przyciski](przesylki.md). Sklep nie oferuje DPD.
 - [ ] **Fakturownia** wymaga podłączenia konta. Ustawić domenę i token, przenieść ustawienia z Base i sprawdzić rezerwacje, paragony oraz faktury.
-- [ ] **Profile paczek** trzeba utworzyć. Przypisać przyciskom usługi, wymiary, wagę i drukarkę dla obu sposobów nadawania.
+- [ ] **Profile paczek** trzeba utworzyć. Przypisać przyciskom usługi, wymiary, wagę i drukarkę dla trzech sposobów nadawania.
 - [ ] **Instalator Kompletor Druk**. Wyjaśnić błąd testu wykrywania procesu, uruchomić testy na Windows i udostępnić instalator do pobrania z panelu na Mikrusie.
 - [ ] **Stanowisko Windows**. Zainstalować program na komputerze magazynowym, połączyć go z Kompletorem, przypisać drukarkę termiczną do etykiet i wykonać wydruk próbny.
-- [ ] **Automatyczny wydruk po nadaniu**. Sprawdzić osobno ShipX i Wysyłam z Allegro. Po kliknięciu przycisku nadania na właściwej drukarce powinna wyjść dokładnie jedna czytelna etykieta, bez otwierania PDF i dodatkowych kliknięć.
+- [ ] **Automatyczny wydruk po nadaniu**. Sprawdzić osobno Base Courier, ShipX i Wysyłam z Allegro. Po kliknięciu przycisku nadania na właściwej drukarce powinna wyjść dokładnie jedna czytelna etykieta, bez otwierania PDF i dodatkowych kliknięć.
 - [ ] **Przełączenie z Base** przeprowadzić po próbach z listy kontrolnej operatora. Przed pierwszym rzeczywistym zapisem w Kompletorze wyłączyć w Base te same operacje dla zamówień pilotażowych. Pozostałe zamówienia nadal obsługiwać w Base.
 
 ## Plan wdrożenia rozwiązań z OpenLinkera
@@ -29,7 +30,7 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
 
 #### 1.1. Test całego zamówienia
 
-- [ ] Rozszerzyć scenariusze z `tests/fakturownia-obieg.integration.test.ts` i testy nadań o przejście przez panel magazyniera. Dwa podstawowe przypadki to WooCommerce z ShipX i paragonem oraz Allegro z Wysyłam z Allegro i fakturą. Dodać Allegro z paragonem oraz pobranie.
+- [ ] Rozszerzyć scenariusze z `tests/fakturownia-obieg.integration.test.ts` i testy nadań o przejście przez panel magazyniera. Dwa podstawowe przypadki to WooCommerce InPost z Base Courier i paragonem oraz Allegro z Wysyłam z Allegro i fakturą. Dodać Allegro z paragonem oraz pobranie.
 - [ ] W każdym przebiegu śledzić to samo zamówienie od importu przez ZK, RES, skanowanie, spakowanie i nadanie do wydruku, PA lub FS, WZ, PDF i statusu „Wysłane”. Dla Allegro sprawdzić przyjęcie faktury lub linku do paragonu. Osobno sprawdzić anulowanie przed nadaniem i zwolnienie RES.
 - [ ] W CI użyć izolowanej bazy i kontrolowanych odpowiedzi dostawców. Przerwać proces przy braku SKU, częściowej paczce, opóźnionej etykiecie, awarii drukarki, utracie odpowiedzi Fakturowni i odrzuceniu PDF. Po wznowieniu sprawdzić identyfikatory oraz liczbę przesyłek, dokumentów, rozchodów i zleceń druku.
 - [ ] Zgodnie z [testem całego procesu OpenLinkera](https://github.com/openlinker-project/openlinker/tree/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/e2e/tests/golden-path/full-flow) oddzielić wynik automatyczny od potwierdzeń operatora. Zapisać wersję, datę, wynik i identyfikatory prób. Brak potwierdzenia oznaczyć jako „niesprawdzone”.
@@ -73,11 +74,11 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
 - [ ] Prześledzić istniejące akcje i profile w `lib/wysylka`. Uzupełnić brakujące warunki w jednym mechanizmie nadania. Włączyć opcjonalnie dla wybranego stanowiska i reguły. Pozostawić dotychczasowe przyciski.
 - [ ] Po zapisaniu „Spakowane” automatycznie nadać wyłącznie kompletne zamówienie z jednoznacznym profilem, prawidłową usługą, wagą, wymiarami i pobraniem. Przy kilku profilach poprosić o wybór. Przy istniejącej przesyłce pokazać jej wynik. Utworzenie etykiety nie może ponownie uruchomić nadania.
 
-**Odbiór.** Dla ShipX i Wysyłam z Allegro sprawdzić podwójne kliknięcie, ponowne otwarcie ekranu, opóźniony numer i nadanie przyciskiem. Powstaje jedna przesyłka i jedno automatyczne zlecenie wydruku. Pakowanie próbne nie kupuje etykiety.
+**Odbiór.** Dla Base Courier, ShipX i Wysyłam z Allegro sprawdzić podwójne kliknięcie, ponowne otwarcie ekranu, opóźniony numer i nadanie przyciskiem. Powstaje jedna przesyłka i jedno automatyczne zlecenie wydruku. Pakowanie próbne nie kupuje etykiety.
 
 #### 2.2. D. Zmiana gabarytu i wymiana etykiety
 
-- [ ] Dla każdej usługi ShipX i Wysyłam z Allegro sprawdzić w aktualnej dokumentacji i środowisku testowym możliwość zmiany wymiarów, anulowania, koszt, dopuszczalne statusy oraz aktualizację śledzenia w kanale. Bez potwierdzenia pozostawić ręczne wyjaśnienie.
+- [ ] Dla każdej usługi Base Courier, ShipX i Wysyłam z Allegro sprawdzić w aktualnej dokumentacji i środowisku testowym możliwość zmiany wymiarów, anulowania, koszt, dopuszczalne statusy oraz aktualizację śledzenia w kanale. Bez potwierdzenia pozostawić ręczne wyjaśnienie.
 - [ ] Wzorując się na [wymianie etykiety](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/lib/bench-label-replace.ts), pokazać stary i nowy profil oraz skutki przed zatwierdzeniem. Preferować zmianę istniejącej przesyłki. Przy konieczności anulowania czekać na potwierdzenie przewoźnika. W razie odmowy zachować dotychczasową etykietę.
 - [ ] Zachować historię obu numerów, uniemożliwić wydruk unieważnionej etykiety i zaktualizować śledzenie. Przy błędzie po anulowaniu skierować paczkę do 1.5. Zachować blokadę anulowania po rozpoczęciu sprzedaży do czasu osobnej weryfikacji takiej korekty.
 
@@ -98,7 +99,7 @@ Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przy
 
 1. Zaimportuj zamówienie z WooCommerce albo Allegro i sprawdź pozycje, płatność oraz dane dostawy. Pilotaż obejmuje te dwa kanały. Do obiegu trafiają zamówienia przyjęte od daty włączenia rezerwacji na kontach w trybie „Praca”.
 2. Przyjmij zamówienie do logicznego ZK w Kompletorze. Powiąż wszystkie pozycje magazynowe z towarami Fakturowni po SKU. Zbieranie wymaga pełnej rezerwacji lokalnej w jednym magazynie i potwierdzonego RES w Fakturowni. Po anulowaniu sprawdź zwolnienie RES. Przy brakującym lub niejednoznacznym SKU popraw powiązanie i poczekaj na ponowienie.
-3. Spakuj całe zamówienie do jednej paczki. Dobierz zapisany profil do reguły ShipX albo Wysyłam z Allegro. Utwórz przesyłkę główną i pobierz etykietę z potwierdzonym numerem przesyłki. Automat wymaga statusu „Spakowane”. Podziały, braki i odrzucone pozycje blokują automatyczną sprzedaż.
+3. Spakuj całe zamówienie do jednej paczki. Dobierz zapisany profil do reguły Base Courier, ShipX albo Wysyłam z Allegro. Utwórz przesyłkę główną i pobierz etykietę z potwierdzonym numerem przesyłki. Automat wymaga statusu „Spakowane”. Podziały, braki i odrzucone pozycje blokują automatyczną sprzedaż.
 4. Po pobraniu etykiety i numeru przesyłki Kompletor zwalnia RES i wystawia PA albo FS w Fakturowni. Potwierdza WZ powiązane ze sprzedażą, a gdy dokument ma trafić do KSeF, czeka na status przyjęcia i identyfikator KSeF. Zapisuje zaszyfrowany PDF lokalnie przy zamówieniu.
 5. Przy zamówieniu z Allegro Kompletor przekazuje FS jako PDF w formularzu multipart z numerem faktury i czeka na akceptację pliku. PA przekazuje jako link do PDF Fakturowni. Allegro musi zaakceptować domenę linku, a dokument musi być widoczny na liście dokumentów zamówienia. Dopiero po zapisie lokalnego PDF i potwierdzeniu przekazania w Allegro, jeśli dotyczy, Kompletor zmienia status na „Wysłane”. Na stanowisku osobno sprawdź fizyczny wydruk i przekazanie paczki przewoźnikowi.
 
@@ -120,7 +121,7 @@ Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przy
 
 - [ ] Zaimportuj po zamówieniu z WooCommerce i Allegro. Porównaj z Base pozycje, ilości, płatności, sposób dostawy i numer przesyłki. Sprawdź, że ponowny import nie tworzy duplikatu.
 - [ ] Sprawdź pełną rezerwację przed zbieraniem i zwolnienie po anulowaniu. Sprawdź blokadę przy brakującym SKU, ponowienie po poprawce oraz brak automatycznej sprzedaży dla niepełnej paczki.
-- [ ] Nadaj paczkę przez ShipX i przez Wysyłam z Allegro. Porównaj numer na etykiecie z numerem w zamówieniu, wydrukuj etykietę i sprawdź, że ponowne kliknięcie nie tworzy drugiej przesyłki.
+- [ ] Nadaj paczkę przez Base Courier, ShipX i Wysyłam z Allegro. Porównaj numer na etykiecie z numerem w zamówieniu, wydrukuj etykietę i sprawdź, że ponowne kliknięcie nie tworzy drugiej przesyłki.
 - [ ] Sprawdź PA i FS, także FS oczekującą na przyjęcie przez KSeF. Porównaj klienta, dane nabywcy, kwoty i VAT. Potwierdź powiązanie sprzedaży z właściwym WZ, pojedynczy rozchód i dostępność PDF przy zamówieniu.
 - [ ] Odczytaj w Allegro zaakceptowany PDF FS i zaakceptowany link PA. Przy błędzie domeny, odrzuceniu pliku lub oczekiwaniu na weryfikację sprawdź, że zamówienie pozostaje „Spakowane”.
 - [ ] Po błędzie lub przerwaniu sprawdź komunikat i stan u dostawcy przed ręczną próbą. Potwierdź brak drugiej sprzedaży, WZ i przekazania dokumentu. W razie niejednoznacznego wyniku sprawdź, czy poprzedni zapis dotarł. Potwierdź „Wysłane” dopiero po zakończeniu całej ścieżki.

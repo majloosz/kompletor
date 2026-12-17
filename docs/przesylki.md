@@ -20,13 +20,15 @@ Kompletor przekazuje numer wewnętrzny i numer źródłowy w komentarzu [ShipX](
 
 | Źródło | Metoda | Umowa |
 |---|---|---|
-| Allegro | Paczkomat lub kurier InPost | Własna umowa ShipX |
+| Allegro | Paczkomat lub kurier InPost | ShipX, stawki Allegro |
 | Allegro | Nazwa zawiera „Allegro” i nie zawiera „InPost” | Wysyłam z Allegro, usługa z zamówienia |
-| WooCommerce | Paczkomat InPost | BL Paczka, kod `paczkomaty` |
-| WooCommerce | Kurier InPost lub „Kurier” | BL Paczka, kod `inpost` |
+| WooCommerce | Paczkomat InPost | Base Courier (BL Paczka), kod `paczkomaty` |
+| WooCommerce | Kurier InPost lub „Kurier” | Base Courier (BL Paczka), kod `inpost` |
 
-3. Na ekranie **Konta przewoźników** sprawdź połączenie, rachunek do pobrań BL Paczki i limit pobrania ShipX. Włącz nadawanie dla odpowiednich reguł. Konto sprzedaży musi pracować w trybie PRACA.
-4. Wpisuj tylko potwierdzone limity bezpłatnej ochrony. Dla Allegro użyj tabeli **Reguły usług Allegro** i podaj dokładne ID lub pełną nazwę metody z zamówienia. Dla ShipX i BL Paczki użyj pola `bezplatneUbezpieczenie` w formacie `usługa:waluta:limit`, z wpisami oddzielonymi przecinkiem. Dla ShipX wpisz `inpost_locker_standard` lub `inpost_courier_standard`, a dla BL Paczki użyj kodu z tabeli. Dla Packety i WEDO brak potwierdzonego limitu lub przekroczenie go blokuje nadanie. W innych usługach Allegro Kompletor pomija wtedy opcjonalne ubezpieczenie. [Opłaty DHL za granicę](https://help.allegro.com/pl/sell/a/allegro-kurier-dhl-z-wysylka-z-polski-za-granice-informacje-dla-sprzedajacych-E7kb0G1lnf7)
+W pilotażu Woo nie oferuje DPD. W **Przyciskach paczek** ustaw „Pokaż dla modułu” na „Wszystkie obsługiwane moduły” lub „Base Courier (BL Paczka)” dla kartonów Woo. Przyciski tylko dla ShipX nie pojawią się przy Base Courier.
+
+3. Na ekranie **Konta przewoźników** sprawdź połączenie, rachunek do pobrań BL Paczki i limit pobrania ShipX. Włącz „Nadawanie z Kompletora” dla odpowiednich reguł. Nowe reguły presetu mają je wyłączone. Konto sprzedaży musi pracować w trybie PRACA.
+4. Wpisuj tylko potwierdzone limity bezpłatnej ochrony. Dla Allegro użyj tabeli **Reguły usług Allegro** i podaj dokładne ID lub pełną nazwę metody z zamówienia. Dla ShipX i BL Paczki użyj pola `bezplatneUbezpieczenie` w formacie `usługa:waluta:limit`, z wpisami oddzielonymi przecinkiem. Dla ShipX użyj kodu faktycznej usługi (w pilotażu Allegro np. `inpost_locker_allegro` lub `inpost_courier_allegro`), a dla BL Paczki użyj kodu z tabeli. Dla Packety i WEDO brak potwierdzonego limitu lub przekroczenie go blokuje nadanie. W innych usługach Allegro Kompletor pomija wtedy opcjonalne ubezpieczenie. [Opłaty DHL za granicę](https://help.allegro.com/pl/sell/a/allegro-kurier-dhl-z-wysylka-z-polski-za-granice-informacje-dla-sprzedajacych-E7kb0G1lnf7)
 5. Na karcie zamówienia lub po spakowaniu kliknij przycisk kartonu. Sprawdź numer nadania i etykietę. Dla paczkomatu karton 25×25×8 cm mieści się w gabarycie A. Jeśli przewoźnik wymaga płatnej ochrony przy pobraniu, sprawdź koszt przed potwierdzeniem.
 
 [Allegro](https://developer.allegro.pl/tutorials/jak-zarzadzac-przesylkami-przez-wysylam-z-allegro-LRVjK7K21sY) proponuje wartość towarów bez dostawy. Przy pobraniu Kompletor bierze całą należność z dostawą. Waluta musi zgadzać się z usługą. ShipX i BL Paczka obsługują tu pobranie tylko w PLN.
