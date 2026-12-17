@@ -26,6 +26,7 @@ export interface FormSpec {
   invoice?: boolean
   /** Odbiorca: faktura na firmę (domyślnie), firmę bez NIP albo osobę; punkt odbioru; brak adresu dostawy. */
   invoiceKind?: 'firma' | 'firma_bez_nip' | 'osoba'
+  deliveryMethod?: string
   pickupPoint?: { id: string; name: string }
   bezAdresuDostawy?: boolean
 }
@@ -49,7 +50,7 @@ export function checkoutForm(s: FormSpec): Record<string, unknown> {
     fulfillment: s.fulfillment === null ? undefined : { status: s.fulfillment ?? 'NEW' },
     delivery: {
       ...(s.bezAdresuDostawy ? {} : { address: { firstName: 'Jan', lastName: 'Testowy', companyName: null, street, zipCode: '00-001', city: 'Testowo', countryCode: 'PL', phoneNumber: phone } }),
-      method: { id: 'm1', name: 'Allegro Paczkomaty InPost' },
+      method: { id: 'm1', name: s.deliveryMethod ?? 'Allegro Paczkomaty InPost' },
       ...(s.pickupPoint ? { pickupPoint: { id: s.pickupPoint.id, name: s.pickupPoint.name, description: 'opis', address: { street, zipCode: '00-001', city: 'Testowo', countryCode: 'PL' } } } : {}),
     },
     invoice: {
