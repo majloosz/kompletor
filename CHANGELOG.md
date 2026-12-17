@@ -8,7 +8,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Wysyłka
 
-- **Domyślna reguła Wysyłam z Allegro z modułem nadawania** (niezacommitowane): nowa firma dostaje `allegro.wysylam.zapis.v1` zamiast podglądu `allegro.wysylam.v1`. Nadawanie dalej wymaga przełącznika „Nadawanie z Kompletora”, konta w trybie pracy i funkcji „Nadawanie Wysyłam z Allegro” w autoryzacji konta. Reguły istniejących firm bez zmian.
+- **Domyślna reguła Wysyłam z Allegro z modułem nadawania** (2026-12-17, `95ec56e`, PR #16): nowa firma dostaje `allegro.wysylam.zapis.v1` zamiast podglądu `allegro.wysylam.v1`. Nadawanie dalej wymaga przełącznika „Nadawanie z Kompletora”, konta w trybie pracy i funkcji „Nadawanie Wysyłam z Allegro” w autoryzacji konta. Reguły istniejących firm bez zmian.
 - **InPost dla Allegro przez ShipX** (2026-12-14, `0fdb5cc`, `730bab1`, PR #13): paczkomat, miniKurier24 i Kurier24 z Allegro idą usługami `inpost_*_allegro` z mailem kupującego z Allegro; reguły ShipX mają pierwszeństwo przed ogólną regułą Allegro, także w planie przeprowadzki z BaseLinkera. Sprawdzone na atrapie, bez potwierdzenia na sandboksie ShipX.
 - **Profile kartonów i nadawanie według kartonu** (2026-12-11 – 2026-12-12, PR #9 KOMP-14, `dc5b37e`, `7b4bee7`, `ff21f25`, `e6c283d`): zapisane profile paczek dla BL Paczki, ShipX i Allegro, waga gabarytowa zaokrąglana w górę do pełnych kilogramów, podpowiedź gabarytu i kartonu z ostatniego nadania dla identycznego składu i dostawy.
 - Wielopaczki kurierskie, numery zamówień na etykietach i obsługa pobrań (2026-12-12, `f040943`); ręczne nadanie paczki z wyborem usługi, wymiarów i wagi (2026-12-12, `ded0921`); sprawdzanie pobrania, ubezpieczenia i wagi paczek w Wysyłam z Allegro (2026-12-12, `87abf43`).
@@ -21,6 +21,8 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 - Dostępność z Fakturowni bez drugiego odjęcia rezerwacji w obiegu ZK (2026-12-12, `badf2f6`).
 - **Rezerwacje poza Kompletorem** (2026-12-15, `418d7be`, PR #15): przełącznik „Rezerwacje zakłada Fakturownia poza Kompletorem” wyłącza lokalne rezerwacje Kompletora, gdy firma rezerwuje towar w Fakturowni we własnym obiegu (ZK → REZ). Wymaga stanów pełnego katalogu i trybu zapisu.
 - Węgierski NIP do VIES wysyłany jako 8 cyfr (2026-12-16, `b928017`).
+- **Jawny program faktur i migracja bez wFirmy** (2026-12-17, `65a2cb0`, `defb9d6`, PR #19): diagnostyka tylko do odczytu, migracja na sucho lub z zapisem przez `--zapisz`. Domyślny program faktur to teraz `brak` zamiast wFirmy. Jawnie ustawione `wfirma` nadal działa. Instrukcja dla operatora w `docs/program-faktur-migracja.md`.
+- WDT na Węgry z numerami VAT UE PL i HU (2026-12-17, `e2055be`, PR #20).
 
 ### Zamówienia, oferty i kanały
 
@@ -35,6 +37,8 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 - Diagnostyka i uzupełnianie punktu odbioru WooCommerce (2026-12-11, PR #7); instrukcja obiegu ZK w Pomocy (2026-12-12, `d9d86c1`).
 - Bramka PR w CI, osobna symulacja grudnia, pomiar czasów etapów (2026-12-09, `b367152`); stabilniejsze testy SMTP i zegara bazy (2026-12-08, `d028bdc`, `f534a3d`, `526f5e3`).
+- Checklista odbioru stanowiska i aktualny przepływ nadawania (2026-12-17, `c51731d`, `d4589e8`, PR #17): stany w pilotażu nadal obsługuje BaseLinker.
+- Naprawa padających testów integracyjnych w CI (2026-12-17, `25d9b43`, `2691c98`, PR #18).
 
 ## 2026.12.13
 
