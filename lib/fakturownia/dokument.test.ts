@@ -52,6 +52,27 @@ describe('zlozDokumentFakturowni', () => {
     expect((t.body.invoice['positions'] as { tax: string }[]).every((p) => p.tax === '0')).toBe(true)
   })
 
+  it.each(['12345678-2-42', 'HU12345678-2-42', 'HU12345678'])('aktywny HU %s z towarem i dostawą HU daje WDT, wewnętrznie vat', nip => {
+    const t = zlozDokumentFakturowni(wej({ vatUe: true, krajDostawy: 'HU', kontrahent: { name: 'Firma HU', nip, country: 'HU', street: 'A', zip: '1', city: 'B' } }))
+    expect(t).toMatchObject({ rodzaj: 'vat', doKsef: true, body: { gov_save_and_send: true, invoice: { kind: 'wdt', buyer_tax_no: 'HU12345678', buyer_tax_no_kind: 'nip_ue' } } })
+    expect((t.body.invoice.positions as { tax: string }[]).map(p => p.tax)).toEqual(['0', '0', '0'])
+    expect(t.body.invoice).not.toHaveProperty('seller_tax_no')
+  })
+
+  it.each([
+    { vatUe: false, krajDostawy: 'HU' },
+    { vatUe: true, krajDostawy: 'PL' },
+    { vatUe: true, krajDostawy: 'HU', towary: new Map() },
+    { vatUe: true },
+    { vatUe: true, krajDostawy: 'HU', linie: [linia({ usluga: true, bruttoGr: 8598 })] },
+    { vatUe: true, krajDostawy: 'HU', linie: [linia({ wysylka: true, bruttoGr: 8598 })] },
+  ])('HU bez pełnych warunków WDT zachowuje vat: %j', opcje => {
+    const t = zlozDokumentFakturowni(wej({ chceFakture: true, kontrahent: { name: 'Firma HU', nip: '12345678-2-42', country: 'HU', street: 'A', zip: '1', city: 'B' }, ...opcje }))
+    expect(t.body.invoice.kind).toBe('vat')
+    expect(t.body.invoice.buyer_tax_no).toBe(opcje.vatUe ? 'HU12345678' : '12345678242')
+    expect(t.body.invoice.buyer_tax_no_kind).toBe(opcje.vatUe ? 'nip_ue' : undefined)
+  })
+
   it('usługa i niezapłacone pobranie: same usługi bez magazynu, status issued', () => {
     const t = zlozDokumentFakturowni(wej({ linie: [linia({ usluga: true, sku: 'EBOOK' })], platnosc: 'cod', zaplaconoGr: 0 }))
     expect(t.body.invoice).toMatchObject({ exclude_from_stock_level: true, status: 'issued', payment_type: 'cod', paid: '0.00' })

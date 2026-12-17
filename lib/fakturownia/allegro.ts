@@ -48,7 +48,7 @@ export async function przekazDoAllegro(db: PrismaClient, api: KlientFakturowni, 
         typeof pa.token !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(pa.token))
       throw new BladPrzekazania('Nie potwierdzono linku PDF paragonu w Fakturowni.')
     dokument = { url: `${api.origin}/invoice/${pa.token}.pdf` }
-  } else if (rodzaj === 'vat') dokument = { numer, pdf }
+  } else if (rodzaj === 'vat' || rodzaj === 'wdt') dokument = { numer, pdf }
   else throw new BladPrzekazania('Nieznany rodzaj dokumentu.')
   const sprawdz = async () => potwierdzenieAllegro(await adapter.dokumentyZamowienia(o.externalId), dokument)
   const istnieje = await sprawdz()
