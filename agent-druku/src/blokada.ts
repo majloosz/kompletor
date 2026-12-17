@@ -5,7 +5,7 @@
 // byłoby prawdą, choć agent nie działa. Dlatego blokadę uznajemy za żywą tylko wtedy, gdy właścicielem PID-u
 // jest program Node; każdy inny proces = blokada po martwym agencie, przejmowana.
 import { execFileSync } from 'node:child_process'
-import { closeSync, linkSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, linkSync, openSync, readFileSync, readlinkSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { basename } from 'node:path'
 
 /** brak = nie ma procesu; node = żyje program Node; inny = PID zajęty przez inny program; nieznany = nie da się sprawdzić. */
@@ -14,7 +14,7 @@ export type SprawdzProces = (pid: number) => StanProcesu
 
 const NAZWY_NODE = new Set(['node.exe', 'node', basename(process.execPath).toLowerCase()])
 
-/** Domyślne sprawdzenie: istnienie przez sygnał 0, nazwa programu przez `tasklist` (Windows) albo `ps`. */
+/** Domyślne sprawdzenie: istnienie przez sygnał 0, nazwa programu przez `tasklist` (Windows), /proc (Linux) albo `ps`. */
 export const sprawdzProces: SprawdzProces = (pid) => {
   try {
     process.kill(pid, 0)
@@ -42,13 +42,31 @@ export function nazwaProcesu(pid: number): string | undefined {
       })
       return parsujTasklist(wyjscie)
     }
+    if (process.platform === 'linux') {
+      // `ps -o comm=` na Linuksie podaje nazwę wątku (/proc/<pid>/comm), a Node nazywa swój wątek główny
+      // „MainThread” (2026-12-17) — to nie jest nazwa programu i może ją mieć dowolny inny proces. Wiarygodna
+      // jest ścieżka pliku wykonywalnego z /proc/<pid>/exe (procesu nie da się jej podmienić jak args/title).
+      try {
+        return nazwaZLinkuExe(readlinkSync(`/proc/${pid}/exe`))
+      } catch {
+        // Cudzy proces (EACCES) albo /proc niedostępny — próbujemy `ps` niżej.
+      }
+    }
     const wyjscie = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 15_000 })
-    return basename(wyjscie.trim())
+    const nazwa = basename(wyjscie.trim())
+    // Na Linuksie sama nazwa wątku Node niczego nie dowodzi: blokada zostaje (bezpieczniej poczekać).
+    if (process.platform === 'linux' && nazwa === 'MainThread') return undefined
+    return nazwa
   } catch (e) {
     // `ps` kończy się kodem 1, gdy procesu nie ma.
     if (process.platform !== 'win32' && (e as { status?: number }).status === 1) return ''
     return undefined
   }
+}
+
+/** Nazwa programu z celu /proc/<pid>/exe; po aktualizacji Node w trakcie pracy jądro dopisuje „ (deleted)”. */
+export function nazwaZLinkuExe(cel: string): string {
+  return basename(cel.replace(/ \(deleted\)$/, ''))
 }
 
 export function parsujTasklist(wyjscie: string): string {
