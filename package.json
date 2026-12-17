@@ -28,6 +28,8 @@
     "przelicz:zamowienia": "tsx scripts/przelicz-zamowienia.ts",
     "uzupelnij:walute": "tsx scripts/uzupelnij-walute.ts",
     "uzupelnij:opcje": "tsx scripts/uzupelnij-opcje-pozycji.ts",
+    "program-faktur:diagnostyka": "tsx scripts/program-faktur-diagnostyka.ts",
+    "program-faktur:migracja": "tsx scripts/program-faktur-migracja.ts",
     "przeprowadzka": "tsx scripts/przeprowadzka.ts",
     "maile:podglady": "tsx lib/maile/podglady/generuj.ts",
     "org:seed": "tsx scripts/org.ts seed",

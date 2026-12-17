@@ -47,6 +47,10 @@ const result = await build({
     'uzupelnij-walute': 'scripts/uzupelnij-walute.ts',
     // opcje pozycji Woo po wydaniu z migracją 20261201220000: node dist/uzupelnij-opcje-pozycji.cjs --firma <slug> [--zapisz]
     'uzupelnij-opcje-pozycji': 'scripts/uzupelnij-opcje-pozycji.ts',
+    // jawny program do faktur (docs/program-faktur-migracja.md): node dist/program-faktur-diagnostyka.cjs --wszystkie-firmy,
+    // node dist/program-faktur-migracja.cjs --wszystkie-firmy [--zapisz]
+    'program-faktur-diagnostyka': 'scripts/program-faktur-diagnostyka.ts',
+    'program-faktur-migracja': 'scripts/program-faktur-migracja.ts',
     // rotacja kluczy danych klienta w obrazie (klon stagingu → produkcja, docs/dane-klienta.md
     // „Klucze i ich zmiana”): node dist/klienci.cjs stan | przeszyfruj [--wszystkie-firmy] [--skroty]
     klienci: 'scripts/klienci.ts',
