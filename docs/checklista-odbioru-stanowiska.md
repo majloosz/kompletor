@@ -1,0 +1,143 @@
+# Checklista odbioru stanowiska pakowania (Windows + drukarki)
+
+Odbiór jednego stanowiska na pilotażowym koncie Allegro i sklepie WooCommerce. Źródła: [plan magazynu i druku](plan-magazyn-druk.md) (P2-3),
+[agent druku](../agent-druku/README.md), [druk](druk.md), [obieg zamówień](plan-obiegu-zamowien.md).
+
+Oznaczenia:
+- **💰 PŁATNE**: krok tworzy prawdziwą przesyłkę u przewoźnika (koszt etykiety). Wykonuj **tylko na rzeczywistym zamówieniu, które i tak
+  dziś wychodzi**, albo na koncie testowym (sandbox) przewoźnika. Nie twórz płatnych nadań „na próbę”.
+- **🆓**: bez kosztu i bez zmian u przewoźnika.
+
+Protokół: data, wersja agenta, nazwa stanowiska, model drukarek, wynik każdego wiersza. **Nie wpisuj do protokołu kodu instalacyjnego (`kmi_…`).**
+
+Data: ________ Osoba: ________ Wersja agenta: ________ Stanowisko (kod): ________
+
+---
+
+## 0. Przed wyjazdem do magazynu (biuro)
+
+- [ ] Paczka `Kompletor-Druk-<wersja>-win-x64.zip` jest do pobrania z panelu (Ustawienia → Wysyłka i druk → Druk → „Pobierz program (Windows)”).
+      Gdy przycisk jest wyszarzony: zabierz ZIP na pendrive i zapisz SHA-256 do porównania (0.2.0: `fadebaefc6bd225fede878cffb0da35c1eeaf1e135c0a7a16215f8e7a7cc919a`).
+      To **ZIP z `Zainstaluj.cmd`**, nie pojedynczy plik exe.
+- [ ] Ustawienia → Wysyłka i druk → Przewoźnicy: są reguły w tej kolejności i z włączonym zapisem (Konta przewoźników → „Nadawanie z Kompletora”, środowisko produkcyjne albo świadomie sandbox):
+  - [ ] Allegro + InPost (paczkomat, kurier) → **InPost ShipX** (token i ID organizacji ShipX, pełny maskowany e-mail transakcji, stawki Allegro)
+  - [ ] Allegro DPD (nazwa zawiera „Allegro”, bez „InPost”) → **Wysyłam z Allegro**
+  - [ ] Woo paczkomat / kurier InPost → **Base Courier**
+- [ ] Konto Allegro pilotażowe i konto Woo są w trybie **„Praca”**, a na serwerze włączona praca (`EKRANY_PRACA=1` w web i worker przy przejściu z BaseLinkera). Inaczej przycisk nadania pokaże
+      „Tylko podgląd” albo „praca nie jest jeszcze włączona”. Drugie konto Allegro zostaje w „Tylko podgląd”. W Base wyłączone te same operacje tylko dla przejmowanych kont. **Stany magazynowe nadal prowadzi BaseLinker** (do Woo i Allegro) — konto pilotażowe w trybie „Aktywny bez stanów”; przełączenie stanów na Kompletor dopiero po udanym pilotażu.
+- [ ] Na koncie pilotażowym Allegro sprawdzone „Nadawanie Wysyłam z Allegro” i „Status i numer nadania”. Na obu przejmowanych kontach sprawdzony osobny „Zapis do sklepu” i mapa statusów.
+- [ ] Base Courier ma poprawny e-mail, klucz API i płatność. Woo ma osobny klucz zapisu. W podglądzie paczkomatu jest kod punktu, u kuriera adres bez punktu.
+- [ ] Przyciski paczek (Przewoźnicy → Przyciski paczek) zgodne z tabelą z P2-2, bez duplikatów. Dla Woo w polu „Pokaż dla modułu” wybierz „Wszystkie obsługiwane moduły” albo „Base Courier (BL Paczka)”.
+- [ ] Wybrane zamówienia do prób (wpisz numery): Allegro DPD ______ · Allegro paczkomat ______ · Allegro kurier InPost ______ · Woo paczkomat ______ · Woo kurier InPost ______
+
+## 1. Komputer i drukarki (Windows) 🆓
+
+- [ ] Windows 10/11 x64, internet, konto użytkownika, które będzie zalogowane cały dzień pracy.
+- [ ] Termiczna: sterownik producenta, ustawiony **rzeczywisty rozmiar etykiety** (zwykle 100×150 mm). Strona testowa Windows wychodzi.
+- [ ] A4: strona testowa Windows wychodzi.
+- [ ] Zapisz: model / nazwa kolejki Windows / nośnik — termiczna: ______________ · A4: ______________
+- [ ] Wyłącz „Zezwalaj systemowi Windows na zarządzanie drukarką domyślną” (Bluetooth i urządzenia → Drukarki i skanery).
+
+## 2. Instalacja agenta druku 🆓
+
+- [ ] W panelu: Ustawienia → Wysyłka i druk → Druk. Istniejące stanowisko albo **Nowe stanowisko** (jeden komputer = jedno stanowisko, kod bez polskich znaków, np. `magazyn-1`).
+- [ ] „Utwórz token i kod instalacyjny” → „Kopiuj kod instalacyjny” (kod widać raz; nie wysyłaj mailem ani czatem).
+- [ ] Rozpakuj ZIP (prawy przycisk → Wyodrębnij wszystkie), dwuklik **`Zainstaluj.cmd`**. Pierwszy start do 2 min.
+      Gdy strona się nie otworzy: `Zainstaluj.cmd /konsola`.
+- [ ] Strona „Kompletor Druk (ustawienia)” → „Podłącz do Kompletora” → wklej kod → **„Sprawdź i podłącz”**.
+- [ ] Program jest w `C:\Kompletor\agent-druku`, skrót „Kompletor Druk (ustawienia)” na pulpicie.
+
+## 3. Role drukarek 🆓
+
+- [ ] W ramce „Drukarki”: termiczna → **Etykiety**, **Główna** (rola `TERMICZNA_1`); Brother/A4 → **Kartki A4**, **Główna** (rola `A4`); reszta → **Nie używaj**.
+- [ ] Druga termiczna (jeśli jest) → Etykiety, **Zapasowa** (`TERMICZNA_2`).
+- [ ] Przy każdej: **„Wydruk próbny”** — kartka z numerem pozycji wychodzi na właściwej drukarce.
+- [ ] **„Zapisz”** → na górze „Połączono z Kompletorem.”
+- [ ] Panel → Druk: stanowisko zgłosiło drukarki (role widoczne, stan „dostępna”).
+
+## 4. Połączenie ze stanowiskiem pakowania 🆓
+
+- [ ] Panel → Druk → przy każdej drukarce **„Wydruk testowy”**. Termiczna: ramka cała, nic nie obcięte, polskie znaki `zażółć gęślą jaźń`. A4: ramka, polskie znaki.
+- [ ] Karta stanowiska → **„Co na jakiej drukarce”**: etykiety → termiczna tego komputera; karty, lista, spis → A4. **„Zapisz przypisanie”**.
+- [ ] Na komputerze pakowania, w przeglądarce: ekran **Pakowanie** / **Stanowisko** → wybierz to stanowisko. Nagłówek pokazuje stan drukarek.
+- [ ] Wyloguj się i zaloguj do Windows: agent startuje sam, w nagłówku pakowania stan drukarek wraca w ≤ 2 min, działa **jedna** kopia (brak komunikatu „Agent druku już działa”).
+- [ ] Harmonogram zadań → „Kompletor - agent druku” → Właściwości → Ustawienia: **„Zatrzymaj zadanie, jeśli działa dłużej niż” odznaczone**.
+- [ ] Zaznacz 1 zamówienie → **Drukuj karty**: karta wychodzi na A4, w panelu „wydrukowano”.
+- [ ] Szczegóły zamówienia → „Przygotuj przesyłkę” → **„Drukuj etykietę próbną”**: etykieta „PRÓBA: NIE NADAWAĆ” wychodzi na termicznej, bez okna PDF.
+- [ ] Nie włączaj dodatkowej reguły druku ani „nadania po pakowaniu”, dopóki sekcje 5–6 nie przejdą.
+
+## 5. Guziki kartonów (widoczność) 🆓
+
+Samo otwarcie podglądu przesyłki nic nie kupuje. **Kliknięcie guzika = nadanie = 💰.**
+
+| Ścieżka | Zamówienie | Guziki widoczne? | Uwagi |
+|---|---|:---:|---|
+| Allegro DPD → Wysyłam z Allegro | | ☐ | wszystkie przyciski z operatorem pustym albo „Wysyłam z Allegro” |
+| Allegro paczkomat → ShipX | | ☐ | tylko przyciski mieszczące się w skrytce A/B/C |
+| Allegro kurier InPost → ShipX | | ☐ | |
+| Woo paczkomat / kurier InPost → Base Courier | | ☐ | przyciski z operatorem „ShipX” się nie pokażą |
+
+- [ ] Dla każdej ścieżki gabaryt/guzik z podglądu zgadza się z faktycznym kartonem (wymiary, waga, skrytka).
+
+## 6. Nadanie i druk etykiety — test na rzeczywistych zamówieniach 💰
+
+Każdy wiersz: jedno kliknięcie guzika właściwego kartonu, na zamówieniu, które dziś wychodzi. Ostrzeżeń o kosztach i brakach danych nie pomijaj.
+
+| # | Ścieżka | Nr zam. | Guzik | 1 numer nadania | 1 etykieta, bez okna PDF | Skan = nr w zamówieniu | Czas klik→wydruk | Wynik |
+|---|---|---|---|:---:|:---:|:---:|---|---|
+| 1 | Allegro DPD → Wysyłam z Allegro 💰 | | | ☐ | ☐ | ☐ | | |
+| 2 | Allegro paczkomat → ShipX (stawki Allegro) 💰 | | | ☐ | ☐ | ☐ | | |
+| 3 | Allegro kurier InPost → ShipX 💰 | | | ☐ | ☐ | ☐ | | |
+| 4 | Woo paczkomat/kurier InPost → Base Courier 💰 | | | ☐ | ☐ | ☐ | | |
+
+Przy każdym wierszu dodatkowo:
+- [ ] Ponowne kliknięcie / odświeżenie ekranu **nie** tworzy drugiej przesyłki (pokazuje istniejącą).
+- [ ] Usługa na etykiecie zgodna z umową (Wysyłam z Allegro: DPD; ShipX: paczkomat/kurier z cennikiem Allegro; Base Courier: właściwy kurier).
+- [ ] Numer przesyłki widoczny w zamówieniu; Woo: sprawdź numer w prywatnej notatce (lub polu wtyczki), a po „Wysłane” osobno status sklepu zgodny z mapą; Allegro: numer w zamówieniu Allegro.
+- [ ] Osobno: jedno zlecenie kończone w tle (opóźniona etykieta) — etykieta wychodzi sama, raz.
+
+Test sześciu kartonów (tabela P2-2): klikaj każdy karton **tylko wtedy, gdy realne zamówienie do niego pasuje** albo na sandboxie ShipX.
+Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, które przeszły.
+
+## 7. Awaria drukarki 🆓 (wydruk testowy, nie etykieta kurierska)
+
+- [ ] Odłącz termiczną (USB/zasilanie) → nagłówek pakowania: „offline” w ≤ 1–2 min. (Niektóre sterowniki USB nie zgłaszają offline — wtedy dopiero po zapchaniu kolejki.)
+- [ ] „Wydruk testowy” na odłączoną: przy jednoznacznej awarii wychodzi **jeden** wydruk na zapasie (`TERMICZNA_2` albo A4 jako PDF).
+- [ ] Podłącz z powrotem: **nie** wychodzi druga kopia. Kolejka Windows pusta.
+- [ ] Przy komunikacie „Nie wiadomo, czy wydruk wyszedł”: najpierw kolejka Windows i papier, dopiero potem ponowienie.
+
+## 8. Co zrobić przy błędach
+
+**Zasada: problem z drukiem ≠ powód do nowego nadania. Nigdy nie klikaj drugi raz guzika kartonu / „Utwórz przesyłkę”, gdy zamówienie ma już numer.**
+
+### Brak wydruku etykiety
+1. [ ] Odłóż paczkę na bok (nie pakuj następnej na tę samą etykietę).
+2. [ ] Nagłówek pakowania: stan drukarki. Strona „Kompletor Druk (ustawienia)”: stan jednym zdaniem + „Ostatnie zdarzenia”. Kolejka Windows drukarki.
+3. [ ] Panel → Druk → „Ostatnie zlecenia”: czy zlecenie jest (oczekuje / przyjęte przez Windows / błąd / wygasło).
+4. [ ] Gdy **na pewno** nic nie wyszło: **„Drukuj ponownie”** (ta sama etykieta, to samo nadanie) albo **„Pobierz PDF”** i druk ręczny.
+5. [ ] Agent nie działa („brak stanu od N min”): „Uruchom ponownie program” na stronie ustawień → wyloguj/zaloguj Windows → `logi\start.log`.
+      „Błędna konfiguracja”/„kodem 2” → `Zainstaluj.cmd /nowy`. „Agent druku już działa” bez stanu → usuń `dane\agent.lock`, `Zainstaluj.cmd`.
+      401/403 w logu → w panelu „Nowy token”, potem `Zainstaluj.cmd /nowy`.
+
+### Duplikat etykiety
+- [ ] **Dwie identyczne etykiety (ten sam numer)**: jedna na karton, drugą zniszcz. Zgłoś (czas, zamówienie) — to błąd idempotencji druku.
+- [ ] **Dwie różne etykiety (dwa numery nadania)**: STOP. Nie nadawaj więcej.
+  - [ ] Ustal w panelu przewoźnika (Allegro „Wysyłam z Allegro” / InPost Manager Paczek / Base Courier), który numer jest w zamówieniu w Kompletorze.
+  - [ ] Drugą przesyłkę anuluj u przewoźnika (przed przekazaniem kurierowi), zapisz numer i koszt.
+  - [ ] Wstrzymaj automatyczny druk i „nadanie po pakowaniu”, przywróć poprzednie przypisanie w „Co na jakiej drukarce”. Dalej tylko ręcznie.
+- [ ] **Etykieta na złej drukarce / zły numer na etykiecie**: wstrzymaj automatyczny druk, przywróć przypisanie, porównaj skan z numerem w zamówieniu przed naklejeniem.
+
+### Nadanie odrzucone przez przewoźnika
+- [ ] Przeczytaj komunikat (brak punktu, kod kuriera, wymiary, termin podjazdu). Popraw dane i dopiero wtedy jedno ponowienie.
+- [ ] Wynik niejednoznaczny (timeout): **najpierw sprawdź u przewoźnika**, czy przesyłka powstała. Nie powtarzaj nadania w ciemno.
+
+## 9. Znane luki na dzień odbioru
+
+- **Woo DPD nie testujemy**. Sklep nie oferuje tej metody. Brak reguły w presecie i obsługi guzików kartonów dla Woo DPD przez Base Courier to znana luka odłożona do czasu wprowadzenia metody.
+- **Woo „Kurier”**. Preset rozpoznaje też „Kurier” i „Kurier za pobraniem” jako InPost. Sprawdź nazwy przed dodaniem innego przewoźnika.
+
+## 10. Odbiór
+
+- [ ] Sekcje 1–7 przeszły; wyjątki wpisane do protokołu z numerami zamówień.
+- [ ] Status „przyjęte przez Windows” nie jest dowodem wydruku — fizyczne wyjście etykiety potwierdził operator.
+- [ ] Decyzja: automatyczny druk po nadaniu włączony ☐ / tylko ręcznie ☐. Podpis operatora: ________
