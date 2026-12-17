@@ -145,7 +145,7 @@ describe('ACME: lustro wFirmy bez zmian', () => {
 
   it('„Do wysyłki” z rezerwacją ACTIVE odmawia jak dotąd, „Wyślij bez faktury” daje MANUAL i alert', async () => {
     expect(await zrodloStanu(db)).toBe('WFIRMA')
-    expect((await ustawieniaDokumentowFirmy(db)).program).toBe('wfirma')
+    expect((await ustawieniaDokumentowFirmy(db)).program).toBe('brak')
     const tea = await product(db, 'HERB-ACME', 5)
     const id = await doSpakowania([{ productId: tea, qty: 2 }])
     const err = await readyForDispatch(db, id, { now: T0 }).catch((e: unknown) => e)
@@ -269,7 +269,8 @@ describe('poprawki przeglądu', () => {
     expect((await stockOf(db, tea)).physical).toBe(4)
   })
 
-  it('stare lustro zachowuje program wFirmy i pozwala tylko odejść od tego programu', async () => {
+  it('stare lustro zachowuje jawny program wFirmy i pozwala tylko odejść od tego programu', async () => {
+    await ustawFaktury({ program: 'wfirma' })
     const lista = programyDoWyboru(defaultRegistry().list())
     const f = (program: string) => {
       const x = new FormData()

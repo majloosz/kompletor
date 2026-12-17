@@ -32,17 +32,16 @@ Prawo i API KSeF zmieniają się często: przed uruchomieniem wysyłki sprawdź 
 
 ## 2. wFirma albo KSeF bezpośrednio
 
-Wybór w ustawieniach firmy: `Organization.settings.faktury.program`.
+Program określa pole `Organization.settings.faktury.program`. Bez poprawnej wartości obowiązuje `brak`.
 
-| | `wfirma` (domyślnie, także gdy pola nie ma) | `ksef` |
+| | `wfirma` | `ksef` |
 |---|---|---|
 | Kto nadaje numer faktury | wFirma | Kompletor (seria firmy, punkt 5) |
 | Kto wysyła do KSeF | wFirma | Kompletor: **w przyszłym etapie** |
 | Co robi Kompletor | składa treść faktury dla wFirmy | składa fakturę FA(3), sprawdza ją i odkłada (to zadanie) |
 | Szkic KSeF w Kompletorze | nie ma: jawne „nie dotyczy” | tak, blok w ekranie zamówienia |
 
-**Firma z wFirmą zostaje przy wFirmie** i to się nie zmienia: nie dostaje szkiców KSeF (sprawdza to test na
-ustawieniach z `tests/preset-testowy.ts`).
+Przy jawnym `wfirma` Kompletor nie tworzy szkiców KSeF.
 
 Pozycje faktury są w obu programach te same: ta sama funkcja (`zlozFakture`) rozbija zestawy, dolicza wysyłkę jako
 różnicę do kwoty zamówienia, traktuje e-booki (DIGITAL) jak usługę i pilnuje, żeby suma faktury była równa kwocie

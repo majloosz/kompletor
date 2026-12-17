@@ -537,6 +537,8 @@ describe('strażnik kodu: klient systemowy tylko w kodzie systemowym', () => {
     'scripts/import-katalogu.ts',
     'scripts/uzupelnij-walute.ts', // tylko wybór firmy (--firma / --wszystkie-firmy); uzupełnienie klientem firmy
     'scripts/uzupelnij-opcje-pozycji.ts', // tylko wybór firmy (--firma / --wszystkie-firmy); uzupełnienie klientem firmy
+    'scripts/program-faktur-diagnostyka.ts', // tylko wybór firmy (--firma / --wszystkie-firmy); odczyt klientem firmy tylko do odczytu
+    'scripts/program-faktur-migracja.ts', // tylko wybór firmy (--firma / --wszystkie-firmy); zapis klientem firmy
     'scripts/przelicz-zamowienia.ts', // tylko wybór firmy (--firma); przeliczenie klientem firmy, jak import-katalogu.ts
     'scripts/przeprowadzka.ts', // wybór firmy po slugu (jak import katalogu); zapis klientem firmy
     'scripts/cien.ts',

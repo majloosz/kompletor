@@ -13,7 +13,6 @@ import { organizationIdOf } from '../db'
 import { addDays, fromWarsaw, toWarsaw } from '../rdzen/kalendarz'
 import { STATUS_WYSTAWIONA_POZA_KSEF, STATUSY_KSEF_WYSYLKA } from '../rdzen/dokument-sprzedazy'
 import { kontrahentDoWystawienia } from '../odbiorca/przejscia'
-import { zrodloStanu } from '../rdzen/zrodlo-stanu'
 import { blokadaFakturyWaluta, obcaWaluta, powodFakturyRecznej, WALUTA_DOMYSLNA, walutyZamowien } from '../rdzen/waluta'
 import { parseKonfiguracjaFaktur } from '../dokumenty/konfiguracja'
 import { kosztWysylkiZamowienia, kwotaPaczkiDodatkowej, type PozycjaZamowienia, pozycjeZamowienia, rabatLiczonyNaDokumencie, type WejsciePozycji, WYBOR_BRAKOW_POZA_DOKUMENTEM } from '../dokumenty/pozycje'
@@ -72,7 +71,7 @@ export const STATUS_KSEF_LABEL: Record<StatusKsef, string> = {
 /** Nabywca w szkicu: stała zastępcza, prawdziwy dochodzi dopiero przy wysyłce. */
 export const NABYWCA_ZASTEPCZY = 'Nabywca (uzupełniany przy wysyłce)'
 
-/** firma z jawnym programem „brak”. */
+/** firma bez programu do faktur. */
 export const NIE_DOTYCZY_BRAK = 'Firma nie ma programu do faktur: Kompletor nie składa faktur (Ustawienia → Dokumenty i faktury → Dokumenty sprzedaży).'
 
 export const NIE_DOTYCZY_WFIRMA = 'Firma wystawia faktury w wFirmie: do KSeF wysyła je wFirma, Kompletor nie składa szkicu KSeF.'
@@ -289,7 +288,7 @@ async function przygotuj(db: Db, settings: Prisma.JsonValue, o: OrderRow, sl: Aw
 export async function prepareKsefForOrder(db: Db, orderId: string, opts: OpcjeKsef = {}): Promise<WynikKsef> {
   organizationIdOf(db)
   const org = await db.organization.findFirst({ select: { settings: true } })
-  const program = programFaktur(org?.settings, { maWfirme: (await zrodloStanu(db)) === 'WFIRMA' })
+  const program = programFaktur(org?.settings)
   if (program !== 'ksef') return { wynik: 'nie_dotyczy', powod: program === 'brak' ? NIE_DOTYCZY_BRAK : NIE_DOTYCZY_WFIRMA }
   const o = await db.order.findUnique({ where: { id: orderId }, include: { lines: true } })
   if (!o) throw new BladKsef('Nie ma takiego zamówienia.')

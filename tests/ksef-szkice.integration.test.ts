@@ -10,7 +10,6 @@ import { zbudujFa3 } from '@/lib/ksef/fa3/builder'
 import { przydzielNumer, type SeriaNumeracji } from '@/lib/ksef/numeracja'
 import { idSzkicu, NABYWCA_ZASTEPCZY, NIE_DOTYCZY_WFIRMA, podgladKsef, prepareKsefDay, prepareKsefForOrder } from '@/lib/ksef/szkice'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
-import { ACME_PRESET } from '@/tests/preset-testowy'
 import { renderKsefPodglad } from '@/scripts/ksef'
 import { ORG_A, ORG_B, testDb, testSystemDb, truncateAll } from './db'
 import { bundle, order, product, seedBase } from './rdzen-fixtures'
@@ -53,8 +52,8 @@ beforeEach(async () => {
 })
 
 describe('prepareKsefForOrder', () => {
-  it('firma z wFirmą (ustawienia ACME z tests/preset-testowy.ts): jawne „nie dotyczy”, bez szkicu', async () => {
-    await sys.organization.update({ where: { id: ORG_A }, data: { settings: ACME_PRESET.settings as never } })
+  it('firma z jawnym programem wFirma: jawne „nie dotyczy”, bez szkicu', async () => {
+    await sys.organization.update({ where: { id: ORG_A }, data: { settings: { faktury: { program: 'wfirma' } } } })
     const id = await zamowienie(db)
     expect(await prepareKsefForOrder(db, id, opts())).toEqual({ wynik: 'nie_dotyczy', powod: NIE_DOTYCZY_WFIRMA })
     expect(await db.ksefInvoiceDraft.count()).toBe(0)

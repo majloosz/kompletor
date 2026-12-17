@@ -1,19 +1,19 @@
-// wybór programu do faktur i ustawienia KSeF firmy. ACME (tests/preset-testowy.ts) zostaje przy wFirmie.
+// wybór programu do faktur i ustawienia KSeF firmy.
 import { describe, expect, it } from 'vitest'
 import { ACME_PRESET } from '../../tests/preset-testowy'
 import { parseKonfiguracjaKsef, programFaktur } from './konfiguracja'
 
 describe('programFaktur', () => {
-  it('wFirma domyślnie: bez pola, bez faktur, inna wartość; ksef tylko jawnie', () => {
-    expect(programFaktur(null)).toBe('wfirma')
-    expect(programFaktur({})).toBe('wfirma')
-    expect(programFaktur({ faktury: {} })).toBe('wfirma')
-    expect(programFaktur({ faktury: { program: 'KSEF' } })).toBe('wfirma')
+  it('domyślnie brak programu, KSeF tylko jawnie', () => {
+    expect(programFaktur(null)).toBe('brak')
+    expect(programFaktur({})).toBe('brak')
+    expect(programFaktur({ faktury: {} })).toBe('brak')
+    expect(programFaktur({ faktury: { program: 'KSEF' } })).toBe('brak')
     expect(programFaktur({ faktury: { program: 'ksef' } })).toBe('ksef')
   })
 
-  it('ACME z tests/preset-testowy.ts: wFirma (KSeF obsługuje wFirma)', () => {
-    expect(programFaktur(ACME_PRESET.settings as never)).toBe('wfirma')
+  it('same kody VAT w ustawieniach ACME nie włączają wFirmy', () => {
+    expect(programFaktur(ACME_PRESET.settings as never)).toBe('brak')
   })
 })
 

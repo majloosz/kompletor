@@ -296,7 +296,7 @@ export async function daneIntegracji(db: PrismaClient, registry: AdapterRegistry
     czytajUstawieniaPayu(db),
   ])
   const settings = org?.settings ?? null
-  const program = programFaktur(settings, { maWfirme })
+  const program = programFaktur(settings)
   const aktywne = klucze.filter((k) => !k.revokedAt)
   const agenci = aktywne.filter((k) => k.scopes.some((s) => (MCP_SCOPES as readonly string[]).includes(s)))
   const ostatnie = agenci.map((k) => k.lastUsedAt).filter((t): t is Date => !!t).sort((a, b) => b.getTime() - a.getTime())[0] ?? null

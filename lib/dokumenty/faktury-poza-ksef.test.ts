@@ -53,7 +53,7 @@ describe('moment wystawienia „po opłaceniu”', () => {
     expect(parseUstawieniaDokumentow({ faktury: { program: 'ksef', wystawiajPrzy: 'OPLACONE' } }).wystawiajPrzy).toBe('OPLACONE')
     expect(parseUstawieniaDokumentow({ faktury: { program: 'wfirma', wystawiajPrzy: 'OPLACONE' } }).wystawiajPrzy).toBe('SPAKOWANE')
     expect(parseUstawieniaDokumentow({ faktury: { program: 'brak', wystawiajPrzy: 'OPLACONE' } }).wystawiajPrzy).toBe('SPAKOWANE')
-    // firma bez jawnego programu (dawne ustawienia) = wFirma
+    // firma bez jawnego programu działa z „brak”
     expect(parseUstawieniaDokumentow({ faktury: { wystawiajPrzy: 'OPLACONE' } }).wystawiajPrzy).toBe('SPAKOWANE')
     expect(parseUstawieniaDokumentow({ faktury: { program: 'ksef', wystawiajPrzy: 'NIEZNANY' } }).wystawiajPrzy).toBe('SPAKOWANE')
   })

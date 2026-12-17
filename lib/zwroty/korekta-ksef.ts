@@ -13,7 +13,6 @@ import type { NabywcaFa3, ProblemFa3, WejscieFa3, WierszFa3 } from '../ksef/fa3/
 import { parseKonfiguracjaKsef, programFaktur } from '../ksef/konfiguracja'
 import { idSzkicu, NABYWCA_ZASTEPCZY, nabywcaB2C, problemNabywcyB2C } from '../ksef/szkice'
 import { toWarsaw } from '../rdzen/kalendarz'
-import { zrodloStanu } from '../rdzen/zrodlo-stanu'
 import { wartoscCzesciGr } from '../rdzen/zamiana'
 import { przelicznikiZZamowienia } from './przelicznik-zamowienia'
 import { RODZAJ_ZWROTU } from './statusy'
@@ -84,7 +83,7 @@ export async function szkicKorektyKsef(db: PrismaClient, returnId: string, opts:
   const organizationId = organizationIdOf(db)
   const now = opts.now ?? new Date()
   const org = await db.organization.findFirst({ select: { settings: true } })
-  if (programFaktur(org?.settings, { maWfirme: (await zrodloStanu(db)) === 'WFIRMA' }) !== 'ksef') return { ok: false, powod: 'Firma nie ma ustawionego programu „Faktury Kompletora + KSeF”.', problemy: [] }
+  if (programFaktur(org?.settings) !== 'ksef') return { ok: false, powod: 'Firma nie ma ustawionego programu „Faktury Kompletora + KSeF”.', problemy: [] }
   const r = await db.return.findUnique({ where: { id: returnId }, select: { id: true, kind: true, status: true, orderId: true, lines: { select: { orderLineId: true, productId: true, qty: true } } } })
   if (!r) return { ok: false, powod: 'Nie ma takiego zwrotu.', problemy: [] }
   if (r.status === 'ODRZUCONY') return { ok: false, powod: 'Zwrot odrzucony: korekta nie jest potrzebna.', problemy: [] }
