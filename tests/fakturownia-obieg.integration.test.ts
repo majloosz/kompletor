@@ -30,7 +30,7 @@ beforeEach(async () => {
   await skonfigurujObiegFakturowni(db, env, now)
 })
 
-async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, wariant?: 'cod' | 'eur' | 'sku' | 'tylkoSku') {
+async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, wariant?: 'cod' | 'eur' | 'sku' | 'tylkoSku' | 'hu') {
   if (allegro) {
     await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: {
       adapterKey: 'allegro.zapis.v1', statusMode: 'PRACA', config: { apiUrl: API, authUrl: AUTH, userAgent: UA, zapisWlaczony: true },
@@ -58,14 +58,14 @@ async function przygotuj(faktura = false, allegro = false, kosztWysylki = 0, war
   const totalGross = linie.reduce((suma, l) => suma + 10 * l.qty, kosztWysylki)
   const orderId = (await ingestOrder(db, order(linie, {
     channel: allegro ? 'ALLEGRO' : 'WOO_SD', totalGross, shippingCostGross: kosztWysylki, wantInvoiceNip: faktura,
-    currency: wariant === 'eur' ? 'EUR' : 'PLN',
+    currency: wariant === 'hu' ? 'HUF' : wariant === 'eur' ? 'EUR' : 'PLN',
     ...(wariant === 'cod' ? { paymentState: 'COD' as const, paymentMethod: 'za pobraniem' }
       : { paidAt: new Date('2026-10-13T23:15:00Z'), paidAmount: totalGross }),
   }), { now })).orderId!
   await db.orderLine.updateMany({ where: { orderId, productId: p }, data: { channelName: 'Bombka Woo', vatRate: wariant === 'eur' ? '19' : undefined } })
   await zapiszRekordKlienta(db, orderId, { ...PUSTY_REKORD,
-    dostawa: { imieNazwisko: 'Jan Testowy', firma: null, ulica: 'Testowa 1', numerDomu: null, numerLokalu: null, kodPocztowy: '00-001', miasto: 'Testowo', kraj: wariant === 'eur' ? 'DE' : 'PL' },
-    faktura: faktura ? { nazwa: 'Firma Testowa', nip: '5260001246', ulica: 'Testowa 1', kodPocztowy: '00-001', miasto: 'Testowo', kraj: 'PL' } : null,
+    dostawa: { imieNazwisko: 'Jan Testowy', firma: null, ulica: 'Testowa 1', numerDomu: null, numerLokalu: null, kodPocztowy: '00-001', miasto: 'Testowo', kraj: wariant === 'hu' ? 'HU' : wariant === 'eur' ? 'DE' : 'PL' },
+    faktura: faktura ? { nazwa: 'Firma Testowa', nip: wariant === 'hu' ? '12345678-2-42' : '5260001246', ulica: 'Testowa 1', kodPocztowy: '00-001', miasto: 'Testowo', kraj: wariant === 'hu' ? 'HU' : 'PL' } : null,
     email: 'klient@example.test',
   }, { source: 'KANAL', fetchedAt: now, env })
   expect(await wykonaj()).toMatchObject({ rezerwacje: { UTWORZONA: 1 }, bledy: [] })
@@ -219,6 +219,26 @@ describe('Woo, od etykiety do dokumentu i rozchodu', () => {
 })
 
 describe('Allegro, od etykiety do potwierdzenia dokumentu', () => {
+  it('WDT na Węgry zachowuje 0% na towarze i dostawie oraz po KSeF przekazuje PDF tylko raz', async () => {
+    const { api, wykonaj, status, orderId } = await przygotuj(true, true, 10, 'hu')
+    const pierwszy = await wykonaj()
+    expect(api.faktury, JSON.stringify(pierwszy)).toMatchObject([{
+      kind: 'wdt', currency: 'HUF', buyer_tax_no: 'HU12345678', buyer_tax_no_kind: 'nip_ue',
+      seller_tax_no: 'PL5260001246', seller_tax_no_kind: 'nip_ue', seller_name: 'Sprzedawca testowy',
+      should_update_department: '0', gov_save_and_send: true, positions: [{ tax: '0' }, { tax: '0' }],
+    }])
+    expect(api.wysylki).toBe(0)
+    const d = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    expect(d.saleSnapshot).toMatchObject({ fakturownia: { kind: 'wdt' } })
+    expect(JSON.stringify(d.saleSnapshot)).not.toMatch(/seller_|buyer_|HU12345678|PL5260001246/)
+    api.ksef = true
+    api.weryfikacjaPdf = 'ACCEPTED'
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    expect(api.faktury).toHaveLength(1)
+    expect(api.dokumentyAllegro).toHaveLength(1)
+    expect(api.wysylki).toBe(1)
+  })
   it.each([undefined, 'tylkoSku'] as const)('wstrzymuje wydanie do akceptacji PDF i nie wysyła go drugi raz (%s)', async (wariant) => {
     const { api, wykonaj, status, orderId } = await przygotuj(true, true, 0, wariant)
     api.ksef = true

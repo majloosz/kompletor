@@ -50,7 +50,7 @@ export function sprawdzSprzedaz(doc: Dok, id: number, oid: string, migawka: Dok)
   const bezStanu = maByc?.towary.size === 0
   const numer = typeof doc['number'] === 'string' ? doc['number'].trim() : ''
   if (identyfikatorFakturowni(doc['id']) !== id || doc['oid'] !== oid || !numer ||
-      (rodzaj !== 'vat' && rodzaj !== 'receipt') || doc['kind'] !== rodzaj ||
+      (rodzaj !== 'vat' && rodzaj !== 'wdt' && rodzaj !== 'receipt') || doc['kind'] !== rodzaj ||
       typeof migawka['currency'] !== 'string' || !/^[A-Z]{3}$/.test(migawka['currency']) ||
       (migawka['department_id'] !== undefined && identyfikatorFakturowni(doc['department_id']) !== migawka['department_id']) ||
       (migawka['client_id'] !== undefined && identyfikatorFakturowni(doc['client_id']) !== migawka['client_id']) || doc['currency'] !== migawka['currency'] || !magazyn || identyfikatorFakturowni(doc['warehouse_id']) !== magazyn ||

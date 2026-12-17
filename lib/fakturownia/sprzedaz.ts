@@ -15,7 +15,7 @@ import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
 import { czyZamowienieWObieguZk, mapujPozycjeZk, obiegZkWlaczony, pelnePozycjeZk } from './obieg-zk'
 import { BLAD_KSEF, stanKsefFakturowni } from './oczekiwanie-ksef'
 import { ilosciZAkcji, pasujeDoRezerwacji, rezerwacjaPowiazana, type PozycjeRezerwacji } from './rezerwacje'
-import { bezNabywcy, daneSprzedazy, nabywcaFaktury } from './sprzedaz-dane'
+import { bezNabywcy, daneSprzedazy, daneSprzedawcyWdt, nabywcaFaktury } from './sprzedaz-dane'
 import { FAKTUROWNIA_KEY, identyfikatorFakturowni as id, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
 import { odczytajAkcjeWydania, teSamePozycje } from './uzgodnienie-wz'
 
@@ -87,6 +87,7 @@ export async function sprzedaj(db: PrismaClient, api: KlientFakturowni, orderId:
       if (!ilosci || !teSamePozycje(pozycje, ilosci)) throw new BladTresci('Zmienione ilości rezerwacji w Fakturowni')
     }
     if (t.rodzaj === 'vat' || d.releaseStartedAt) await runTx(db, aktualne)
+    const sprzedawca = await daneSprzedawcyWdt(api, t.body.invoice)
     t.body.invoice = await nabywcaFaktury(api, t.body.invoice, t.email)
     invoice = { ...bezNabywcy(t.body.invoice), ...(t.wysylkaProduktId ? { wysylkaProduktId: t.wysylkaProduktId } : {}) }
     const pelne = await pelnePozycjeZk(db, orderId)
@@ -115,6 +116,7 @@ export async function sprzedaj(db: PrismaClient, api: KlientFakturowni, orderId:
       await tx.fakturowniaRezerwacja.update({ where: { ...where, stan: 'ZWALNIANIE' }, data: { stan: 'ZWOLNIONA' } })
       await tx.fakturowniaDokument.update({ where: { ...warunek, saleStartedAt: null }, data: { saleStartedAt: now } })
     })
+    Object.assign(t.body.invoice, sprzedawca)
     const wynik = await api.json<Dok>('POST', '/invoices.json', { json: t.body })
     saleId = id(wynik?.id)
   }

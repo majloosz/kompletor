@@ -32,6 +32,7 @@ export interface WejscieDokumentu {
   chceFakture: boolean
   /** Numer VAT UE nabywcy potwierdzony w VIES. */
   vatUe: boolean
+  krajDostawy?: string | null
   magazynId: number
   /** Kod towaru → id towaru Fakturowni (jednoznaczne kody). */
   towary: ReadonlyMap<string, number>
@@ -69,6 +70,8 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
   const rodzaj: 'vat' | 'receipt' = w.chceFakture || w.vatUe || waluta !== 'PLN' ? 'vat' : 'receipt'
   const kraj = (w.kontrahent.country ?? 'PL').toUpperCase()
   const nip = (w.kontrahent.nip ?? '').replace(/[\s-]/g, '').toUpperCase()
+  const numerHu = w.vatUe && kraj === 'HU' ? numerVies(nip, kraj)?.numer : undefined
+  const vatHu = !!numerHu && /^\d{8}$/.test(numerHu)
   const doKsef = rodzaj === 'vat' && (polskiNip(nip, kraj) || w.vatUe)
   if (rodzaj === 'vat' && !w.kontrahent.name.trim()) throw new BladTresci('Faktura bez nazwy nabywcy')
 
@@ -97,8 +100,9 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
   const zaplacono = w.zaplaconoGr
   if (!Number.isSafeInteger(zaplacono) || zaplacono < 0 || zaplacono > bruttoGr || (w.platnosc === 'cod' && zaplacono)) throw new BladTresci('Kwota wpłat nie odpowiada zamówieniu')
   if (zaplacono && !/^\d{4}-\d{2}-\d{2}$/.test(w.dataWplaty ?? '')) throw new BladTresci('Brak potwierdzonej daty wpłaty')
+  const wdt = vatHu && w.krajDostawy?.toUpperCase() === 'HU' && towarZMagazynu
   const invoice: Record<string, unknown> = {
-    kind: rodzaj,
+    kind: wdt ? 'wdt' : rodzaj,
     oid: w.oid,
     oid_unique: 'yes',
     currency: waluta,
@@ -114,7 +118,8 @@ export function zlozDokumentFakturowni(w: WejscieDokumentu): TrescDokumentu {
     ...(zaplacono ? { paid_date: w.dataWplaty } : {}),
     buyer_name: w.kontrahent.name,
     buyer_company: doKsef || !!nip,
-    buyer_tax_no: nip,
+    buyer_tax_no: vatHu ? `HU${numerHu}` : nip,
+    ...(vatHu ? { buyer_tax_no_kind: 'nip_ue' } : {}),
     buyer_street: w.kontrahent.street,
     buyer_post_code: w.kontrahent.zip,
     buyer_city: w.kontrahent.city,

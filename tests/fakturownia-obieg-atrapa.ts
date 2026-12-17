@@ -35,6 +35,10 @@ export class AtrapaSprzedazy extends AtrapaFakturowni {
       }
       throw new Error('Nieoczekiwany zasób Allegro')
     }
+    if (url === 'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/HU/vat/12345678') return Response.json({ userError: 'VALID' })
+    if (pathname === '/departments/7.json') return Response.json({
+      id: 7, name: 'Sprzedawca testowy', country: 'PL', tax_no: '5260001246', street: 'Testowa 2', city: 'Testowo', post_code: '00-002',
+    })
     if (this.brakPdf && pathname.endsWith('.pdf')) return new Response(null, { status: 503 })
     if (pathname === '/products/101.json') return Response.json(this.towary[0])
     if (pathname === '/clients.json') return Response.json([])

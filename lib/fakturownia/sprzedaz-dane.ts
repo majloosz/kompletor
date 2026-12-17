@@ -17,7 +17,7 @@ const norm = (v: unknown) => tekst(v).toLowerCase().replace(/\s+/g, ' ')
 const firma = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true' || v === 'yes'
 
 export async function nabywcaFaktury(api: KlientFakturowni, invoice: Dok, email: string): Promise<Dok> {
-  if (invoice.kind !== 'vat') return invoice
+  if (invoice.kind !== 'vat' && invoice.kind !== 'wdt') return invoice
   const nip = (v: unknown) => {
     const n = tekst(v).replace(/[\s-]/g, '').toUpperCase()
     return invoice.buyer_country === 'PL' ? n.replace(/^PL(?=\d{10}$)/, '') : n
@@ -38,7 +38,29 @@ export async function nabywcaFaktury(api: KlientFakturowni, invoice: Dok, email:
     const client = Object.fromEntries(pola.map(k => [k, invoice['buyer_' + k]]))
     await api.zadanie('PUT', `/clients/${id}.json`, { json: { client: { ...client, company: invoice.buyer_company } } })
   }
-  return { ...bezNabywcy(invoice), client_id: id }
+  return { ...bezNabywcy(invoice), client_id: id,
+    ...(invoice.buyer_tax_no_kind === 'nip_ue' ? { buyer_tax_no: invoice.buyer_tax_no, buyer_tax_no_kind: 'nip_ue' } : {}),
+  }
+}
+
+export async function daneSprzedawcyWdt(api: KlientFakturowni, invoice: Dok): Promise<Dok> {
+  if (invoice.kind !== 'wdt') return {}
+  const id = identyfikatorFakturowni(invoice.department_id)
+  if (!id) throw new BladTresci('Brak działu dla faktury WDT')
+  const dzial = await api.odczyt(`/departments/${id}.json`)
+  const nip = tekst(dzial?.tax_no).replace(/[\s-]/g, '').toUpperCase().replace(/^PL/, '')
+  const pola = ['name', 'street', 'city', 'post_code', 'country']
+  if (!dzial || identyfikatorFakturowni(dzial.id) !== id || dzial.country !== 'PL' || !/^\d{10}$/.test(nip) || pola.some(k => !tekst(dzial[k]))) {
+    throw new BladTresci('Nie potwierdzono działu sprzedawcy dla faktury WDT')
+  }
+  return {
+    ...Object.fromEntries(pola.map(k => ['seller_' + k, dzial[k]])),
+    seller_tax_no: 'PL' + nip,
+    seller_tax_no_kind: 'nip_ue',
+    seller_email: dzial.email ?? null,
+    seller_bank_account: dzial.bank_account ?? null,
+    should_update_department: '0',
+  }
 }
 
 export const bezNabywcy = (invoice: Dok) => Object.fromEntries(Object.entries(invoice).filter(([k]) => !k.startsWith('buyer_')))
@@ -145,7 +167,7 @@ export async function daneSprzedazy(db: PrismaClient, api: KlientFakturowni, ord
   const zaplaconoGr = d.o.paymentState === 'PARTIAL' ? Math.round(Number(flagi.wplataKanalu) * 100)
     : d.zaplaconoGr === 'CALOSC' ? p.bruttoGr : d.zaplaconoGr
   const dataWplaty = dataWplatyDokumentu(flagi.platnoscKanalu, d.o.payments, zaplaconoGr, d.waluta)
-  const t = zlozDokumentFakturowni({ oid, orderId, linie: p.linie, kontrahent, chceFakture: d.chceFakture, vatUe, magazynId: u.magazynId,
+  const t = zlozDokumentFakturowni({ oid, orderId, linie: p.linie, kontrahent, chceFakture: d.chceFakture, vatUe, krajDostawy: odbiorca?.dostawa?.kraj, magazynId: u.magazynId,
     towary, wysylka, platnosc, zaplaconoGr, dataWplaty, data: dzienWystawienia(now), waluta: d.waluta })
   t.body.invoice.payment_type = metodaFakturowni(d.o.paymentMethod, platnosc === 'cod')
   if (u.dzialId) t.body.invoice.department_id = u.dzialId
