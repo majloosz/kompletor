@@ -1,6 +1,5 @@
-// Migracja jawnego programu do faktur: firmom bez `settings.faktury.program` zapisuje program wg reguły
-// (lib/dokumenty/program-faktur-reguly.ts), ale tylko gdy to ten sam program, z którym firma działa dziś. Firmy „do
-// decyzji” zostają bez zmian (właściciel wybiera program w panelu). Opis: docs/program-faktur-migracja.md.
+// Migracja jawnego programu do faktur: firmom bez `settings.faktury.program` zapisuje „brak”,
+// o ile nie ma śladów Fakturowni. Firmy „do decyzji” zostają bez zmian (właściciel wybiera program w panelu). Opis: docs/program-faktur-migracja.md.
 //
 //   npm run program-faktur:migracja -- [--firma <slug> | --wszystkie-firmy] [--zapisz]
 //   w obrazie:  kompletor program-faktur-migracja --wszystkie-firmy [--zapisz]
@@ -18,8 +17,8 @@ import { opisOceny } from '../lib/dokumenty/program-faktur-reguly'
 
 const POMOC = `kompletor program-faktur-migracja (pomoc: -h, --help)
 
-Migracja jawnego programu do faktur: firmom bez settings.faktury.program zapisuje program wg reguły, ale tylko gdy to
-ten sam program, z którym firma działa dziś. Firmy „do decyzji” zostają bez zmian. Opis: docs/program-faktur-migracja.md.
+Migracja jawnego programu do faktur: firmom bez settings.faktury.program zapisuje „brak”,
+o ile nie ma śladów Fakturowni. Firmy „do decyzji” zostają bez zmian. Opis: docs/program-faktur-migracja.md.
 
   npm run program-faktur:migracja -- [--firma <slug> | --wszystkie-firmy] [--zapisz]
   w obrazie:  kompletor program-faktur-migracja --wszystkie-firmy [--zapisz]
@@ -64,7 +63,7 @@ async function main(): Promise<number> {
       else if (o.stan === 'decyzja') licz.decyzja++
       else if (!zapisz) licz.doZapisu++
       else {
-        const w = await zapiszJawnyProgram(db, org.id, o.propozycja!, { envWfirmy })
+        const w = await zapiszJawnyProgram(db, org.id, o.propozycja, { envWfirmy })
         if (w.kod === 'zapisano') {
           licz.zapisano++
           console.log(`  zapisano „${w.program}” (wpis w historii ustawień)`)

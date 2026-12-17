@@ -34,7 +34,6 @@ import { STATUS_WYSTAWIONA_POZA_KSEF } from '../rdzen/dokument-sprzedazy'
 import { toWarsaw } from '../rdzen/kalendarz'
 import { advisoryLock, runTx } from '../rdzen/stan'
 import { blokadaFakturyWaluta, obcaWaluta, walutyZamowien, zamowieniaZatrzymaneWaluta } from '../rdzen/waluta'
-import { zrodloStanu } from '../rdzen/zrodlo-stanu'
 import { resolveSecrets, type SecretSource } from '../sekrety'
 import type { FetchLike } from '../zrodla/http'
 import { szkicKorektyKsef } from '../zwroty/korekta-ksef'
@@ -187,7 +186,7 @@ const tekstBledu = (e: unknown) => (e instanceof Error ? e.message : String(e)).
 async function bramkaDla(db: Db, orderId: string, env: Env, opcje: { pozaKsef?: boolean } = {}): Promise<WynikBramki> {
   const org = await db.organization.findFirst({ select: { settings: true } })
   const settings = org?.settings ?? null
-  const program = programFaktur(settings, { maWfirme: (await zrodloStanu(db)) === 'WFIRMA' })
+  const program = programFaktur(settings)
   const u = parseUstawieniaDokumentow(settings)
   const cfg = parseKonfiguracjaKsef(settings)
   const o = await db.order.findUnique({ where: { id: orderId }, select: { channel: true, channelAccountId: true } })
@@ -793,7 +792,7 @@ export async function przebiegKsef(db: Db, deps: ZaleznosciWysylki & { limit?: n
   const org = await db.organization.findFirst({ select: { settings: true } })
   const settings = org?.settings ?? null
   const u = parseUstawieniaDokumentow(settings)
-  if (programFaktur(settings, { maWfirme: (await zrodloStanu(db)) === 'WFIRMA' }) !== 'ksef' || !u.fakturyWlaczone) return s
+  if (programFaktur(settings) !== 'ksef' || !u.fakturyWlaczone) return s
   const polaczenie = deps.transport || deps.polaczenie ? deps.polaczenie : wspolnePolaczenie(db, deps)
   const d: ZaleznosciWysylki = { ...deps, polaczenie, czekajNaWynikMs: deps.czekajNaWynikMs ?? CZEKAJ_W_PRZEBIEGU_MS, actorId: deps.actorId ?? 'system:worker' }
   const zapas = deps.zapasMs ?? ZAPAS_PRZEBIEGU_MS

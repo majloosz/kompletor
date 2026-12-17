@@ -26,20 +26,20 @@ describe('ocenProgramFirmy: firma bez jawnego programu', () => {
     expect(ocenProgramFirmy(firma({ settings: null }))).toMatchObject({ stan: 'zapis', propozycja: 'brak' })
   })
 
-  it('magazyn = lustro wFirmy: zapis „wfirma” (dziś działa wFirma, inny program niedozwolony)', () => {
+  it('magazyn = lustro wFirmy: zapis „brak”', () => {
     const o = ocenProgramFirmy(firma({ zrodloStanu: 'WFIRMA' }))
-    expect(o).toMatchObject({ stan: 'zapis', dzis: 'wfirma', propozycja: 'wfirma', sladyWfirmy: ['magazyn: lustro wFirmy'] })
+    expect(o).toMatchObject({ stan: 'zapis', dzis: 'brak', propozycja: 'brak', sladyWfirmy: ['magazyn: lustro wFirmy'] })
   })
 
-  it('magazyn wFirmy i ślady Fakturowni: nadal „wfirma” do zapisu, z ostrzeżeniem w powodzie', () => {
+  it('magazyn wFirmy i ślady Fakturowni: do decyzji w panelu', () => {
     const o = ocenProgramFirmy(firma({ zrodloStanu: 'WFIRMA', sekrety: ['FAKTUROWNIA_TOKEN'] }))
-    expect(o).toMatchObject({ stan: 'zapis', propozycja: 'wfirma' })
+    expect(o).toMatchObject({ stan: 'decyzja', propozycja: FAKTUROWNIA_KEY })
     expect(o.stan !== 'jawny' && o.powod).toContain('Fakturowni')
   })
 
-  it('ślady wFirmy bez magazynu wFirmy: propozycja „wfirma”, ale do decyzji (zmieniłaby dzisiejsze „brak”)', () => {
+  it('ślady wFirmy bez magazynu wFirmy: zapis „brak”', () => {
     const o = ocenProgramFirmy(firma({ sekrety: ['WFIRMA_ACCESS_KEY', 'WFIRMA_SECRET_KEY'], settings: { faktury: { seriaId: '123', kodyVat: { '23': 222 } } } }))
-    expect(o).toMatchObject({ stan: 'decyzja', dzis: 'brak', propozycja: 'wfirma' })
+    expect(o).toMatchObject({ stan: 'zapis', dzis: 'brak', propozycja: 'brak' })
     expect(o.stan !== 'jawny' && o.sladyWfirmy).toEqual(['sekrety: WFIRMA_ACCESS_KEY, WFIRMA_SECRET_KEY', 'ustawienia: faktury.seriaId', 'ustawienia: faktury.kodyVat'])
   })
 
@@ -52,13 +52,13 @@ describe('ocenProgramFirmy: firma bez jawnego programu', () => {
     expect(ocenProgramFirmy(firma({ dokumentyFakturowni: 3 }))).toMatchObject({ stan: 'decyzja', propozycja: FAKTUROWNIA_KEY })
   })
 
-  it('ślady obu programów bez magazynu wFirmy: do decyzji, bez propozycji', () => {
+  it('ślady obu programów bez magazynu wFirmy: Fakturownia do decyzji', () => {
     const o = ocenProgramFirmy(firma({ towaryWfirmy: 10, sekrety: ['FAKTUROWNIA_TOKEN'] }))
-    expect(o).toMatchObject({ stan: 'decyzja', propozycja: null })
+    expect(o).toMatchObject({ stan: 'decyzja', propozycja: FAKTUROWNIA_KEY })
   })
 
   it('klucze wFirmy w env (self-host) = ślad wFirmy', () => {
-    expect(ocenProgramFirmy(firma({ envWfirmy: true }))).toMatchObject({ stan: 'decyzja', propozycja: 'wfirma', sladyWfirmy: ['env: klucze wFirmy'] })
+    expect(ocenProgramFirmy(firma({ envWfirmy: true }))).toMatchObject({ stan: 'zapis', propozycja: 'brak', sladyWfirmy: ['env: klucze wFirmy'] })
   })
 
   it('nieprawidłowa wartość pola program: do decyzji, nic do zapisu', () => {
@@ -85,7 +85,7 @@ describe('ocenProgramFirmy: firma bez jawnego programu', () => {
     ]
     for (const d of warianty) {
       const o = ocenProgramFirmy(d)
-      if (o.stan === 'zapis') expect(o.propozycja).toBe(o.dzis)
+      if (o.stan === 'zapis') expect(o).toMatchObject({ propozycja: 'brak', dzis: 'brak' })
     }
   })
 })

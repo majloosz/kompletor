@@ -425,6 +425,7 @@ describe('poprawki po przeglądzie', () => {
 
 describe('wyłącznik „Korekty faktur przy zwrotach z Kompletora” (osobne GO na pierwszą korektę)', () => {
   it('wymaga wystawiania faktur i wFirmy; wyłączenie faktur wyłącza korekty; formularz bez pola nie zmienia ustawienia', async () => {
+    await ustawFaktury({ program: 'wfirma' })
     const { dokumentyZFormularza, programyDoWyboru, UstawieniaDokumentowError, widokDokumentow, zapiszDokumentySprzedazy } = await import('@/lib/dokumenty/zapis')
     const { defaultRegistry } = await import('@/lib/adaptery/domyslne')
     const programy = programyDoWyboru(defaultRegistry().list())

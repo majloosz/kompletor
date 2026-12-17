@@ -1,7 +1,7 @@
 // Ustawienia dokumentów sprzedaży firmy: `Organization.settings.faktury`.
 // Program do faktur (dostawca dokumentów sprzedaży) to jedno ustawienie: `brak` | `wfirma` | `ksef` | klucz adaptera
 // rejestru rodzaju `invoicing` (np. `fakturownia.v1`). Nowa firma z kreatora dostaje jawnie `brak` (presetNowejFirmy).
-// Firma bez pola (dane): `wfirma`, gdy wFirma prowadzi jej stan, inaczej `brak` (firmy z wFirmą bez zmian).
+// Bez poprawnej wartości programu firma działa z „brak”, niezależnie od magazynu.
 // Czysty moduł bez bazy i bez importu z lib/wfirma: czyta go rdzeń (warunki przejść), ekrany i szkice KSeF.
 import type { Prisma } from '@prisma/client'
 import { ADAPTER_KEY_RE } from '../adaptery'
@@ -73,14 +73,9 @@ export function programZWartosci(v: unknown): ProgramDokumentow | null {
   return ADAPTER_KEY_RE.test(v) && v.length <= 64 ? v : null
 }
 
-/**
- * Program do faktur firmy. Jawna, poprawna wartość wygrywa. Bez niej: `opts.maWfirme === false` → `brak`, w każdym
- * innym wypadku `wfirma` (dawne zachowanie, także wołania bez wiedzy o magazynie — szkice KSeF, testy).
- */
-export function programFaktur(settings: Prisma.JsonValue | null | undefined, opts: { maWfirme?: boolean } = {}): ProgramDokumentow {
-  const jawny = programZWartosci(obiekt(obiekt(settings)['faktury'])['program'])
-  if (jawny) return jawny
-  return opts.maWfirme === false ? 'brak' : 'wfirma'
+/** Zachowujemy drugi argument dla zgodności z wywołaniami przekazującymi źródło stanu. */
+export function programFaktur(settings: Prisma.JsonValue | null | undefined, _opts?: { maWfirme?: boolean }): ProgramDokumentow {
+  return programZWartosci(obiekt(obiekt(settings)['faktury'])['program']) ?? 'brak'
 }
 
 export function parseUstawieniaDokumentow(settings: Prisma.JsonValue | null | undefined, opts: { maWfirme?: boolean } = {}): UstawieniaDokumentow {

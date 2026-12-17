@@ -67,6 +67,7 @@ const zWz = (): DostawcaDokumentow => ({
 
 describe('WZ przy wysyłce bez faktury', () => {
   it('ustawienie z ekranu „Dokumenty sprzedaży”: włączone tylko z wFirmą, zapis i odczyt widoku, wyłączenie zapisuje false', async () => {
+    await db.organization.updateMany({ data: { settings: { faktury: { program: 'wfirma' } } } })
     const form = (over: Record<string, string>) => {
       const f = new FormData()
       for (const [k, x] of Object.entries({ program: 'wfirma', wystawiajPrzy: 'SPAKOWANE', rodzaj: 'faktura', wysylkaStawka: '23', ...over })) f.set(k, x)

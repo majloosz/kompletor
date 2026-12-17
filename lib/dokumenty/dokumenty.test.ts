@@ -17,14 +17,15 @@ import { dokumentPrzedWydaniem, parseUstawieniaDokumentow, programFaktur } from 
 import { dostawcaZAdaptera } from './z-adaptera'
 
 describe('program do faktur', () => {
-  it('jawna wartość wygrywa; bez niej wfirma (dawne wywołania) albo brak, gdy firma nie ma wFirmy', () => {
-    expect(programFaktur(null)).toBe('wfirma')
+  it('tylko jawny program działa, niezależnie od magazynu', () => {
+    expect(programFaktur({ faktury: { program: 'wfirma' } }, { maWfirme: false })).toBe('wfirma')
+    expect(programFaktur(null)).toBe('brak')
     expect(programFaktur({ faktury: { program: 'brak' } })).toBe('brak')
     expect(programFaktur({ faktury: { program: 'ksef.fa3.v1' } })).toBe('ksef')
     expect(programFaktur({ faktury: { program: 'fakturownia.v1' } })).toBe('fakturownia.v1')
     expect(programFaktur({ faktury: { program: 'KSEF' } }, { maWfirme: false })).toBe('brak')
-    expect(programFaktur({}, { maWfirme: true })).toBe('wfirma')
-    expect(programFaktur(ACME_PRESET.settings as never, { maWfirme: true })).toBe('wfirma')
+    expect(programFaktur({}, { maWfirme: true })).toBe('brak')
+    expect(programFaktur(ACME_PRESET.settings as never, { maWfirme: true })).toBe('brak')
   })
 
   it('domyślne zasady: po spakowaniu, faktura, bez blokady wydania', () => {

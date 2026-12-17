@@ -79,6 +79,7 @@ describe('KSeF nadal odrzuca obcą walutę', () => {
 
 describe('zgodność zapisanej konfiguracji z archiwum', () => {
   it('zapis ekranu: chwila włączenia przy przejściu z wyłączonego na włączony, bez przesunięcia przy kolejnym zapisie, znika po wyłączeniu', async () => {
+    await ustawFirme(undefined)
     const programy = programyDoWyboru(defaultRegistry().list())
     const form = (pola: Record<string, string>) => {
       const f = new FormData()
