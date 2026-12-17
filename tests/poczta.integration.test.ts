@@ -135,6 +135,14 @@ async function rachunekFirmy(rachunek: string | null, nazwa: string | null = 'Pr
   await sys.organization.update({ where: { id: ORG_A }, data: { settings: { ...s, firma } as never } })
 }
 
+/** Program do faktur firmy A (Ustawienia → Dokumenty sprzedaży, `faktury.program`); pozostałe ustawienia zostają. */
+async function programFakturFirmy(program: string): Promise<void> {
+  const org = await sys.organization.findUniqueOrThrow({ where: { id: ORG_A }, select: { settings: true } })
+  const s = (org.settings && typeof org.settings === 'object' && !Array.isArray(org.settings) ? org.settings : {}) as Record<string, unknown>
+  const faktury = { ...((s['faktury'] as Record<string, unknown> | undefined) ?? {}), program }
+  await sys.organization.update({ where: { id: ORG_A }, data: { settings: { ...s, faktury } as never } })
+}
+
 describe('wysyłka z planu akcji: jeden mail na zdarzenie', () => {
   it('„Gotowe do odbioru”: mail do klienta z polskimi znakami w HTML i tekście, akcja DONE, drugi przebieg nic', async () => {
     await skonfiguruj()
@@ -471,9 +479,11 @@ describe('„Wysłane” z dokumentem sprzedaży (port PDF)', () => {
 
   it('dostawca daje PDF → mail z załącznikiem PDF; bez PDF (dokument spoza Kompletora) mail czeka i nie wychodzi bez załącznika', async () => {
     await skonfiguruj()
+    // jawny program (domyślnie od PR #19 jest „brak”): wbudowana Fakturownia idzie przez pdfFakturyZamowienia
+    await programFakturFirmy('fakturownia.v1')
     await wyslaneZPlanem()
     expect(await wyslij()).toMatchObject({ sent: 0, waiting: 1 })
-    expect((await wpisy())[0]!.lastError).toMatch(/faktura spoza Kompletora: PDF nie jest dostępny/) // domyślne źródło szuka faktury Kompletora
+    expect((await wpisy())[0]!.lastError).toMatch(/faktura spoza Kompletora: PDF nie jest dostępny/) // domyślne źródło szuka faktury Kompletora (brak InvoiceAttempt → 404)
     const pdf: ZrodloPdf = { pobierz: async (_db, p) => ({ stan: 'PDF', tresc: PDF_PRZYKLADOWY, numer: `FV ${p.docId}/11/2026` }) }
     expect(await wyslij({ pdf, now: () => new Date(Date.now() + 61 * 60_000) })).toMatchObject({ sent: 1 })
     const x = rozloz(atrapa.maile[0]!.surowy)
