@@ -35,7 +35,6 @@ Zacznij od [Pierwszych kroków](pierwsze-kroki.md) i listy tego, czego system je
 | [Produkty: dodawanie, karta produktu, zdjęcia i zestawy](produkty.md) | Dodaj produkt bez wFirmy i BaseLinkera (albo pobierz dane z wFirmy, sklepu, BL), edycja karty, zdjęcia, zestawy, produkty bez stanu. |
 | [Oferty: podgląd i wystawianie na Allegro, w Empiku i w sklepie](oferty.md) | Zakładka „Publikacja” na karcie produktu, „Przygotuj oferty” dla wielu produktów z raportem, czego wymaga Allegro i Empik, dlaczego „Wystaw” jest nieaktywny i gdzie to włączyć. |
 | [Stan magazynu i dokumenty sprzedaży](dokumenty-sprzedazy.md) | Kto prowadzi stan, program do faktur albo praca bez niego, dane firmy. |
-| [Jawny program do faktur: diagnostyka i migracja](program-faktur-migracja.md) | Firmy bez zapisanego programu, reguła wyboru, uruchomienie na produkcji, kolejny krok (domyślnie `brak`). |
 | [Rezerwacje](rezerwacje.md) | Jak liczymy dostępny towar, terminy płatności, braki, przykład. |
 | [Wysyłka stanów: kiedy stan nie idzie drugi raz](synchronizacja-stanow.md) | Pomijanie stanów, które sklep już ma, licznik „pominięte bez zmian”, „Wyślij stany ponownie”, kiedy stan idzie mimo braku zmian. |
 | [Ceny w kanałach: skąd cena i gdzie kanał ma inną](ceny.md) | Cenniki (z wFirmy albo wpisane, np. detaliczny i hurtowy), źródło ceny każdego konta (nie ruszaj, cennik, narzut), cena ręczna oferty, raport różnic z promocjami oznaczonymi osobno, eksport XLSX. Bez wysyłki cen do kanałów. |
