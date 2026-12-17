@@ -24,7 +24,7 @@ Data: ________ Osoba: ________ Wersja agenta: ________ Stanowisko (kod): _______
   - [ ] Allegro DPD (nazwa zawiera „Allegro”, bez „InPost”) → **Wysyłam z Allegro**
   - [ ] Woo paczkomat / kurier InPost → **Base Courier**
 - [ ] Konto Allegro pilotażowe i konto Woo są w trybie **„Praca”**, a na serwerze włączona praca (`EKRANY_PRACA=1` w web i worker przy przejściu z BaseLinkera). Inaczej przycisk nadania pokaże
-      „Tylko podgląd” albo „praca nie jest jeszcze włączona”. Drugie konto Allegro zostaje w „Tylko podgląd”. W Base wyłączone te same operacje tylko dla przejmowanych kont.
+      „Tylko podgląd” albo „praca nie jest jeszcze włączona”. Drugie konto Allegro zostaje w „Tylko podgląd”. W Base wyłączone te same operacje tylko dla przejmowanych kont. **Stany magazynowe nadal prowadzi BaseLinker** (do Woo i Allegro) — konto pilotażowe w trybie „Aktywny bez stanów”; przełączenie stanów na Kompletor dopiero po udanym pilotażu.
 - [ ] Na koncie pilotażowym Allegro sprawdzone „Nadawanie Wysyłam z Allegro” i „Status i numer nadania”. Na obu przejmowanych kontach sprawdzony osobny „Zapis do sklepu” i mapa statusów.
 - [ ] Base Courier ma poprawny e-mail, klucz API i płatność. Woo ma osobny klucz zapisu. W podglądzie paczkomatu jest kod punktu, u kuriera adres bez punktu.
 - [ ] Przyciski paczek (Przewoźnicy → Przyciski paczek) zgodne z tabelą z P2-2, bez duplikatów. Dla Woo w polu „Pokaż dla modułu” wybierz „Wszystkie obsługiwane moduły” albo „Base Courier (BL Paczka)”.
