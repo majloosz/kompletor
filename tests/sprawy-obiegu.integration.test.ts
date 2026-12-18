@@ -267,7 +267,7 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
   it('dokument: sprzedaż, WZ, PDF i Allegro po kolei; oczekiwanie na KSeF i weryfikację Allegro nie jest sprawą', async () => {
     const { orderId, shipmentId } = await spakowanePoNadaniu()
     await dokument(orderId, shipmentId)
-    const zmien = (data: Prisma.FakturowniaDokumentUpdateManyMutationInput) => db.fakturowniaDokument.updateMany({ where: { shipmentId }, data })
+    const zmien = (data: Prisma.FakturowniaDokumentUncheckedUpdateManyInput) => db.fakturowniaDokument.updateMany({ where: { shipmentId }, data })
 
     // jak `lib/fakturownia/sprzedaz.ts`: zwolnienie, sprzedaż i WZ trwają w OCZEKUJE_NA_WZ (wzId dopiero przy UZGODNIONY)
     const oid = `${orderId}/1/1`
