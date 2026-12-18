@@ -40,20 +40,17 @@ Na karcie zamówienia **Więcej → Zmień status…** lista pokazuje statusy fi
 zmienia tylko nazwę (dopisek „ten sam etap”), status z innym etapem przenosi zamówienie tą samą drogą co przyciski
 „Co dalej”. Kiedy Kompletor sam przeniesie zamówienie dalej (np. po spakowaniu), status firmy liczy się od nowa.
 
-## Statusy obiegu ZK: ZK, Błąd rezerwacji, Błąd dokumentu
+## Statusy obiegu ZK
 
-W obiegu ZK z Fakturownią (WooCommerce i Allegro) Kompletor sam ustawia trzy statusy firmy o stałych kluczach
-([workflow](plan-obiegu-zamowien.md#workflow-docelowy-miłosz-18122026)):
+W obiegu ZK z Fakturownią (WooCommerce i Allegro) Kompletor ustawia statusy firmy według [workflow](plan-obiegu-zamowien.md#workflow-docelowy-miłosz-18122026).
 
 | Status | Klucz | Etap | Kiedy |
 |---|---|---|---|
-| ZK | `ZK` | Do realizacji | zamówienie przyjęte, czeka na rezerwację RES |
-| Błąd rezerwacji | `BLAD_REZERWACJI` | Do realizacji | RES się nie utworzył; worker ponawia, po sukcesie status realizacji przewoźnika |
-| Błąd dokumentu | `BLAD_DOKUMENTU` | Spakowane | paragon/faktura, WZ, PDF albo przekazanie do Allegro się nie udało; po sukcesie „Wysłane” |
+| ZK | `ZK` | Do realizacji | oczekiwanie na RES lub wpłatę |
+| Błąd | `BLAD` | Do realizacji / Spakowane | brak towaru, błąd RES, dokumentu, WZ, PDF lub przekazania do Allegro |
+| Generowanie dokumentu | `GENEROWANIE_DOKUMENTU` | Spakowane | po spakowaniu, nadaniu i pobraniu etykiety aż do zakończenia dokumentu |
 
-Statusy błędów zakłada przycisk układu na tym ekranie (nazwy „Błąd rezerwacji” i „Błąd dokumentu” dają te klucze).
-Status błędu nigdy nie jest statusem domyślnym etapu: zamówienie dostaje go tylko od obiegu ZK. Ukryty status błędu
-nie jest przypisywany. Zmiana nazwy nie zmienia klucza, więc nazwę można zmienić (np. na „Błąd”).
+Przycisk układu tworzy jedną definicję „Błąd” nad Do realizacji. Zapis układu przenosi przypisania dawnych statusów `BLAD_REZERWACJI` i `BLAD_DOKUMENTU` do wspólnego statusu i usuwa dawne definicje. Przypisanie wprost jest widoczne również w etapie Spakowane, także w licznikach i filtrach. Statusy techniczne błędu i generowania są przypisywane wprost przez worker. Przyczyna błędu pozostaje na karcie i w sprawach. Po poprawnym RES worker kieruje opłacone zamówienie do kuriera, a nieopłacone do ZK. Po dokumencie i PDF przechodzi do Wysłane.
 
 ## Edycja
 

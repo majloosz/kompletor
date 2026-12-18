@@ -164,13 +164,20 @@ describe('Woo, od etykiety do dokumentu i rozchodu', () => {
   })
 
   it('po niedostępności PDF wznawia pobranie bez drugiej sprzedaży i WZ', async () => {
-    const { api, wykonaj, status } = await przygotuj()
+    const { api, wykonaj, orderId, status } = await przygotuj()
+    await db.orderStatusDef.createMany({ data: [
+      { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+      { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+    ] })
     api.brakPdf = true
     expect((await wykonaj()).bledy.length).toBeGreaterThan(0)
     expect(await status()).toBe('SPAKOWANE')
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ companyStatus: 'BLAD' })
+    expect(await db.orderEvent.findFirst({ where: { orderId, kind: 'STATUS_OBIEGU_ZK', data: { path: ['na'], equals: 'GENEROWANIE_DOKUMENTU' } } })).not.toBeNull()
     api.brakPdf = false
     expect((await wykonaj()).bledy).toEqual([])
     expect(await status()).toBe('WYSLANE')
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ companyStatus: null })
     expect(api.faktury).toHaveLength(1)
     expect(api.dokumenty).toHaveLength(1)
   })

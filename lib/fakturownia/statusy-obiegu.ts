@@ -1,15 +1,7 @@
-// Statusy firmy w obiegu ZK według workflow Miłosza (18.12.2026, docs/plan-obiegu-zamowien.md, „Workflow docelowy”):
-//   1. ZK → potwierdzony RES → „Do realizacji <kurier>” (status domyślny etapu dla przewoźnika); RES się nie utworzył →
-//      „Błąd rezerwacji” (ten sam etap DO_REALIZACJI, worker dalej ponawia, sukces zdejmuje błąd).
-//   2–3. Spakowane + etykieta z numerem → dokument; błąd sprzedaży, WZ, PDF albo przekazania do Allegro → „Błąd
-//      dokumentu” (etap SPAKOWANE, worker ponawia); sukces → „Wysłane” (finalizacja.ts) i dopiero wtedy numer nadania
-//      idzie do sklepu (`nadanieCzekaNaDokument`, lib/kanaly/zapis-host.ts).
-// Tylko nazwy nad etapem rdzenia (Order.companyStatus): bez nowego etapu, bez migracji. Status błędu działa, gdy firma
-// ma go aktywnego z właściwym etapem (Ustawienia → Statusy zamówień, przycisk układu zakłada oba).
 import type { Carrier, OrderStatus, PaymentState, PrismaClient } from '@prisma/client'
 import { wybierzStatusFirmy, type StatusFirmyT } from '../panel/statusy'
 import { lockOrder } from '../rdzen/przejscia'
-import { czekaWZk, STATUS_BLAD_DOKUMENTU, STATUS_BLAD_REZERWACJI, STATUS_ZK, STATUSY_BLEDU_ZK } from '../rdzen/statusy'
+import { czekaWZk, STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU, STATUS_ZK, STATUSY_BLEDU_ZK } from '../rdzen/statusy'
 import { runTx, type Tx } from '../rdzen/stan'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { czyZamowienieWObieguZk, kanalObieguZk, stanObieguZk } from './obieg-zk'
@@ -72,7 +64,7 @@ async function zapiszZmiane(tx: Tx, orderId: string, etap: OrderStatus, z: strin
 export const OPLACONE_DO_REALIZACJI: readonly PaymentState[] = ['PAID', 'COD']
 
 /**
- * Krok 1, sukces: opłacone (albo za pobraniem) zamówienie w ZK (albo „Błąd rezerwacji”) z potwierdzonym RES dostaje
+ * Krok 1, sukces: opłacone (albo za pobraniem) zamówienie w ZK (albo „Błąd”) z potwierdzonym RES dostaje
  * status realizacji swojego przewoźnika. Idempotentne: poza ZK, bez wpłaty albo bez potwierdzonego RES nic nie robi.
  */
 export async function przejdzDoRealizacji(db: PrismaClient, orderId: string): Promise<boolean> {
@@ -82,8 +74,8 @@ export async function przejdzDoRealizacji(db: PrismaClient, orderId: string): Pr
     if ((await stanObieguZk(tx, orderId))?.stan !== 'POTWIERDZONA') return false
     if (!OPLACONE_DO_REALIZACJI.includes(o.paymentState)) {
       // RES jest, wpłaty jeszcze nie: błąd rezerwacji schodzi, zamówienie wraca do „ZK” i czeka na płatność
-      return o.companyStatus === STATUS_BLAD_REZERWACJI &&
-        zapiszZmiane(tx, orderId, 'DO_REALIZACJI', STATUS_BLAD_REZERWACJI, STATUS_ZK, 'Rezerwacja RES w Fakturowni potwierdzona. Zamówienie czeka w ZK na płatność.')
+      return o.companyStatus !== STATUS_ZK &&
+        zapiszZmiane(tx, orderId, 'DO_REALIZACJI', o.companyStatus, STATUS_ZK, 'Rezerwacja RES w Fakturowni potwierdzona. Zamówienie czeka w ZK na płatność.')
     }
     const defs = await tx.orderStatusDef.findMany({ where: { active: true }, select: { key: true, name: true, customerName: true, color: true, groupKey: true, sortOrder: true, baseStatus: true, carriers: true, active: true } })
     const cel = celRealizacji(defs, o.carrier)
@@ -96,8 +88,8 @@ export async function oznaczBladRezerwacjiZk(db: PrismaClient, orderId: string, 
   return runTx(db, async (tx) => {
     const o = await lockOrder(tx, orderId)
     if (o.status !== 'DO_REALIZACJI' || o.companyStatus !== STATUS_ZK) return false
-    if (!await aktywnyStatus(tx, STATUS_BLAD_REZERWACJI, 'DO_REALIZACJI')) return false
-    return zapiszZmiane(tx, orderId, 'DO_REALIZACJI', STATUS_ZK, STATUS_BLAD_REZERWACJI, powod)
+    if (!await aktywnyStatus(tx, STATUS_BLAD, 'DO_REALIZACJI')) return false
+    return zapiszZmiane(tx, orderId, 'DO_REALIZACJI', STATUS_ZK, STATUS_BLAD, powod)
   })
 }
 
@@ -105,20 +97,25 @@ export async function oznaczBladRezerwacjiZk(db: PrismaClient, orderId: string, 
 export async function oznaczBladDokumentuZk(db: PrismaClient, orderId: string, powod: string): Promise<boolean> {
   return runTx(db, async (tx) => {
     const o = await lockOrder(tx, orderId)
-    if (o.status !== 'SPAKOWANE' || o.companyStatus === STATUS_BLAD_DOKUMENTU) return false
-    if (!await aktywnyStatus(tx, STATUS_BLAD_DOKUMENTU, 'SPAKOWANE')) return false
-    return zapiszZmiane(tx, orderId, 'SPAKOWANE', o.companyStatus, STATUS_BLAD_DOKUMENTU, powod)
+    if (o.status !== 'SPAKOWANE' || o.companyStatus === STATUS_BLAD) return false
+    if (!await aktywnyStatus(tx, STATUS_BLAD, 'DO_REALIZACJI')) return false
+    return zapiszZmiane(tx, orderId, 'SPAKOWANE', o.companyStatus, STATUS_BLAD, powod)
   })
 }
 
-/** Kroki 2–3, postęp po błędzie (dokument w drodze, czeka na KSeF): „Błąd dokumentu” schodzi, wraca status domyślny. */
-export async function zdejmijBladDokumentuZk(db: PrismaClient, orderId: string, powod: string): Promise<boolean> {
-  // bez blokady: warunkowy update na (etap, status błędu) wystarcza, a brak błędu = nic do zrobienia
-  if (!await db.order.count({ where: { id: orderId, status: 'SPAKOWANE', companyStatus: STATUS_BLAD_DOKUMENTU } })) return false
-  return runTx(db, (tx) => zdejmijBladDokumentuZkTx(tx, orderId, powod))
+/** Dokument bieżącej paczki jest w toku, także podczas oczekiwania na WZ lub KSeF. */
+export async function oznaczGenerowanieDokumentuZk(db: PrismaClient, orderId: string, powod: string): Promise<boolean> {
+  return runTx(db, async (tx) => {
+    const o = await lockOrder(tx, orderId)
+    if (o.status !== 'SPAKOWANE' || o.companyStatus === STATUS_GENEROWANIE_DOKUMENTU) return false
+    if (!await aktywnyStatus(tx, STATUS_GENEROWANIE_DOKUMENTU, 'SPAKOWANE')) return false
+    return zapiszZmiane(tx, orderId, 'SPAKOWANE', o.companyStatus, STATUS_GENEROWANIE_DOKUMENTU, powod)
+  })
 }
 
-/** Jak `zdejmijBladDokumentuZk`, w transakcji wywołującego (finalizacja dokumentu). */
-export function zdejmijBladDokumentuZkTx(tx: Tx, orderId: string, powod: string): Promise<boolean> {
-  return zapiszZmiane(tx, orderId, 'SPAKOWANE', STATUS_BLAD_DOKUMENTU, null, powod)
+export async function wyczyscStatusDokumentuZkTx(tx: Tx, orderId: string, powod: string): Promise<boolean> {
+  const o = await lockOrder(tx, orderId)
+  if (o.status !== 'SPAKOWANE' || !o.companyStatus ||
+      ![STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU, 'BLAD_DOKUMENTU'].includes(o.companyStatus)) return false
+  return zapiszZmiane(tx, orderId, 'SPAKOWANE', o.companyStatus, null, powod)
 }

@@ -1,14 +1,14 @@
 // Workflow Miłosza (18.12.2026, docs/plan-obiegu-zamowien.md „Workflow docelowy”): ZK → RES → realizacja u kuriera
-// albo „Błąd rezerwacji”; po nadaniu dokument; błąd dokumentu → „Błąd dokumentu”; numer przesyłki do sklepu po „Wysłane”.
+// albo „Błąd”; po nadaniu dokument; błąd dokumentu → „Błąd”; numer przesyłki do sklepu po „Wysłane”.
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { dokumentyZFormularza, programyDoWyboru, zapiszDokumentySprzedazy } from '@/lib/dokumenty/zapis'
 import { stanObieguZk } from '@/lib/fakturownia/obieg-zk'
-import { nadanieCzekaNaDokument, oznaczBladDokumentuZk, zdejmijBladDokumentuZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/statusy-obiegu'
+import { nadanieCzekaNaDokument, oznaczBladDokumentuZk, oznaczGenerowanieDokumentuZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/statusy-obiegu'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
 import { fakturowniaZFormularza } from '@/lib/fakturownia/zapis'
 import { packOrder } from '@/lib/rdzen/rozchod'
-import { STATUS_BLAD_DOKUMENTU, STATUS_BLAD_REZERWACJI, STATUS_ZK } from '@/lib/rdzen/statusy'
+import { STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU, STATUS_ZK } from '@/lib/rdzen/statusy'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
 import { ORG_A, testDb, truncateAll } from './db'
 import { AtrapaFakturowni } from './fakturownia-atrapa'
@@ -40,8 +40,8 @@ async function przygotuj(statusyBledu = true) {
     { key: 'DO_REALIZACJI_POZOSTALE', name: 'Do realizacji Pozostałe', baseStatus: 'DO_REALIZACJI', sortOrder: 30 },
     { key: 'SPAKOWANE', name: 'Spakowane', baseStatus: 'SPAKOWANE', sortOrder: 40 },
     ...(statusyBledu ? [
-      { key: STATUS_BLAD_REZERWACJI, name: 'Błąd rezerwacji', baseStatus: 'DO_REALIZACJI' as const, color: 'czerwony', sortOrder: 50 },
-      { key: STATUS_BLAD_DOKUMENTU, name: 'Błąd dokumentu', baseStatus: 'SPAKOWANE' as const, color: 'czerwony', sortOrder: 60 },
+      { key: STATUS_BLAD, name: 'Błąd', baseStatus: 'DO_REALIZACJI' as const, color: 'czerwony', sortOrder: 50 },
+      { key: STATUS_GENEROWANIE_DOKUMENTU, name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' as const, color: 'turkusowy', sortOrder: 60 },
     ] : []),
   ] })
 }
@@ -53,14 +53,14 @@ const posty = (api: AtrapaFakturowni) => api.zadania.filter((z) => z.metoda === 
 describe('krok 1: ZK → rezerwacja → realizacja u kuriera albo Błąd', () => {
   beforeEach(() => przygotuj())
 
-  it('brak towaru w Fakturowni → „Błąd rezerwacji”, po poprawce jeden RES i realizacja u przewoźnika', async () => {
+  it('brak towaru w Fakturowni → „Błąd”, po poprawce jeden RES i realizacja u przewoźnika', async () => {
     const api = new AtrapaFakturowni()
     const a = await product(db, 'SKU-A', 10)
     const id = (await ingestOrder(db, order([{ productId: a, qty: 1 }], { deliveryMethod: 'Paczkomaty InPost' }), { now: T0 })).orderId!
     expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_ZK })
 
     expect(await przebieg(api)).toMatchObject({ rezerwacje: { BLAD: 1 } })
-    expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_BLAD_REZERWACJI })
+    expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_BLAD })
     expect(posty(api)).toBe(0)
     // drugi przebieg bez poprawki: dalej błąd, bez drugiego wpisu w historii
     await przebieg(api)
@@ -78,6 +78,32 @@ describe('krok 1: ZK → rezerwacja → realizacja u kuriera albo Błąd', () =>
     expect(await db.fakturowniaRezerwacja.count({ where: { orderId: id } })).toBe(1)
   })
 
+  it.each([0, 1])('brak lokalnego towaru (stan %i) oznacza Błąd bez częściowego RES', async (stan) => {
+    const api = new AtrapaFakturowni()
+    api.towary.push({ id: 101, code: 'SKU-A' })
+    const a = await product(db, 'SKU-A', stan)
+    const id = (await ingestOrder(db, order([{ productId: a, qty: 2 }]), { now: T0 })).orderId!
+    expect(await przebieg(api)).toMatchObject({ rezerwacje: { BLAD: 1 } })
+    expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_BLAD })
+    expect(posty(api)).toBe(0)
+    expect((await stanObieguZk(db, id))?.powod).toContain('przydział całego towaru')
+  })
+
+  it('przesyłka utworzona w ZK przed RES nie uruchamia dokumentu ani błędu', async () => {
+    const api = new AtrapaFakturowni()
+    api.towary.push({ id: 101, code: 'SKU-A' })
+    const id = (await ingestOrder(db, order([{ offerExternalId: '1', sku: 'SKU-A', qty: 1 }]), { now: T0 })).orderId!
+    await db.shipment.create({ data: {
+      orderId: id, packageNo: 1, reference: 'ZK-1', adapterKey: 'shipx', carrier: 'PACZKOMATY',
+      state: 'UTWORZONA', trackingNumber: '123456', labelFetchedAt: T0,
+    } })
+    expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_ZK })
+    expect(await db.reservation.count({ where: { orderId: id } })).toBe(0)
+    expect(await przebieg(api)).toMatchObject({ rezerwacje: { UTWORZONA: 1 }, bledy: [] })
+    expect(await db.fakturowniaDokument.count({ where: { orderId: id } })).toBe(0)
+    expect((await status(id)).companyStatus).not.toBe(STATUS_BLAD)
+  })
+
   it('nieopłacony przelew z RES zostaje w ZK do wpłaty', async () => {
     const api = new AtrapaFakturowni()
     api.towary.push({ id: 101, code: 'SKU-A' })
@@ -88,7 +114,7 @@ describe('krok 1: ZK → rezerwacja → realizacja u kuriera albo Błąd', () =>
     expect(await status(id)).toEqual({ status: 'DO_REALIZACJI', companyStatus: STATUS_ZK })
   })
 
-  it('firma bez statusu „Błąd rezerwacji”: zamówienie zostaje w ZK jak dotąd', async () => {
+  it('firma bez statusu „Błąd”: zamówienie zostaje w ZK jak dotąd', async () => {
     await przygotuj(false)
     const api = new AtrapaFakturowni()
     const a = await product(db, 'SKU-A', 10)
@@ -98,7 +124,7 @@ describe('krok 1: ZK → rezerwacja → realizacja u kuriera albo Błąd', () =>
   })
 })
 
-describe('kroki 2–3: dokument, Błąd dokumentu i numer przesyłki do sklepu', () => {
+describe('kroki 2–3: dokument, Błąd i numer przesyłki do sklepu', () => {
   beforeEach(() => przygotuj())
 
   async function spakowane() {
@@ -112,14 +138,14 @@ describe('kroki 2–3: dokument, Błąd dokumentu i numer przesyłki do sklepu',
     return id
   }
 
-  it('„Błąd dokumentu” tylko w Spakowane, schodzi po postępie i nie zmienia etapu', async () => {
+  it('„Błąd” tylko w Spakowane, schodzi po postępie i nie zmienia etapu', async () => {
     const id = await spakowane()
     expect(await oznaczBladDokumentuZk(db, id, 'Allegro odrzuciło PDF')).toBe(true)
     expect(await oznaczBladDokumentuZk(db, id, 'Allegro odrzuciło PDF')).toBe(false)
-    expect(await status(id)).toEqual({ status: 'SPAKOWANE', companyStatus: STATUS_BLAD_DOKUMENTU })
-    expect(await zdejmijBladDokumentuZk(db, id, 'czeka na KSeF')).toBe(true)
-    expect(await status(id)).toEqual({ status: 'SPAKOWANE', companyStatus: null })
-    expect(await zdejmijBladDokumentuZk(db, id, 'czeka na KSeF')).toBe(false)
+    expect(await status(id)).toEqual({ status: 'SPAKOWANE', companyStatus: STATUS_BLAD })
+    expect(await oznaczGenerowanieDokumentuZk(db, id, 'czeka na KSeF')).toBe(true)
+    expect(await status(id)).toEqual({ status: 'SPAKOWANE', companyStatus: STATUS_GENEROWANIE_DOKUMENTU })
+    expect(await oznaczGenerowanieDokumentuZk(db, id, 'czeka na KSeF')).toBe(false)
   })
 
   it('numer przesyłki czeka na dokument w obiegu ZK i wychodzi po „Wysłane”', async () => {

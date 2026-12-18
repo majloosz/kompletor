@@ -21,12 +21,12 @@ import { przebiegKorektFakturowni } from './korekta-zadanie'
 import { zapisKorektFakturowni } from '../zwroty/dane-korekty-fakturowni'
 import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
-import { KlientFakturowni } from './klient'
+import { BladFakturowni, KlientFakturowni } from './klient'
 import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
 import { CZEKA_NA_KSEF } from './oczekiwanie-ksef'
 import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
-import { STATUS_BLAD_REZERWACJI, STATUS_ZK } from '../rdzen/statusy'
-import { OPLACONE_DO_REALIZACJI, oznaczBladDokumentuZk, oznaczBladRezerwacjiZk, przejdzDoRealizacji, zdejmijBladDokumentuZk } from './statusy-obiegu'
+import { STATUS_BLAD, STATUS_ZK } from '../rdzen/statusy'
+import { OPLACONE_DO_REALIZACJI, oznaczBladDokumentuZk, oznaczBladRezerwacjiZk, przejdzDoRealizacji, oznaczGenerowanieDokumentuZk } from './statusy-obiegu'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_JOB, FAKTUROWNIA_KEY, katalogNalezny, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from './ustawienia'
 
 
@@ -98,6 +98,7 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
         ? { ...konto, OR: [
             { reservations: { some: { state: 'ACTIVE' } } },
             { lines: { some: { removed: false, productId: null } } },
+            { status: 'DO_REALIZACJI', companyStatus: { in: [STATUS_ZK, STATUS_BLAD, 'BLAD_REZERWACJI'] }, shortages: { some: { state: { in: ['OPEN', 'SHIP_LATER'] } } } },
           ] }
         : { ...konto, reservations: { some: { state: 'ACTIVE', ...(u.pelnyKatalog ? {} : { productId: { in: zPodzbioru } }) } } }),
       events: { some: { kind: 'PRZYJETE', createdAt: { gte: new Date(u.rezerwacjeOd) } } },
@@ -118,24 +119,28 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
     for (const id of [...wToku.map((r) => r.orderId), ...nowe.map((r) => r.id), ...doPonowienia.map((r) => r.orderId)]) {
       deps.signal?.throwIfAborted()
       try {
-        licz(wynik.rezerwacje, await zarezerwuj(db, api, id, u, await towary(), { now }))
+        const stan = await zarezerwuj(db, api, id, u, await towary(), { now })
+        licz(wynik.rezerwacje, stan)
+        if (zk && !u.suchyPrzebieg && stan === 'NIEPOTWIERDZONA') {
+          await oznaczBladRezerwacjiZk(db, id, 'Nie potwierdzono zapisu RES w Fakturowni. Worker ponowi odczyt.')
+        }
       } catch (e) {
         licz(wynik.rezerwacje, 'BLAD')
-        if (e instanceof BladRezerwacji && zk && await db.order.count({ where: { id, channel: { in: [...KANALY_OBIEGU_ZK] } } })) {
-          await oznaczBladZk(db, id, e)
-          // workflow krok 1: RES się nie utworzył → „Błąd rezerwacji” (suchy przebieg nie zmienia statusów)
-          if (!u.suchyPrzebieg) await oznaczBladRezerwacjiZk(db, id, e.message).catch((b) => { wynik.bledy.push(`status błędu ${id}: ${b instanceof Error ? b.message : String(b)}`.slice(0, 300)) })
+        if (!u.suchyPrzebieg && (e instanceof BladRezerwacji || e instanceof BladFakturowni) && zk && await db.order.count({ where: { id, channel: { in: [...KANALY_OBIEGU_ZK] } } })) {
+          await oznaczBladZk(db, id, e instanceof BladRezerwacji ? e : new BladRezerwacji(e.message, false))
+          // workflow krok 1: RES się nie utworzył → „Błąd” (suchy przebieg nie zmienia statusów)
+          await oznaczBladRezerwacjiZk(db, id, e.message).catch((b) => { wynik.bledy.push(`status błędu ${id}: ${b instanceof Error ? b.message : String(b)}`.slice(0, 300)) })
         }
         else if (e instanceof BladRezerwacji && e.trwaly && !u.suchyPrzebieg) await oznaczBladRezerwacji(db, id, e)
         else wynik.bledy.push(`rezerwacja ${id}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300))
       }
     }
-    // workflow krok 1: potwierdzony RES → realizacja u przewoźnika (z „ZK” i z „Błąd rezerwacji” po udanym ponowieniu)
+    // workflow krok 1: potwierdzony RES → realizacja u przewoźnika (z „ZK” i z „Błąd” po udanym ponowieniu)
     if (zk && !u.suchyPrzebieg) {
       const potwierdzone = await db.order.findMany({
         where: { status: 'DO_REALIZACJI', channel: { in: [...KANALY_OBIEGU_ZK] },
-          // opłacone z ZK idą do realizacji; „Błąd rezerwacji” po udanym ponowieniu schodzi także bez wpłaty (wraca do ZK)
-          OR: [{ companyStatus: STATUS_ZK, paymentState: { in: [...OPLACONE_DO_REALIZACJI] } }, { companyStatus: STATUS_BLAD_REZERWACJI }],
+          // opłacone z ZK idą do realizacji; „Błąd” po udanym ponowieniu schodzi także bez wpłaty (wraca do ZK)
+          OR: [{ companyStatus: STATUS_ZK, paymentState: { in: [...OPLACONE_DO_REALIZACJI] } }, { companyStatus: { in: [STATUS_BLAD, 'BLAD_REZERWACJI'] } }],
           fakturowniaRezerwacje: { some: { stan: 'AKTYWNA', docId: { not: null } } } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 50, select: { id: true },
       })
@@ -201,6 +206,7 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
       deps.signal?.throwIfAborted()
       try {
         if (await zapiszOczekiwanieNaDokument(db, api, orderId, magazynId, u.pelnyKatalog ? null : u.produkty, await towary())) {
+          if (obieg) await oznaczGenerowanieDokumentuZk(db, orderId, 'Rozpoczęto generowanie dokumentu.')
           wynik.dokumenty.oczekujace++
           continue
         }
@@ -214,11 +220,11 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
       const lastError = 'Wstrzymano dokument. Sprawdź kompletność paczki, etykietę z numerem i zgodność rezerwacji RES w Fakturowni.'
       wynik.bledy.push(`dokument ${orderId}: ${lastError}`)
       await db.fakturowniaRezerwacja.updateMany({ where: { orderId, stan: 'AKTYWNA', lastError: null }, data: { lastError } })
-      // workflow krok 2: paczka po nadaniu nie przeszła do dokumentu → „Błąd dokumentu” (ponowienie w kolejnym przebiegu)
+      // workflow krok 2: paczka po nadaniu nie przeszła do dokumentu → „Błąd” (ponowienie w kolejnym przebiegu)
       if (obieg) await oznaczBladDokumentuZk(db, orderId, lastError).catch((b) => { wynik.bledy.push(`status błędu ${orderId}: ${b instanceof Error ? b.message : String(b)}`.slice(0, 300)) })
     }
   }
-  if (obieg && wynik.dokumenty) {
+  if (obieg && !u.suchyPrzebieg && wynik.dokumenty) {
     const zadania = await db.fakturowniaDokument.findMany({
       where: { completedAt: null, state: { in: ['OCZEKUJE_NA_WZ', 'UZGODNIONY'] }, order: zamowieniaZk },
       select: { id: true, orderId: true, state: true }, orderBy: { updatedAt: 'asc' }, take: 50,
@@ -226,21 +232,22 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
     for (const { id, orderId, state } of zadania) {
       deps.signal?.throwIfAborted()
       let powod = 'Sprawdź kompletność zamówienia, rezerwację i ustawienia konta.'
-      // „Błąd dokumentu” tylko przy błędzie; oczekiwanie na odczyt w Fakturowni albo na KSeF to zwykłe czekanie
+      // „Błąd” tylko przy błędzie; oczekiwanie na odczyt w Fakturowni albo na KSeF to zwykłe czekanie
       let blad = true
       try {
+        await oznaczGenerowanieDokumentuZk(db, orderId, 'Rozpoczęto generowanie dokumentu.')
         const stan = state === 'UZGODNIONY' ? state : await sprzedaj(db, api, orderId, u, await towary(), now, fetchApi, deps.secrets)
         if (stan === 'CZEKA_KSEF') {
           await db.fakturowniaDokument.updateMany({
             where: { id, completedAt: null, OR: [{ deliveryError: null }, { deliveryError: { not: CZEKA_NA_KSEF } }] },
             data: { deliveryError: CZEKA_NA_KSEF },
           })
-          await zdejmijBladDokumentuZk(db, orderId, 'Dokument wystawiony, czeka na przyjęcie w KSeF.')
+          await oznaczGenerowanieDokumentuZk(db, orderId, 'Dokument wystawiony, czeka na przyjęcie w KSeF.')
           continue
         }
         if (stan === 'UZGODNIONY') {
           if (state !== stan) wynik.dokumenty.wystawione++
-          // sukces: finalizacja zdejmuje „Błąd dokumentu” i przenosi do „Wysłane” w jednej transakcji
+          // sukces: finalizacja zdejmuje „Błąd” i przenosi do „Wysłane” w jednej transakcji
           if (await zakonczDokument(db, api, id, deps, now)) continue
         }
         if (stan === 'CZEKA') {
@@ -252,7 +259,8 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
       }
       wynik.bledy.push(`dokument ${orderId}: ${powod}`)
       await db.fakturowniaDokument.updateMany({ where: { id, completedAt: null }, data: { deliveryError: powod } })
-      // workflow krok 3: paragon/faktura, WZ, PDF albo przekazanie do Allegro się nie udało → „Błąd dokumentu”
+      // workflow krok 3: paragon/faktura, WZ, PDF albo przekazanie do Allegro się nie udało → „Błąd”
+      if (!blad) await oznaczGenerowanieDokumentuZk(db, orderId, powod)
       if (blad) await oznaczBladDokumentuZk(db, orderId, powod).catch((b) => { wynik.bledy.push(`status błędu ${orderId}: ${b instanceof Error ? b.message : String(b)}`.slice(0, 300)) })
     }
   }

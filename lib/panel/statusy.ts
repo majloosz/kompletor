@@ -2,7 +2,7 @@
 // i `StanPlatnosci` (app/ui/statusy.tsx) czytają tylko stąd, więc status zamówienia wygląda tak samo na liście,
 // w pakowaniu i na karcie. Ton to nazwa semantyczna (tokeny `--kolor-<ton>` w app/ui/tokeny.css), nie kolor.
 import type { Carrier, ChannelMode, OrderStatus, PaymentState, Prisma } from '@prisma/client'
-import { STATUSY_BLEDU_ZK } from '../rdzen/statusy-zk'
+import { STATUS_BLAD, STATUSY_TECHNICZNE_ZK } from '../rdzen/statusy-zk'
 
 export type Ton = 'neutralny' | 'info' | 'sukces' | 'ostrzezenie' | 'blad' | 'uwaga' | 'akcent'
 
@@ -168,21 +168,25 @@ export interface ZamowienieDoStatusu {
   companyStatus?: string | null
 }
 
+// Wspólny błąd zachowuje etap roboczy rezerwacji lub dokumentu.
+function pasujeEtapWprost(d: StatusFirmyT, status: OrderStatus): boolean {
+  return d.key === STATUS_BLAD ? status === 'DO_REALIZACJI' || status === 'SPAKOWANE' : d.baseStatus === status
+}
+
 /**
- * Status firmy zamówienia: przypisany wprost (gdy jego status bazowy = status rdzenia), inaczej pierwszy aktywny
- * status z tym statusem bazowym i tym przewoźnikiem, inaczej pierwszy aktywny bez przewoźników. null = żaden
- * nie pasuje (pokazujemy nazwę rdzenia). Brak przewoźnika liczy się jak „bez przewoźnika” (BRAK).
- * Statusy błędów obiegu ZK (`STATUSY_BLEDU_ZK`) zamówienie dostaje tylko wprost, nigdy jako status domyślny etapu.
+ * Status firmy zamówienia: przypisanie wprost zgodne z etapem, następnie pierwszy aktywny status
+ * danego etapu i przewoźnika, następnie status ogólny. null oznacza nazwę rdzenia.
+ * Statusy techniczne obiegu ZK są przypisywane wprost.
  */
 export function wybierzStatusFirmy<T extends StatusFirmyT>(defs: readonly T[], o: ZamowienieDoStatusu): T | null {
   if (o.companyStatus) {
     const d = defs.find((x) => x.key === o.companyStatus)
-    if (d && d.baseStatus === o.status) return d
+    if (d && pasujeEtapWprost(d, o.status)) return d
   }
   const c: Carrier = o.carrier ?? 'BRAK'
   let ogolny: T | null = null
   for (const d of sortujStatusy(defs)) {
-    if (!d.active || d.baseStatus !== o.status || STATUSY_BLEDU_ZK.includes(d.key)) continue
+    if (!d.active || d.baseStatus !== o.status || STATUSY_TECHNICZNE_ZK.includes(d.key)) continue
     if (d.carriers.includes(c)) return d
     if (!d.carriers.length && !ogolny) ogolny = d
   }
@@ -224,9 +228,9 @@ export function warunekStatusuFirmy(defs: readonly StatusFirmyT[], klucz: string
   const chce = d ? d.key : null
   const przew = PRZEWOZNICY_WSZYSCY.filter((c) => (wybierzStatusFirmy(defs, { status: base, carrier: c })?.key ?? null) === chce)
   // przypisanie wprost ważne dla tego statusu bazowego wygrywa z wyliczeniem
-  const wazneWprost = defs.filter((x) => x.baseStatus === base).map((x) => x.key)
+  const wazneWprost = defs.filter((x) => pasujeEtapWprost(x, base)).map((x) => x.key)
   const lub: Prisma.OrderWhereInput[] = []
-  if (d) lub.push({ status: base, companyStatus: d.key })
+  if (d) lub.push({ status: d.key === STATUS_BLAD ? { in: ['DO_REALIZACJI', 'SPAKOWANE'] } : base, companyStatus: d.key })
   if (przew.length) {
     const nosnik: Prisma.OrderWhereInput = przew.includes('BRAK') ? { OR: [{ carrier: { in: [...przew] } }, { carrier: null }] } : { carrier: { in: [...przew] } }
     const bezWprost: Prisma.OrderWhereInput = wazneWprost.length ? { OR: [{ companyStatus: null }, { companyStatus: { notIn: wazneWprost } }] } : {}

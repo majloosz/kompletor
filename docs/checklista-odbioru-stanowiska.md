@@ -157,3 +157,12 @@ Ekran sam sprawdza serwer co 5 s, także przy działającym Wi-Fi. Gdy serwer ni
 - [ ] Sekcje 1–7 przeszły; wyjątki wpisane do protokołu z numerami zamówień.
 - [ ] Status „przyjęte przez Windows” nie jest dowodem wydruku — fizyczne wyjście etykiety potwierdził operator.
 - [ ] Decyzja: automatyczny druk po nadaniu włączony ☐ / tylko ręcznie ☐. Podpis operatora: ________
+
+
+## Weryfikacja obiegu ZK z Fakturownią
+
+- [ ] Zastosuj układ statusów i zapisz. W menu jest jedna pozycja „Błąd” oraz „Generowanie dokumentu”.
+- [ ] Przy częściowym lub zerowym przydziale towaru zamówienie przechodzi do „Błąd”, a karta pokazuje przyczynę. Po uzupełnieniu towaru worker ponawia RES i ustawia status kuriera (nieopłacony przelew wraca do ZK).
+- [ ] W trybie `NADANIE_BEZ_BLOKAD` nadanie w ZK nie zmienia statusu wyłącznie z powodu braku RES i nie uruchamia dokumentu przed spakowaniem.
+- [ ] Po spakowaniu, nadaniu i pobraniu etykiety widać „Generowanie dokumentu”. Awaria PDF powoduje „Błąd”. Po ponowieniu jest „Wysłane”, PDF zapisany, bez drugiego dokumentu i przesyłki.
+- [ ] Licznik i filtr „Błąd” obejmują zamówienia z obu etapów.

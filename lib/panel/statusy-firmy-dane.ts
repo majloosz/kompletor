@@ -136,7 +136,8 @@ export interface StatusWejscie {
 /**
  * Zapis całego ekranu statusów: grupy i statusy w kolejności z formularza (kolejność = sortOrder 10, 20, …). Brak
  * statusu na liście = usunięcie, ale tylko gdy nie ma żadnego zamówienia (inaczej: ukryj). Każdy status rdzenia musi
- * mieć co najmniej jeden aktywny status firmy (status bazowy nie znika z panelu).
+ * mieć co najmniej jeden aktywny status firmy (status bazowy nie znika z panelu). Przy połączeniu dawnych
+ * statusów błędów ZK przypisania są przenoszone w tej samej transakcji.
  */
 export async function zapiszStatusyFirmy(db: Db, wejscie: { grupy: GrupaWejscie[]; statusy: StatusWejscie[] }, actorId: string): Promise<{ statusy: number; grupy: number }> {
   const organizationId = organizationIdOf(db)
@@ -215,6 +216,13 @@ export async function zapiszStatusyFirmy(db: Db, wejscie: { grupy: GrupaWejscie[
     const zostaja = new Set(statusy.map((s) => s.key))
     const usuwane = statusyPrzed.filter((s) => !zostaja.has(s.key))
     for (const u of usuwane) {
+      // Układ obiegu ZK zastępuje dwa dawne statusy wspólnym Błędem.
+      if (statusy.some((s) => s.key === 'BLAD' && s.active && s.baseStatus === 'DO_REALIZACJI') &&
+          ['BLAD_REZERWACJI', 'BLAD_DOKUMENTU'].includes(u.key)) {
+        await tx.order.updateMany({ where: { companyStatus: u.key, status: u.key === 'BLAD_REZERWACJI' ? 'DO_REALIZACJI' : 'SPAKOWANE' }, data: { companyStatus: 'BLAD' } })
+        await tx.order.updateMany({ where: { companyStatus: u.key }, data: { companyStatus: null } })
+        continue
+      }
       const ile = przed.statusy.find((x) => x.key === u.key)?.zamowienia ?? 0
       const wprost = await tx.order.count({ where: { companyStatus: u.key } })
       if (ile || wprost) throw new StatusyError(`Statusu „${u.name}” nie można usunąć: ma zamówienia (${Math.max(ile, wprost)}). Ukryj go zamiast usuwać.`)
