@@ -113,7 +113,7 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 ### Brak wydruku etykiety
 1. [ ] Odłóż paczkę na bok (nie pakuj następnej na tę samą etykietę).
 2. [ ] Nagłówek pakowania: stan drukarki. Strona „Kompletor Druk (ustawienia)”: stan jednym zdaniem + „Ostatnie zdarzenia”. Kolejka Windows drukarki.
-3. [ ] Panel → Druk → „Ostatnie zlecenia”: czy zlecenie jest (oczekuje / przyjęte przez Windows / błąd / wygasło).
+3. [ ] Na ekranie pakowania, pod spakowaną paczką, pasek **„Wydruk etykiety”** pokazuje stan zlecenia tej przesyłki: brak automatycznego zlecenia / oczekuje / przyjęte przez kolejkę Windows / błąd lub nieznany wynik / wygasło, oraz komputer, drukarkę i czy program druku odpowiada. „Przyjęte przez kolejkę Windows” **nie** znaczy, że etykieta wyszła — sprawdź ją na drukarce. Ten sam stan widać w Panel → Druk → „Ostatnie zlecenia”.
 4. [ ] Gdy **na pewno** nic nie wyszło: **„Drukuj ponownie”** (ta sama etykieta, to samo nadanie) albo **„Pobierz PDF”** i druk ręczny.
 5. [ ] Agent nie działa („brak stanu od N min”): „Uruchom ponownie program” na stronie ustawień → wyloguj/zaloguj Windows → `logi\start.log`.
       „Błędna konfiguracja”/„kodem 2” → `Zainstaluj.cmd /nowy`. „Agent druku już działa” bez stanu → usuń `dane\agent.lock`, `Zainstaluj.cmd`.

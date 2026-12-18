@@ -39,7 +39,7 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
 
 #### 1.2. A. Kontrola wydruku przy zamykaniu paczki
 
-- [ ] Na stanowisku pokazać wynik zlecenia dla konkretnej przesyłki. Użyć `lib/wysylka/stan-druku-etykiety.ts`, `lib/druk/klucz-etykiety.ts` i stanu agenta. Rozróżnić brak zlecenia, oczekiwanie, przyjęcie przez Windows, błąd i wygaśnięcie.
+- [x] Na stanowisku pokazać wynik zlecenia dla konkretnej przesyłki. Użyć `lib/wysylka/stan-druku-etykiety.ts`, `lib/druk/klucz-etykiety.ts` i stanu agenta. Rozróżnić brak zlecenia, oczekiwanie, przyjęcie przez Windows, błąd i wygaśnięcie. Zrobione: pasek „Wydruk etykiety” w `app/(stanowisko)/stanowisko/druk-paczki.tsx` (dane z `drukPaczki()` w `lib/wysylka/druk-paczki.ts`), testy jednostkowe w `lib/wysylka/druk-paczki.test.ts`.
 - [ ] Na wzór [ekranu zamkniętej paczki](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/bench/components/bench-closed.tsx) wstrzymać automatyczne otwieranie następnej paczki przy problemie z drukiem. Dać wybór sprawdzenia kolejki, ponownego wydruku tej samej etykiety, drukarki zapasowej lub odłożenia paczki do wyjaśnienia. Przy nieznanym wyniku najpierw sprawdzić, czy etykieta już wyszła.
 - [ ] Zachować ustalony moment sprzedaży. Dla całego spakowanego zamówienia wystarczą gotowa etykieta i numer przesyłki. Problem z drukiem pozostaje widoczny również po zmianie statusu na „Wysłane”.
 
