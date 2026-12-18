@@ -337,6 +337,25 @@ describe('zapis z włączonym wyłącznikiem (atrapa)', () => {
     expect(a.calls[0]!.body).not.toHaveProperty('cod')
   })
 
+  // decyzja Miłosza 2026-12-18: karton usługi standardowej ubezpieczony do wartości towaru, także ponad darmowy limit
+  it('profil: ubezpieczenie do wartości towaru ponad darmowy limit i bez wpisu limitu; EUR i brak wartości = bez', async () => {
+    const a = inpostAtrapa()
+    const ad = adapter(INPOST_SHIPX_ZAPIS_KEY, a.fetchImpl, { zapisWlaczony: true, bezplatneUbezpieczenie: 'inpost_locker_standard:PLN:100' })
+    if (!hasShipmentCreator(ad)) throw new Error('bez shipment.create')
+    const karton = { ...PARCEL, profilPaczkiId: 'maly' }
+    await ad.createShipment({ ...REQ, parcel: karton, wartoscZamowienia: 450, waluta: 'PLN' }, 'p1')
+    expect(a.calls[0]!.body).toMatchObject({ insurance: { amount: 450, currency: 'PLN' } })
+    const b = inpostAtrapa()
+    const bez = adapter(INPOST_SHIPX_ZAPIS_KEY, b.fetchImpl, { zapisWlaczony: true })
+    if (!hasShipmentCreator(bez)) throw new Error('bez shipment.create')
+    await bez.createShipment({ ...REQ, parcel: karton, wartoscZamowienia: 450, waluta: 'PLN' }, 'p2')
+    expect(b.calls[0]!.body).toMatchObject({ insurance: { amount: 450, currency: 'PLN' } })
+    await bez.createShipment({ ...REQ, parcel: karton, wartoscZamowienia: 450, waluta: 'EUR' }, 'p3')
+    expect(b.calls[1]!.body).not.toHaveProperty('insurance')
+    await bez.createShipment({ ...REQ, parcel: karton, waluta: 'PLN' }, 'p4')
+    expect(b.calls[2]!.body).not.toHaveProperty('insurance')
+  })
+
   it('POST z referencją; OK z id przesyłki; wynik bez danych odbiorcy', async () => {
     const a = inpostAtrapa()
     const ad = wlaczony(a)

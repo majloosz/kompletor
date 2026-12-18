@@ -192,6 +192,10 @@ describe('buildShipmentPayload', () => {
     expect(() => buildShipmentPayload(parcel, ODBIORCA, ust, ['pobranie_ubezpieczenie'])).toThrow(/pobranie_punkt/)
     const b = buildShipmentPayload(parcel, ODBIORCA, ust, ['pobranie_punkt', 'pobranie_ubezpieczenie'])
     expect(b).toMatchObject({ cod: { amount: 120, currency: 'PLN' }, insurance: { amount: 120, currency: 'PLN' } })
+    // wartość towaru wyższa niż pobranie (decyzja 2026-12-18): ubezpieczenie do wartości towaru, nigdy poniżej pobrania
+    const potwierdzone = ['pobranie_punkt', 'pobranie_ubezpieczenie']
+    expect(buildShipmentPayload(parcel, ODBIORCA, { ...ust, ubezpieczenie: 150 }, potwierdzone)).toMatchObject({ cod: { amount: 120 }, insurance: { amount: 150, currency: 'PLN' } })
+    expect(buildShipmentPayload(parcel, ODBIORCA, { ...ust, ubezpieczenie: 80 }, potwierdzone)).toMatchObject({ insurance: { amount: 120, currency: 'PLN' } })
   })
 
   it('BLAD nie przechodzi nawet z potwierdzeniem; komunikat bez danych odbiorcy', () => {

@@ -21,7 +21,7 @@ import { KOD_PROBLEMU_TELEFONU, problemTelefonu } from './telefon'
 import { DPD_PICKUP } from './dpd'
 import { czyPunktShipx } from './inpost'
 import { problemKraju } from './kraj'
-import { problemUbezpieczeniaPobrania } from './zlecenie'
+import { problemUbezpieczeniaPobrania, ubezpieczenieBaseCourier } from './zlecenie'
 import { obiekt } from '../pomocniki/json'
 import { profilePaczki } from './profile-paczki-baza'
 import { darmoweUbezpieczenie } from './ubezpieczenie'
@@ -269,7 +269,8 @@ export async function prepareForOrder(
   const punkt = shipx ? czyPunktShipx(parcel.courierCode) : !!parcel.pickupPoint || parcel.courierCode === DPD_PICKUP || z.carrier === 'PACZKOMATY'
   const kr = problemKraju(regula.adapterKey, kraj, { punkt, pobranie: parcel.codAmount !== null, kodPocztowy: opcje.odbiorca?.kodPocztowy ?? null })
   if (kr) parcel.problems.push(kr)
-  const ubezp = problemUbezpieczeniaPobrania(regula.adapterKey, parcel.codAmount, profil ? bezplatne : regula.config['ubezpieczenie'])
+  const cover = ubezpieczenieBaseCourier({ profil: !!profil, ...(wartoscZamowienia !== undefined ? { wartoscZamowienia } : {}), waluta: o.currency, pobranie: parcel.codAmount, usluga: parcel.courierCode }, regula.config)
+  const ubezp = problemUbezpieczeniaPobrania(regula.adapterKey, parcel.codAmount, cover)
   if (ubezp) parcel.problems.push(ubezp)
   if (wybrany.zaDuze) parcel.problems.push({ kod: 'gabaryt_za_duzy', poziom: 'BLAD', tekst: wybrany.zaDuze })
   else if (wybrany.zPodpowiedzi) parcel.problems.push({ kod: 'gabaryt_podpowiedz', poziom: 'OSTRZEZENIE', tekst: `Gabaryt ${GABARYTY[wybrany.gabaryt]} to podpowiedź: paczka nie przeszła ćwiczenia pakowania.` })

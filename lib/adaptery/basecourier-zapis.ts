@@ -11,12 +11,11 @@
 // sprawdza wpisany numer w Base Courier (`confirmManual`: istnieje i ma tę referencję), zanim host zapisze przesyłkę.
 //
 // Dane odbiorcy są tylko w argumencie `createShipment`, w pamięci; wynik i błędy ich nie mają.
-import { darmoweUbezpieczenie } from '../wysylka/ubezpieczenie'
 import { BaseCourierZapis, BASE_COURIER_ID_RE, NUMER_LISTU_RE, type PrinterType, type PrzesylkaBaseCourier, type StatusBaseCourier } from '../zrodla/basecourier-zapis'
 import { parseNadawca } from '../wysylka/zlecenie-dpd'
 import { powodKraju, WYJSCIE_ZAGRANICA } from '../wysylka/kraj'
 import { ocenaTelefonu, WYMOG_TELEFONU } from '../wysylka/telefon'
-import { buildCreateOrderPayload, kontoPobranPoprawne, parseUbezpieczenie, opisNumerowZamowienia, rozdzielAdres, zRozdzielonymAdresem, zawartoscMaReferencje, zawartoscPrzesylki, type NadawcaBaseCourier, type OdbiorcaPrzesylki, type PlatnoscBaseCourier } from '../wysylka/zlecenie'
+import { buildCreateOrderPayload, kontoPobranPoprawne, ubezpieczenieBaseCourier, opisNumerowZamowienia, rozdzielAdres, zRozdzielonymAdresem, zawartoscMaReferencje, zawartoscPrzesylki, type NadawcaBaseCourier, type OdbiorcaPrzesylki, type PlatnoscBaseCourier } from '../wysylka/zlecenie'
 import { parseOknoPodjazdu, parseTerminyPodjazdu, wybierzPodjazd, type Podjazd } from '../wysylka/podjazd'
 import type { Carrier } from '@prisma/client'
 import { BASE_COURIER_DEFINITION, BASE_COURIER_MANIFEST } from './basecourier'
@@ -66,7 +65,7 @@ export const BASE_COURIER_ZAPIS_MANIFEST: AdapterManifest = {
   trackReportsDelivered: true,
   config: [
     ...BASE_COURIER_MANIFEST.config,
-    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity bezpłatnej deklaracji wartości dla kartonów według umowy, np. inpost:PLN:100,paczkomaty:PLN:100. Puste pole pomija opcjonalną ochronę.' },
+    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity ubezpieczenia w cenie przesyłki według umowy, np. inpost:PLN:100,paczkomaty:PLN:100. Ubezpieczenie idzie do wartości towaru niezależnie od limitu; dla DPD limit (domyślnie dpd:PLN:1000) jest górną granicą, powyżej Kompletor nie dokłada płatnego.' },
     { key: 'zapisWlaczony', type: 'boolean', required: false, description: 'wyłącznik: tak = Kompletor zamawia przesyłki w Base Courier (płatne) i pobiera etykiety; brak = nie' },
     { key: 'nadawca', type: 'json', required: false, description: 'obiekt JSON z Organization.settings.nadawca (wstawia host przy tworzeniu adaptera)' },
     { key: 'kontoPobran', type: 'string', required: false, description: 'rachunek firmy na zwrot pobrań (26 cyfr); bez niego przesyłki z pobraniem nie powstają', pattern: /^(PL)?[\d ]{26,40}$/i },
@@ -85,7 +84,7 @@ export const BASE_COURIER_ZAPIS_MANIFEST: AdapterManifest = {
       key: 'ubezpieczenie',
       type: 'string',
       required: false,
-      description: 'ubezpieczenie przesyłki (może podnieść cenę): puste = bez, „pobranie” = na kwotę pobrania, liczba = kwota w zł',
+      description: 'ubezpieczenie przesyłki bez profilu paczki (może podnieść cenę): puste = do wartości towaru, przy pobraniu co najmniej kwota pobrania, DPD do 1000 zł; „pobranie” = na kwotę pobrania; liczba = stała kwota w zł',
       pattern: /^(pobranie|\d+([.,]\d{1,2})?)?$/i,
     },
     {
@@ -258,9 +257,8 @@ class BaseCourierZapisAdapter implements ChannelAdapter, ShipmentPreparer, Shipm
         platnosc,
         bezPodjazdu: !zPodjazdem,
         podjazd: p.podjazd,
-        ubezpieczenie: req.parcel.profilPaczkiId
-          ? (req.waluta === 'PLN' ? darmoweUbezpieczenie(req, this.config['bezplatneUbezpieczenie'], req.parcel.courierCode) : null)
-          : parseUbezpieczenie(this.config['ubezpieczenie']),
+        // decyzja 2026-12-18: cover do wartości towaru (co najmniej pobranie; DPD do 1000 zł), także przy profilu i bez pobrania
+        ubezpieczenie: ubezpieczenieBaseCourier({ profil: !!req.parcel.profilPaczkiId, wartoscZamowienia: req.wartoscZamowienia, waluta: req.waluta, pobranie: req.parcel.codAmount, usluga: req.parcel.courierCode }, this.config),
       })
     } catch (e) {
       return { kind: 'TRWALY', reference, message: e instanceof Error ? e.message : String(e) }

@@ -578,4 +578,58 @@ describe('Pełny obieg zamówienia ZK', () => {
     await expectInvariants(db)
     zapiszWynikProby('Anulowanie', 'zaliczony', identyfikatory)
   })
+
+  it.each([
+    { etap: 'przed pakowaniem', pakowanie: false },
+    { etap: 'po spakowaniu, przed nadaniem', pakowanie: true },
+  ])('anulowanie Allegro PA $etap zwalnia RES bez sprzedaży i nadania', async ({ pakowanie }) => {
+    // Preset testowy ma status przewoźnika DO_REALIZACJI_ALLEGRO, ale nie statusy obiegu ZK.
+    await db.orderStatusDef.createMany({ data: [
+      { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' },
+      { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+      { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+    ] })
+    const obieg = await uruchom('Allegro PA')
+    const { orderId, externalId, productId, al, fk, poll, wykonaj } = obieg
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+      status: 'DO_REALIZACJI', companyStatus: 'ZK',
+    })
+    const resId = await potwierdzRezerwacje(obieg)
+    // Po poprawnej rezerwacji workflow ustawia status kuriera; w tym presecie
+    // jest to ogólne DO_REALIZACJI, nie DO_REALIZACJI_ALLEGRO.
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+      status: 'DO_REALIZACJI', companyStatus: 'DO_REALIZACJI',
+    })
+    if (pakowanie) await spakuj(obieg)
+    expect(await obieg.status()).toBe(pakowanie ? 'SPAKOWANE' : 'DO_REALIZACJI')
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
+    expect(await stockOf(db, productId)).toMatchObject({ physical: 10, reserved: 2 })
+
+    const updatedAt = minutesLater(4).toISOString()
+    const form = al.base.forms.get(externalId)!
+    al.base.forms.set(externalId, { ...form, status: 'CANCELLED', updatedAt })
+    al.base.addEvent(externalId, 'BUYER_CANCELLED', updatedAt)
+    expect(await poll(minutesLater(5))).toMatchObject({ zmiany: 1, nowe: 0, doPonowienia: 0, bledyTrwale: 0 })
+    expect(await obieg.status()).toBe('ANULOWANE')
+    expect((await wykonaj()).bledy).toEqual([])
+    expect((await wykonaj()).bledy).toEqual([])
+
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+      status: 'ANULOWANE', cancelReason: 'CANCELLED', pendingAction: null,
+    })
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+    expect(await stockOf(db, productId)).toMatchObject({ physical: 10, reserved: 0 })
+    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+    expect(await zleceniaDruku(orderId)).toEqual([])
+    expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+    expect(await obieg.wydane()).toEqual([])
+    expect(fk.dokumenty).toHaveLength(0)
+    expect(fk.faktury).toHaveLength(0)
+    expect(fk.dokumentyAllegro).toEqual([])
+    expect(fk.linki).toEqual([])
+    expect(fk.wysylki).toBe(0)
+    expect(al.created).toEqual([])
+    await expectInvariants(db)
+  }, 60_000)
 })

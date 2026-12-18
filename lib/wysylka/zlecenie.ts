@@ -15,11 +15,12 @@
 // Dokumentacja oznacza `account` i `taker_point` jako wymagane: `taker_point` idzie zawsze (pusty tekst bez punktu, jak
 // formularz wtyczki), `account` zawsze, gdy firma ma poprawny rachunek zwrotu pobrań. [NIEPEWNE] czy API przyjmie
 // przesyłkę bez pobrania i bez `account` (dokumentacja tego nie rozstrzyga; konto ma rachunek w profilu): do sandboxa.
-// `cover` (ubezpieczenie) tylko, gdy firma je włączy (`ubezpieczenie` w regule; wtyczka liczy je osobno i może podnosić
-// cenę). `foreign: '0'` jak formularz wtyczki (wycena przyjmuje `'0'` i `'local'`; dokumentacja ma enum `local`/`foreign`).
+// `cover` (ubezpieczenie) do wartości towaru, przy pobraniu co najmniej kwota pobrania, DPD najwyżej 1000 zł w cenie
+// (decyzja 2026-12-18, `ubezpieczenieBaseCourier`); jawne ustawienie `ubezpieczenie` w regule bez profilu ma pierwszeństwo. `foreign: '0'` jak formularz wtyczki (wycena przyjmuje `'0'` i `'local'`; dokumentacja ma enum `local`/`foreign`).
 // Wycena: pobranie 5 001 zł przechodzi bez `cover`, DPD do drzwi przy 10 001 zł chce `cover` ≥ pobrania. Bez `auth`:
 // to dokłada klient HTTP.
 import type { PreparedParcel, ShipmentProblem } from '../adaptery/kontrakt'
+import { ubezpieczenieDoWartosci } from './ubezpieczenie'
 
 /**
  * Odbiorca przesyłki. Ulica, numer domu, kod i miasto mogą być null tylko przy dostawie do punktu odbioru
@@ -72,13 +73,13 @@ export interface OpcjeZleceniaBaseCourier {
    * i minuty jako dwucyfrowy tekst jak klucze `hours` / `minutes` z `getPickupDateOptions`. null = podjazd bez daty.
    */
   podjazd?: { data: string; odMin: number; doMin: number } | null
-  /** Ubezpieczenie (`cover`): null = bez (domyślnie), 'pobranie' = kwota pobrania (tylko przy pobraniu), liczba = kwota zł. */
+  /** Ubezpieczenie (`cover`, wynik `ubezpieczenieBaseCourier`): null = bez, 'pobranie' = kwota pobrania (tylko przy pobraniu), liczba = kwota zł. */
   ubezpieczenie?: UbezpieczenieBaseCourier
 }
 
 export type UbezpieczenieBaseCourier = number | 'pobranie' | null
 
-/** Ustawienie reguły `ubezpieczenie`: puste = bez, „pobranie” = jak pobranie, liczba = kwota zł; inne = null. */
+/** Ustawienie reguły `ubezpieczenie`: puste = brak jawnego ustawienia (null; wtedy do wartości towaru), „pobranie” = jak pobranie, liczba = kwota zł; inne = null. */
 export function parseUbezpieczenie(v: unknown): UbezpieczenieBaseCourier {
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null
   if (typeof v !== 'string' || !v.trim()) return null
@@ -89,9 +90,24 @@ export function parseUbezpieczenie(v: unknown): UbezpieczenieBaseCourier {
 }
 
 /**
- * Podgląd przesyłki Base Courier za pobraniem bez ustawienia `ubezpieczenie`: część przewoźników (np. paczkomaty) odrzuca
- * wtedy zlecenie („należy dodać ubezpieczenie o wartości pobrania”). Tylko informacja (INFO): nie blokuje i nie włącza
- * ubezpieczenia samo, bo ubezpieczenie może podnieść cenę, a nie każdy przewoźnik go wymaga.
+ * `cover` Base Courier (decyzja Miłosza 2026-12-18: ubezpieczenie do wartości towaru). Bez profilu paczki jawne ustawienie
+ * reguły `ubezpieczenie` („pobranie” albo kwota) zostaje jak dotąd; puste = do wartości towaru. Profil paczki nie bierze
+ * ustawienia `ubezpieczenie` (jak dotąd), tylko wartość towaru. Kwota: `ubezpieczenieDoWartosci` (PLN, co najmniej
+ * pobranie, DPD do 1000 zł albo do wpisu `dpd:PLN:…` w `bezplatneUbezpieczenie`). Brak waluty w requeście = PLN (kontrakt).
+ */
+export function ubezpieczenieBaseCourier(
+  d: { profil: boolean; wartoscZamowienia?: number; waluta?: string | null; pobranie: number | null; usluga: string | null | undefined },
+  config: Record<string, unknown>,
+): UbezpieczenieBaseCourier {
+  const jawne = d.profil ? null : parseUbezpieczenie(config['ubezpieczenie'])
+  if (jawne !== null) return jawne
+  return ubezpieczenieDoWartosci({ wartoscZamowienia: d.wartoscZamowienia, waluta: d.waluta ?? 'PLN', pobranie: d.pobranie }, config['bezplatneUbezpieczenie'], d.usluga)
+}
+
+/**
+ * Podgląd przesyłki Base Courier za pobraniem, gdy `cover` nie wyjdzie wcale (np. waluta inna niż PLN): część przewoźników
+ * (np. paczkomaty) odrzuca wtedy zlecenie („należy dodać ubezpieczenie o wartości pobrania”). Tylko informacja (INFO).
+ * Argument `ubezpieczenie` = wynik `ubezpieczenieBaseCourier` (albo surowe ustawienie reguły).
  */
 export function problemUbezpieczeniaPobrania(adapterKey: string | null | undefined, codAmount: number | null, ubezpieczenie: unknown): ShipmentProblem | null {
   if (adapterKey !== 'basecourier.zapis.v1' || codAmount === null || !(codAmount > 0) || parseUbezpieczenie(ubezpieczenie) !== null) return null
