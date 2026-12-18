@@ -8,6 +8,8 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Wysyłka
 
+- **Zapis odbiorów kurierów** (2026-12-18): po zapisie godzin, dni i aktywności odbioru formularz pokazuje harmonogram odczytany z bazy. Anulowanie przywraca ostatni zapis, a błędy odbioru są widoczne przy polach. Odbiory i reguły przewoźników zapisują się w jednej transakcji.
+
 - **Tryb nadania bez blokad (pilotaż)** (2026-12-18, decyzja Miłosza po teście stanowiska druku): przycisk gabarytu, „Utwórz przesyłkę” i akcja masowa tworzą przesyłkę i etykietę także dla zamówienia w ZK (bez RES w Fakturowni, bez dokumentu) i dla konta w „Tylko podgląd” / bez `EKRANY_PRACA`. Statusy, dokumenty, stany i zapis do kanałów bez zmian; ochrona przed drugą przesyłką zostaje. Domyślnie włączony; `NADANIE_BEZ_BLOKAD=0` (web i worker) przywraca pełne blokady. Opis: [Przesyłki](docs/przesylki.md), „Tryb nadania bez blokad”.
 - **Domyślna reguła Wysyłam z Allegro z modułem nadawania** (2026-12-17, `95ec56e`, PR #16): nowa firma dostaje `allegro.wysylam.zapis.v1` zamiast podglądu `allegro.wysylam.v1`. Nadawanie dalej wymaga przełącznika „Nadawanie z Kompletora”, konta w trybie pracy i funkcji „Nadawanie Wysyłam z Allegro” w autoryzacji konta. Reguły istniejących firm bez zmian.
 - **InPost dla Allegro przez ShipX** (2026-12-14, `0fdb5cc`, `730bab1`, PR #13): paczkomat, miniKurier24 i Kurier24 z Allegro idą usługami `inpost_*_allegro` z mailem kupującego z Allegro; reguły ShipX mają pierwszeństwo przed ogólną regułą Allegro, także w planie przeprowadzki z BaseLinkera. Sprawdzone na atrapie, bez potwierdzenia na sandboksie ShipX.

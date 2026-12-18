@@ -50,6 +50,7 @@ export function PasekZapisu({
   zapisz = 'Zapisz zmiany',
   anuluj = 'Anuluj',
   oczekuje,
+  zapisano,
   zawszeAktywny,
   opis,
   ukryjBezZmian,
@@ -59,6 +60,8 @@ export function PasekZapisu({
   zapisz?: string
   anuluj?: string
   oczekuje?: boolean
+  /** Wynik akcji, jeśli błędny zapis ma pozostawić niezapisane zmiany. */
+  zapisano?: boolean
   /** np. formularz pusty do wypełnienia */
   zawszeAktywny?: boolean
   opis?: string
@@ -105,7 +108,7 @@ export function PasekZapisu({
   // po zakończonym zapisie bieżące wartości są nowym stanem zapisanym (także gdy React nie zresetował formularza)
   const bylo = useRef(trwa)
   useEffect(() => {
-    if (bylo.current && !trwa) {
+    if (bylo.current && !trwa && zapisano !== false) {
       const f = form()
       if (f) {
         zapisany.current = zrzut(f)
@@ -113,7 +116,7 @@ export function PasekZapisu({
       }
     }
     bylo.current = trwa
-  }, [trwa, form])
+  }, [trwa, form, zapisano])
 
   useEffect(() => {
     if (!zmiany) return

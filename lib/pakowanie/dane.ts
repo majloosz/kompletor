@@ -432,20 +432,22 @@ export async function pickupSettings(db: Db): Promise<PickupScheduleT[]> {
 }
 
 /** Zapis harmonogramu przewoźnika (po zapisie wartość nie jest już przykładowa); zmiana w AuditLog. */
-export async function saveCarrierPickup(db: Db, s: PickupScheduleT, actorId: string): Promise<void> {
+export async function saveCarrierPickup(db: Db, s: PickupScheduleT, actorId: string, transakcja?: Prisma.TransactionClient): Promise<void> {
   assertOrg(db)
   if (!isPickupCarrier(s.carrier)) throw new Error(`Nieznany przewoźnik: ${s.carrier}`)
   const clean: PickupScheduleT = { ...s, weekdays: [...new Set(s.weekdays)].sort((a, b) => a - b), example: false }
   validateSchedule(clean)
   const organizationId = organizationIdOf(db)
-  await db.$transaction(async (tx) => {
+  const zapisz = async (tx: Prisma.TransactionClient) => {
     const before = await tx.carrierPickup.findUnique({ where: { organizationId_carrier: { organizationId, carrier: s.carrier } } })
     const data = { weekdays: clean.weekdays, pickupMinute: clean.pickupMinute, promiseUntilMinute: clean.promiseUntilMinute, active: clean.active, example: false }
     const after = await tx.carrierPickup.upsert({ where: { organizationId_carrier: { organizationId, carrier: s.carrier } }, create: { carrier: s.carrier, ...data }, update: data })
     await tx.auditLog.create({
       data: { entity: 'CarrierPickup', entityId: s.carrier, actorId, before: before ? (scheduleOf(before) as unknown as Prisma.InputJsonValue) : undefined, after: scheduleOf(after) as unknown as Prisma.InputJsonValue },
     })
-  })
+  }
+  if (transakcja) await zapisz(transakcja)
+  else await db.$transaction(zapisz)
 }
 
 // ─── Strefa produktu ─────────────────────────────────────────────────────────

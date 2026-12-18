@@ -4,7 +4,6 @@
 // Tylko z uprawnieniem `ustawienia` (inni dostają 404).
 import { NaglowekStrony, Karta, PrzyciskLink } from '@/app/ui'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
-import { CARRIER_SHORT, formatHm } from '@/lib/pakowanie/harmonogram'
 import { pickupSettings } from '@/lib/pakowanie/dane'
 import { CARRIER_LABEL, CHANNEL_LABEL, STATUS_LABEL } from '@/lib/panel/format'
 import { requirePermission } from '@/lib/panel/kontekst'
@@ -77,7 +76,7 @@ export default async function Przewoznicy() {
         pary={paryNadaniaPoPakowaniu(org?.settings)}
       />
       <FormularzPrzewoznikow
-        odbiory={odbiory.map((s) => ({ carrier: s.carrier, nazwa: CARRIER_SHORT[s.carrier], opis: CARRIER_LABEL[s.carrier], weekdays: s.weekdays, od: formatHm(s.pickupMinute), wyslemy: formatHm(s.promiseUntilMinute), active: s.active, example: !!s.example }))}
+        odbiory={odbiory}
         reguly={reguly}
         kanaly={KANALY_W_REGULE.map((c) => ({ wartosc: c, etykieta: CHANNEL_LABEL[c] }))}
         przewoznicy={PRZEWOZNICY_W_REGULE.map((c) => ({ wartosc: c, etykieta: CARRIER_LABEL[c] }))}
