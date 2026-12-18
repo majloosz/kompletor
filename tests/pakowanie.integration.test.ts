@@ -353,7 +353,7 @@ describe('kolejka pakowania na bazie', () => {
   it('ustawienia odbiorów: walidacja, zapis zdejmuje „przykładowe”, zmiana w historii; przewoźnik bez wiersza = wyłączony', async () => {
     await a.carrierPickup.deleteMany({ where: { carrier: 'OSOBISTY' } })
     const before = await pickupSettings(a)
-    expect(before.map((s) => s.carrier)).toEqual(['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER'])
+    expect(before.map((s) => s.carrier)).toEqual(['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER', 'ORLEN_PACZKA', 'DHL'])
     expect(before.find((s) => s.carrier === 'DPD')!.example).toBe(true)
     expect(before.find((s) => s.carrier === 'OSOBISTY')!.active).toBe(false)
     await expect(saveCarrierPickup(a, { carrier: 'DPD', weekdays: [1], pickupMinute: 600, promiseUntilMinute: 700, active: true }, 'u')).rejects.toThrow(/później niż odbiór/)
@@ -405,24 +405,46 @@ describe('kolejka pakowania na bazie', () => {
     }
   })
 
-  it('wiersz odbioru „Orlen Paczka” tylko u firmy, która go używa (reguła, klucz konta albo zapisany harmonogram)', async () => {
+  it('wiersze odbioru „Orlen Paczka” i „DHL” zawsze, bez reguły i klucza konta; zapis ich godzin działa', async () => {
     const lista = async (db: PrismaClient) => (await pickupSettings(db)).map((s) => s.carrier)
-    // firma bez Orlenu (jak ACME): bez wiersza
-    expect(await lista(a)).not.toContain('ORLEN_PACZKA')
-    expect(await lista(b)).not.toContain('ORLEN_PACZKA')
-    // reguła przewoźnika Orlen w firmie A → wiersz u A (wyłączony, godziny domyślne), B dalej bez
-    await a.carrierRule.create({ data: { priority: 900, carrier: 'ORLEN_PACZKA', shippingModule: 'ORLEN_PACZKA', adapterKey: 'orlenpaczka.v1' } })
-    expect((await pickupSettings(a)).find((s) => s.carrier === 'ORLEN_PACZKA')).toMatchObject({ active: false, example: false, pickupMinute: 14 * 60 })
-    expect(await lista(b)).not.toContain('ORLEN_PACZKA')
-    // klucz konta Orlenu (także drugie konto z sufiksem) w firmie B → wiersz u B
-    await b.integrationSecret.create({ data: { name: 'ORLEN_PARTNER_ID_MAG2', ciphertext: Buffer.from('x'), iv: Buffer.alloc(12), authTag: Buffer.alloc(16) } })
-    expect(await lista(b)).toContain('ORLEN_PACZKA')
-    // po usunięciu reguły zapisany harmonogram trzyma wiersz (nie znika po cichu)
-    await saveCarrierPickup(a, { carrier: 'ORLEN_PACZKA', weekdays: [1, 2, 3, 4, 5], pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, active: true }, 'u-a')
-    await a.carrierRule.deleteMany({ where: { carrier: 'ORLEN_PACZKA' } })
-    expect((await pickupSettings(a)).find((s) => s.carrier === 'ORLEN_PACZKA')).toMatchObject({ active: true, pickupMinute: 15 * 60 })
+    // firma bez reguł i kluczy Orlenu/DHL (Orlen nadawany przez Base Courier albo Wysyłam z Allegro): wiersze są
+    expect(await a.carrierRule.count({ where: { carrier: { in: ['ORLEN_PACZKA', 'DHL'] } } })).toBe(0)
+    expect(await a.integrationSecret.count({ where: { name: { startsWith: 'ORLEN_' } } })).toBe(0)
+    for (const db of [a, b]) {
+      const odbiory = await pickupSettings(db)
+      for (const carrier of ['ORLEN_PACZKA', 'DHL'] as const) {
+        expect(odbiory.find((s) => s.carrier === carrier)).toMatchObject({ active: false, example: false, pickupMinute: 14 * 60, promiseUntilMinute: 13 * 60 })
+      }
+    }
     // przewoźnicy podstawowi zawsze na liście, w tej samej kolejności
-    expect((await lista(a)).slice(0, 6)).toEqual(['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER'])
+    expect((await lista(a)).slice(0, 8)).toEqual(['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER', 'ORLEN_PACZKA', 'DHL'])
+    // zapis godzin Orlenu i DHL: tylko w firmie A, zmiana w historii
+    await saveCarrierPickup(a, { carrier: 'ORLEN_PACZKA', weekdays: [1, 2, 3, 4, 5], pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, active: true }, 'u-a')
+    await saveCarrierPickup(a, { carrier: 'DHL', weekdays: [5, 1, 3], pickupMinute: 16 * 60 + 30, promiseUntilMinute: 15 * 60, active: true }, 'u-a')
+    const poZapisie = await pickupSettings(a)
+    expect(poZapisie.find((s) => s.carrier === 'ORLEN_PACZKA')).toMatchObject({ active: true, pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, example: false })
+    expect(poZapisie.find((s) => s.carrier === 'DHL')).toMatchObject({ active: true, weekdays: [1, 3, 5], pickupMinute: 990, promiseUntilMinute: 900, example: false })
+    expect(await a.auditLog.count({ where: { entity: 'CarrierPickup', entityId: 'DHL' } })).toBe(1)
+    expect((await pickupSettings(b)).find((s) => s.carrier === 'DHL')).toMatchObject({ active: false })
+    // „Przyjechał DHL” zamyka dzisiejszy odbiór DHL
+    expect(await markCarrierArrived(a, { carrier: 'DHL', actorId: 'u-a', actorName: 'Ala', now: NOW })).toMatchObject({ created: true, arrival: { carrier: 'DHL' } })
+  })
+
+  it('wiersz odbioru GLS tylko u firmy, która go używa (reguła, klucz konta albo zapisany harmonogram)', async () => {
+    const lista = async (db: PrismaClient) => (await pickupSettings(db)).map((s) => s.carrier)
+    expect(await lista(a)).not.toContain('GLS')
+    expect(await lista(b)).not.toContain('GLS')
+    // reguła przewoźnika GLS w firmie A → wiersz u A (wyłączony, godziny domyślne), B dalej bez
+    await a.carrierRule.create({ data: { priority: 900, carrier: 'GLS', shippingModule: 'GLS_ADE', adapterKey: 'gls.ade.v1' } })
+    expect((await pickupSettings(a)).find((s) => s.carrier === 'GLS')).toMatchObject({ active: false, example: false, pickupMinute: 14 * 60 })
+    expect(await lista(b)).not.toContain('GLS')
+    // klucz konta GLS (także drugie konto z sufiksem) w firmie B → wiersz u B
+    await b.integrationSecret.create({ data: { name: 'GLS_USER_MAG2', ciphertext: Buffer.from('x'), iv: Buffer.alloc(12), authTag: Buffer.alloc(16) } })
+    expect(await lista(b)).toContain('GLS')
+    // po usunięciu reguły zapisany harmonogram trzyma wiersz (nie znika po cichu)
+    await saveCarrierPickup(a, { carrier: 'GLS', weekdays: [1, 2, 3, 4, 5], pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, active: true }, 'u-a')
+    await a.carrierRule.deleteMany({ where: { carrier: 'GLS' } })
+    expect((await pickupSettings(a)).find((s) => s.carrier === 'GLS')).toMatchObject({ active: true, pickupMinute: 15 * 60 })
   })
 
   it('seed ACME zakłada godziny właściciela (DPD 12:00, InPost 15:30, Allegro 14:00) i przykładowe reguły stref tylko firmie, która nie ma żadnych', async () => {

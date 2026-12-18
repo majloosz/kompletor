@@ -5,16 +5,17 @@ import type { Carrier } from '@prisma/client'
 import { addDays, fromWarsaw, polishHolidays, toWarsaw, type IsoDay } from '../rdzen/kalendarz'
 
 /** Przewoźnicy, którym magazyn wydaje paczki (bez BRAK). */
-export const PICKUP_CARRIERS = ['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER', 'ORLEN_PACZKA', 'GLS', 'POCZTA_POLSKA'] as const satisfies readonly Carrier[]
+export const PICKUP_CARRIERS = ['DPD', 'PACZKOMATY', 'ALLEGRO', 'DPD_EMPIK', 'OSOBISTY', 'INPOST_KURIER', 'ORLEN_PACZKA', 'DHL', 'GLS', 'POCZTA_POLSKA'] as const satisfies readonly Carrier[]
 export type PickupCarrier = (typeof PICKUP_CARRIERS)[number]
 
 /**
  * Przewoźnicy „na żądanie”: wiersz odbioru w Ustawienia → Przewoźnicy pokazujemy tylko firmie, która
  * z nich korzysta: ma zapisany harmonogram, regułę przewoźnika albo klucz konta (prefiks nazwy sekretu, także drugie
- * konto z sufiksem). Firma bez Orlenu nie widzi pustego, wyłączonego wiersza.
+ * konto z sufiksem). Firma bez GLS nie widzi pustego, wyłączonego wiersza.
+ * Orlen Paczka i DHL są zawsze widoczne (jak DPD i InPost): firma nadaje je często przez moduł zewnętrzny (Base Courier,
+ * Wysyłam z Allegro), bez własnego klucza i bez reguły z tym przewoźnikiem, a kurier i tak przyjeżdża po paczki.
  */
 export const PICKUP_CARRIERS_NA_ZADANIE: Partial<Record<PickupCarrier, { prefiksSekretu: string }>> = {
-  ORLEN_PACZKA: { prefiksSekretu: 'ORLEN_' },
   GLS: { prefiksSekretu: 'GLS_' },
   POCZTA_POLSKA: { prefiksSekretu: 'ENADAWCA_' },
 }
@@ -29,6 +30,7 @@ export const CARRIER_SHORT: Record<Carrier, string> = {
   ORLEN_PACZKA: 'Orlen Paczka',
   GLS: 'GLS',
   POCZTA_POLSKA: 'Poczta Polska',
+  DHL: 'DHL',
   OSOBISTY: 'Odbiór osobisty',
   BRAK: 'Bez przewoźnika',
   BEZ_WYSYLKI: 'Bez wysyłki',

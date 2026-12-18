@@ -143,6 +143,27 @@ describe('reguły przewoźników z panelu', () => {
     expect((await regulyPrzewoznikow(b)).map((r) => r.pattern)).toEqual(ACME_CARRIER_RULES.map((r) => r.pattern))
   })
 
+  it('reguła z przewoźnikiem DHL przechodzi walidację; metoda DHL trafia do DHL, Allegro z DHL BOX zostaje przy Allegro', async () => {
+    const przed = await regulyPrzewoznikow(a)
+    const doWiersza = (r: (typeof przed)[number]) => ({ id: r.id, channel: r.channel ?? '', pattern: r.pattern ?? '', carrier: r.carrier, adapterKey: r.adapterKey ?? '' })
+    // DHL pod regułą Allegro (cały kanał), nad „dpd|kurier”, które inaczej złapałoby „Kurier DHL”
+    expect(przed[0]).toMatchObject({ channel: 'ALLEGRO', carrier: 'ALLEGRO' })
+    const dhl = { id: null, channel: '', pattern: 'dhl', carrier: 'DHL', adapterKey: '' }
+    await zapiszRegulyPrzewoznikow(a, registry, [doWiersza(przed[0]!), dhl, ...przed.slice(1).map(doWiersza)], 'u-a')
+    const po = await regulyPrzewoznikow(a)
+    expect(po.map((r) => r.carrier)).toEqual(['ALLEGRO', 'DHL', 'PACZKOMATY', 'DPD_EMPIK', 'DPD', 'OSOBISTY'])
+    expect(po[1]).toMatchObject({ pattern: 'dhl', shippingModule: 'BRAK', adapterKey: null })
+    const rules = await loadCarrierRules(a)
+    expect(carrierFromRules(rules, 'WOO', 'Kurier DPD').carrier).toBe('DPD')
+    expect(carrierFromRules(rules, 'WOO', 'Kurier DHL')).toEqual({ carrier: 'DHL', shippingModule: 'BRAK' })
+    // reguła Allegro (wyżej w kolejności) wygrywa: DHL BOX i Kurier DHL z Allegro idą Wysyłam z Allegro jak dotąd
+    expect(carrierFromRules(rules, 'ALLEGRO', 'Allegro Automat DHL BOX 24/7').carrier).toBe('ALLEGRO')
+    expect(carrierFromRules(rules, 'ALLEGRO', 'Allegro Kurier DHL').carrier).toBe('ALLEGRO')
+    // DHL z modułem Base Courier też przechodzi walidację
+    await zapiszRegulyPrzewoznikow(a, registry, (await regulyPrzewoznikow(a)).map((r) => (r.carrier === 'DHL' ? { ...doWiersza(r), adapterKey: 'basecourier.v1' } : doWiersza(r))), 'u-a')
+    expect((await regulyPrzewoznikow(a)).find((r) => r.carrier === 'DHL')).toMatchObject({ shippingModule: 'BASE_COURIER' })
+  })
+
   it('walidacja przy polu: zły wzorzec, Wysyłam z Allegro poza Allegro, nieznany moduł; nic nie zapisane', async () => {
     const przed = await regulyPrzewoznikow(a)
     const zly = async (w: Parameters<typeof zapiszRegulyPrzewoznikow>[2]) => (await zapiszRegulyPrzewoznikow(a, registry, w, 'u').catch((e: unknown) => e)) as RegulyError

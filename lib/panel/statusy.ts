@@ -116,7 +116,7 @@ export interface GrupaStatusowT {
 }
 
 export const STATUSY_RDZENIA = Object.keys(STATUS_ZAMOWIENIA) as OrderStatus[]
-export const PRZEWOZNICY_WSZYSCY: readonly Carrier[] = ['PACZKOMATY', 'INPOST_KURIER', 'DPD', 'DPD_EMPIK', 'ALLEGRO', 'OSOBISTY', 'BEZ_WYSYLKI', 'BRAK']
+export const PRZEWOZNICY_WSZYSCY: readonly Carrier[] = ['PACZKOMATY', 'INPOST_KURIER', 'DPD', 'DPD_EMPIK', 'DHL', 'ALLEGRO', 'OSOBISTY', 'BEZ_WYSYLKI', 'BRAK']
 
 export function validateStatusFirmy(d: StatusFirmyT, grupy?: readonly string[]): void {
   if (!KLUCZ_STATUSU_RE.test(d.key)) throw new Error(`Zły klucz statusu: ${d.key}`)

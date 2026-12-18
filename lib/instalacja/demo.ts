@@ -26,6 +26,8 @@ const DEMO_PICKUPS: PickupScheduleT[] = [
   { carrier: 'DPD_EMPIK', weekdays: [1, 2, 3, 4, 5], pickupMinute: 13 * 60, promiseUntilMinute: 12 * 60, active: true, example: true },
   { carrier: 'ALLEGRO', weekdays: [1, 2, 3, 4, 5], pickupMinute: 14 * 60, promiseUntilMinute: 13 * 60, active: true, example: true },
   { carrier: 'PACZKOMATY', weekdays: [1, 2, 3, 4, 5], pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, active: true, example: true },
+  { carrier: 'ORLEN_PACZKA', weekdays: [1, 2, 3, 4, 5], pickupMinute: 15 * 60, promiseUntilMinute: 14 * 60, active: true, example: true },
+  { carrier: 'DHL', weekdays: [1, 2, 3, 4, 5], pickupMinute: 16 * 60, promiseUntilMinute: 15 * 60, active: true, example: true },
 ]
 
 // strefy demo nazwane ogólnie (miejsce w magazynie), nie od asortymentu konkretnej firmy

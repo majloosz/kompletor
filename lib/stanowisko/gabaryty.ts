@@ -18,6 +18,7 @@ export const GABARYTY = {
   GLS: 'GLS', // paczka kurierska GLS (wymiary z ustawień konta)
   // Poczta Polska liczy format S…2XL z wymiarów w regule przewoźnika
   POCZTA_POLSKA: 'Poczta Polska',
+  DHL: 'DHL', // paczka kurierska DHL (wymiary z ustawień konta albo modułu nadania)
   OSOBISTY: 'Odbiór osobisty',
 } as const
 
@@ -45,6 +46,8 @@ export function gabarytyDla(carrier: Carrier | null | undefined): Gabaryt[] {
       return ['ORLEN_S', 'ORLEN_M', 'ORLEN_L']
     case 'POCZTA_POLSKA':
       return ['POCZTA_POLSKA']
+    case 'DHL':
+      return ['DHL']
     case 'OSOBISTY':
       return ['OSOBISTY']
     default:

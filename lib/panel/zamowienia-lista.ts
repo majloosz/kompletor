@@ -111,7 +111,7 @@ async function warunekWymaga(db: Db, granica: Date | null): Promise<Prisma.Order
 }
 
 /** Przewoźnicy w panelu; `BRAK` obejmuje też zamówienia bez ustalonego przewoźnika (null). */
-export const PRZEWOZNICY: readonly Carrier[] = ['PACZKOMATY', 'INPOST_KURIER', 'DPD', 'DPD_EMPIK', 'ALLEGRO', 'OSOBISTY', 'BEZ_WYSYLKI', 'BRAK']
+export const PRZEWOZNICY: readonly Carrier[] = ['PACZKOMATY', 'INPOST_KURIER', 'DPD', 'DPD_EMPIK', 'DHL', 'ALLEGRO', 'OSOBISTY', 'BEZ_WYSYLKI', 'BRAK']
 
 function warunekPrzewoznika(c: string): Prisma.OrderWhereInput | null {
   if (!(PRZEWOZNICY as readonly string[]).includes(c)) return null

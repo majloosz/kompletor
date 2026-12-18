@@ -104,3 +104,48 @@ it('zapisuje odbiory, zachowuje je przy kolejnym zapisie reguł i anuluje do ost
     vi.unstubAllGlobals()
   }
 })
+
+it('pokazuje wiersze Orlen Paczki i DHL i zapisuje ich godziny odbioru', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.mocked(saveCarrierPickup).mockClear()
+  const wyl = { weekdays: [1, 2, 3, 4, 5], pickupMinute: 840, promiseUntilMinute: 780, active: false, example: false }
+  let baza: PickupScheduleT[] = [{ carrier: 'ORLEN_PACZKA', ...wyl }, { carrier: 'DHL', ...wyl }]
+  vi.mocked(pickupSettings).mockImplementation(async () => baza)
+  vi.mocked(saveCarrierPickup).mockImplementation(async (_db, s) => { baza = baza.map((x) => (x.carrier === s.carrier ? s : x)) })
+  vi.mocked(regulyPrzewoznikow).mockResolvedValue([])
+  vi.mocked(zapiszRegulyPrzewoznikow).mockImplementation(async (_db, _registry, _wiersze, _actor, opcje) => {
+    await opcje?.zapiszOdbiory?.({} as Prisma.TransactionClient)
+    return { zmienione: false, reguly: 0, przeniesione: [] }
+  })
+  const div = document.createElement('div')
+  document.body.append(div)
+  const root = createRoot(div)
+  const input = (name: string) => div.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+  const wpisz = async (name: string, value: string) => act(() => {
+    const el = input(name)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const klik = async (el: HTMLElement) => {
+    await act(() => el.click())
+    for (let i = 0; i < 2; i++) await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) })
+  }
+  try {
+    await act(() => root.render(createElement(FormularzPrzewoznikow, {
+      odbiory: baza, reguly: [], kanaly: [], przewoznicy: [{ wartosc: 'DHL', etykieta: 'DHL' }], moduly: [],
+    })))
+    expect([...div.querySelectorAll('tbody b')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['Orlen Paczka', 'DHL']))
+    await wpisz('odbior-DHL-od', '16:30')
+    await wpisz('odbior-DHL-wyslemy', '15:00')
+    await klik(input('odbior-DHL-aktywny'))
+    await wpisz('odbior-ORLEN_PACZKA-od', '15:00')
+    await klik([...div.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Zapisz zmiany')!)
+    expect(baza.find((s) => s.carrier === 'DHL')).toMatchObject({ pickupMinute: 990, promiseUntilMinute: 900, active: true })
+    expect(baza.find((s) => s.carrier === 'ORLEN_PACZKA')).toMatchObject({ pickupMinute: 900, promiseUntilMinute: 780, active: false })
+    expect(vi.mocked(saveCarrierPickup).mock.calls.map(([, s]) => s.carrier).sort()).toEqual(['DHL', 'ORLEN_PACZKA'])
+  } finally {
+    await act(() => root.unmount())
+    div.remove()
+    vi.unstubAllGlobals()
+  }
+})

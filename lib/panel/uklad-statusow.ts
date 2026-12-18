@@ -57,7 +57,8 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   dodaj('DO_REALIZACJI', realizacja, 'Do realizacji InPost', ['PACZKOMATY', 'INPOST_KURIER'])
   dodaj('DO_REALIZACJI', realizacja, 'Do realizacji Pozostałe')
   dodaj('DO_REALIZACJI', realizacja, 'Do realizacji One')
-  dodaj('DO_REALIZACJI', realizacja, 'Do realizacji DHL')
+  // przewoźnik DHL (kurier DHL Parcel); Allegro „DHL BOX” / „Kurier DHL” z Wysyłam z Allegro ma przewoźnika ALLEGRO i tu nie trafia
+  dodaj('DO_REALIZACJI', realizacja, 'Do realizacji DHL', ['DHL'])
   dodaj('DO_REALIZACJI', techniczne, 'ZK')
   dodaj('DO_REALIZACJI', techniczne, 'Utworzono ZK')
   dodaj('DO_REALIZACJI', techniczne, 'Błąd', [], 'czerwony')

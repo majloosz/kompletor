@@ -81,6 +81,10 @@ Ustawienia → Wysyłka i druk → Przewoźnicy → karta „Odbiory”.
 
 Dla każdego przewoźnika ustaw dni tygodnia, godzinę odbioru, „wyślemy dziś do” i czy w ogóle odbiera. Kolejka pakowania układa się od najbliższego odbioru. W polskie święta odbioru nie ma.
 
+Karta zawsze pokazuje DPD, InPost (paczkomaty i kurier), Allegro, DPD do salonu Empik, odbiór osobisty, **Orlen Paczkę** i **DHL**, także gdy firma nadaje Orlen albo DHL przez moduł zewnętrzny (Base Courier, Wysyłam z Allegro) i nie ma klucza konta ani reguły z tym przewoźnikiem. Nowy wiersz jest wyłączony z godzinami domyślnymi (pon.–pt., odbiór 14:00, „wyślemy dziś do” 13:00): ustaw godziny, włącz „Odbiera” i zapisz. GLS i Poczta Polska pojawiają się dopiero wtedy, gdy firma ich używa (reguła przewoźnika, klucz konta `GLS_…` / `ENADAWCA_…` albo zapisany harmonogram), żeby firma bez nich nie widziała pustych wierszy. Włączony odbiór daje na ekranie Pakowanie przycisk „Przyjechał <przewoźnik>”, np. „Przyjechał DHL”.
+
+**Przewoźnik DHL** (kurier DHL Parcel): wybierasz go w regule przewoźnika (np. słowa „dhl” → DHL, moduł Base Courier albo bez modułu), w warunkach automatycznych akcji i w statusach zamówień. Układ statusów „Wczytaj układ z kurierami i ZK” wiąże „Do realizacji DHL” z przewoźnikiem DHL. Kompletor nie ma własnego modułu nadawania DHL: przesyłki DHL nadajesz modułem zewnętrznym. Przy Base Courier ustaw w regule kod kuriera `dhl` (`courierCode`), bo domyślny kod jest tylko dla InPost i DPD. Uwaga na kolejność reguł: regułę DHL postaw nad ogólnym „kurier”, inaczej „Kurier DHL” trafi do przewoźnika z tamtej reguły. Zamówienia Allegro z DHL (np. „Allegro Automat DHL BOX”, „Allegro Kurier DHL”) obsługuje dalej reguła Allegro (Wysyłam z Allegro, przewoźnik Allegro): reguła DHL bez kanału nie zmienia ich, o ile stoi pod regułą Allegro.
+
 ### 5a. Strefy magazynu
 
 Ustawienia → Magazyn i strefy → Strefy magazynu (adres `/ustawienia/strefy`, grupa „Magazyn” na liście ustawień).

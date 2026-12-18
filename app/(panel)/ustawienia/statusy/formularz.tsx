@@ -126,7 +126,7 @@ export function FormularzStatusow({ statusy, grupy }: { statusy: StatusUstawieni
             Wczytaj układ z kurierami i ZK
           </Przycisk>
           <p className="muted">
-            Sprawdź układ przed zapisaniem. DPD i InPost są przypisywane według przewoźnika. One, DHL oraz statusy ZK, dokumentów i błędów wybierasz ręcznie.
+            Sprawdź układ przed zapisaniem. DPD, InPost i DHL są przypisywane według przewoźnika (Allegro z kurierem DHL zostaje przy przewoźniku Allegro). One oraz statusy ZK, dokumentów i błędów wybierasz ręcznie.
           </p>
         </div>
         {brak.length > 0 && (
