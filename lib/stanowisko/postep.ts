@@ -100,3 +100,15 @@ export function ostatniaPotwierdzona<T extends { klucz: string }>(
   if (!pozycja || !postep) return null
   return { pozycja, ilosc: postep.zebrane[pozycja.klucz] ?? 0, pozycji: Object.values(postep.zebrane).filter((n) => n > 0).length }
 }
+
+/** Sumy potwierdzonych liczników aktualnych pozycji, według jednostki. */
+export function laczniePotwierdzone(
+  pozycje: { klucz: string; jednostka: 'szt' | 'g' }[],
+  postep: Pick<PostepPakowania, 'zebrane'> | null | undefined,
+): Record<'szt' | 'g', number> {
+  const sumy = { szt: 0, g: 0 }
+  for (const p of pozycje) {
+    sumy[p.jednostka] += postep?.zebrane[p.klucz] ?? 0
+  }
+  return sumy
+}

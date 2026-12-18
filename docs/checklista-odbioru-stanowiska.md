@@ -143,12 +143,12 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 ### Utrata połączenia podczas pakowania
 Ekran sam sprawdza serwer co 5 s, także przy działającym Wi-Fi. Gdy serwer nie odpowiada, pokazuje czerwony pasek **„Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.”**.
 1. [ ] Nie skanuj i nie odhaczaj dalej. Pole skanu, liczniki, „Spakowano” i nadanie są wtedy wyłączone. Skany z czytnika w tym czasie **nie są zapamiętywane** ani wysyłane później.
-2. [ ] Odczytaj z paska ostatnią potwierdzoną pozycję i liczbę jej sztuk („Potwierdzono … (2 szt.). Łącznie potwierdzonych pozycji: …”). Tylko to zapisał serwer. Paczki nie rozpakowuj.
+2. [ ] Odczytaj z paska ostatnią potwierdzoną pozycję i liczbę jej sztuk („Potwierdzono … (2 szt.). Łącznie potwierdzonych pozycji: …”) oraz łączną potwierdzoną ilość (sztuki i gramy osobno). Tylko to zapisał serwer. Paczki nie rozpakowuj.
 3. [ ] Sprawdź Wi-Fi albo kabel. Gdy sieć wróci, kliknij **„Sprawdź połączenie”** (ekran sprawdza też sam co 5 s). Odświeżenie strony (F5) jest bezpieczne, bo przerwana operacja zostaje zapamiętana w tej karcie.
 4. [ ] Po powrocie liczniki pokazują stan potwierdzony przez serwer. Gdy pojawi się pasek **„Sprawdź zawartość paczki: …”**, przelicz w paczce wymienione pozycje i popraw liczniki. Niepotwierdzonego skanu ekran nie dolicza sam.
 5. [ ] „Serwer potwierdził spakowanie” oznacza, że zapis „Spakowano” doszedł. Nie klikaj go drugi raz. Po przerwie w trakcie nadania ekran zostaje przy paczce z komunikatem „Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.”. Najpierw sprawdź numer przesyłki i kolejkę druku (patrz „Brak wydruku etykiety”), **nie klikaj nadania ponownie w ciemno**.
 6. [ ] „Przejęte przez … z tego okna nic się już nie zapisze”: zamówienie pakuje teraz inna osoba. Zamknij okno i oddaj jej koszyk. Stara karta niczego już nie zapisze.
-7. [ ] Gdy pasek „Brak połączenia” nie znika mimo działającej sieci, odśwież stronę. Jeśli pojawi się logowanie, sesja wygasła: zaloguj się i otwórz zamówienie z listy.
+7. [ ] Gdy pasek pokazuje „Sesja wygasła. Zaloguj się ponownie. Pakowanie i nadawanie wstrzymane.”, zaloguj się ponownie. Kliknij „Sprawdź połączenie” albo po odświeżeniu strony otwórz zamówienie z listy. Gdy pasek „Brak połączenia” nie znika mimo działającej sieci, odśwież stronę.
 - [ ] **Test odbioru 🆓** (konto w „Tylko podgląd”): wyłącz Wi-Fi przed skanem, po kliknięciu licznika i po „Spakowano”. Za każdym razem włącz je z powrotem i odśwież ekran. Każda sztuka liczy się raz. Na drugim komputerze przejmij to samo zamówienie w czasie przerwy: stara karta pokazuje „przejęte przez…” i nie pakuje dalej.
 
 ### Nadanie odrzucone przez przewoźnika

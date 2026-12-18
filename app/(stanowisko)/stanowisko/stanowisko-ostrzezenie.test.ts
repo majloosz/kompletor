@@ -389,6 +389,7 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
     await flush()
     expect(kontener.textContent).toContain('Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.')
     expect(kontener.textContent).toContain('Potwierdzono Produkt testowy stały (2 szt.). Łącznie potwierdzonych pozycji: 1.')
+    expect(kontener.textContent).toContain('Łącznie potwierdzono: 2 szt.')
     expect(przycisk('Spakowano')?.disabled).toBe(true)
     const odhacz = pozycja('zmieniony').querySelector('button[aria-label^="Wszystko:"]') as HTMLButtonElement
     await act(async () => odhacz.click())
@@ -403,6 +404,30 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
     expect(pozycja('zmieniony').classList.contains('gotowe')).toBe(false)
     expect(przycisk('Spakowano')?.disabled).toBe(false)
     expect(zapisy()).toHaveLength(1)
+  })
+
+  it.each(['sprawdzenie', 'zapis'])('401 (%s): komunikat o sesji, blokada i przywrócenie po zalogowaniu', async (etap) => {
+    const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+    const serwer = serwerPostepu(z)
+    await renderuj()
+    await act(async () => przycisk('Wszystko w koszyku')!.click())
+    fetchPostep.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    if (etap === 'sprawdzenie') {
+      await act(async () => window.dispatchEvent(new Event('online')))
+    } else {
+      const odhacz = pozycja('zmieniony').querySelector('button[aria-label^="Wszystko:"]') as HTMLButtonElement
+      await act(async () => odhacz.click())
+    }
+    await flush()
+    expect(kontener.textContent).toContain('Sesja wygasła. Zaloguj się ponownie. Pakowanie i nadawanie wstrzymane.')
+    expect(kontener.textContent).toContain('Łącznie potwierdzono: 2 szt.')
+    expect(przycisk('Spakowano')?.disabled).toBe(true)
+    expect(przycisk('Sprawdź połączenie')?.disabled).toBe(false)
+    expect(serwer.postep.zebrane).toEqual({ 'l-1:p-1': 2 })
+    await act(async () => przycisk('Sprawdź połączenie')!.click())
+    await flush()
+    expect(kontener.textContent).not.toContain('Sesja wygasła.')
+    expect(przycisk('Spakowano')?.disabled).toBe(false)
   })
 
   it('odświeżenie ekranu po zapisie bez odpowiedzi: liczniki z serwera, nazwana pozycja do sprawdzenia, skan nie jest wysyłany ponownie', async () => {

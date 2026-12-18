@@ -1,8 +1,8 @@
 // 1.3 (plan obiegu zamówień): wykrywanie braku odpowiedzi serwera przy działającym Wi-Fi. Ekran stanowiska co 5 s woła
-// sprawdzPolaczenie(); każdy wynik inny niż 204 z trasy /api/stanowisko/postep (która sprawdza też bazę) albo brak
-// odpowiedzi w 3,5 s = tryb „Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.”
+// sprawdzPolaczenie(); 401 z /api/stanowisko/postep oznacza wygasłą sesję. Inne wyniki poza 204 albo brak
+// odpowiedzi w 3,5 s oznaczają brak połączenia. W obu przypadkach pakowanie i nadawanie są wstrzymane.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { kluczOperacji, sprawdzPolaczenie, stanZapisu } from './polaczenie'
+import { kluczOperacji, sprawdzPolaczenie, stanZapisu, WygaslaSesja } from './polaczenie'
 
 const odpowiedz = (status: number, body: unknown = null) => new Response(status === 204 ? null : JSON.stringify(body), { status })
 
@@ -21,9 +21,14 @@ describe('sprawdzPolaczenie', () => {
     expect(opcje.signal).toBeInstanceOf(AbortSignal)
   })
 
-  it.each([200, 401, 404, 500, 502, 503])('odpowiedź %i (np. błąd serwera, bazy albo wygasła sesja) = brak połączenia', async (status) => {
+  it.each([200, 404, 500, 502, 503])('odpowiedź %i (np. błąd serwera, bazy) = brak połączenia', async (status) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(odpowiedz(status, {})))
     await expect(sprawdzPolaczenie()).rejects.toThrow('Brak odpowiedzi stanowiska')
+  })
+
+  it('401 = wygasła sesja', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(odpowiedz(401)))
+    await expect(sprawdzPolaczenie()).rejects.toBeInstanceOf(WygaslaSesja)
   })
 
   it('Wi-Fi działa, ale serwer nie odpowiada (przekroczony czas) = brak połączenia', async () => {
@@ -44,6 +49,16 @@ describe('stanZapisu', () => {
     vi.stubGlobal('fetch', fetch)
     await expect(stanZapisu('d1', { typ: 'odczytaj' })).resolves.toEqual(stan)
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ drillId: 'd1', typ: 'odczytaj' })
+  })
+
+  it('401 podczas zapisu = wygasła sesja', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(odpowiedz(401)))
+    await expect(stanZapisu('d1', { typ: 'odczytaj' })).rejects.toBeInstanceOf(WygaslaSesja)
+  })
+
+  it.each([404, 500])('%i podczas zapisu = brak potwierdzenia', async (status) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(odpowiedz(status)))
+    await expect(stanZapisu('d1', { typ: 'odczytaj' })).rejects.toThrow('Brak potwierdzenia zapisu')
   })
 
   it('błąd serwera albo brak odpowiedzi = zapis niepotwierdzony (ekran przechodzi w tryb „Brak połączenia”)', async () => {
