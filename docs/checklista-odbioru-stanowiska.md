@@ -23,8 +23,13 @@ Data: ________ Osoba: ________ Wersja agenta: ________ Stanowisko (kod): _______
   - [ ] Allegro + InPost (paczkomat, kurier) → **InPost ShipX** (token i ID organizacji ShipX, pełny maskowany e-mail transakcji, stawki Allegro)
   - [ ] Allegro DPD (nazwa zawiera „Allegro”, bez „InPost”) → **Wysyłam z Allegro**
   - [ ] Woo paczkomat / kurier InPost → **Base Courier**
-- [ ] Konto Allegro pilotażowe i konto Woo są w trybie **„Praca”**, a na serwerze włączona praca (`EKRANY_PRACA=1` w web i worker przy przejściu z BaseLinkera). Inaczej przycisk nadania pokaże
-      „Tylko podgląd” albo „praca nie jest jeszcze włączona”. Drugie konto Allegro zostaje w „Tylko podgląd”. W Base wyłączone te same operacje tylko dla przejmowanych kont. **Stany magazynowe nadal prowadzi BaseLinker** (do Woo i Allegro) — konto pilotażowe w trybie „Aktywny bez stanów”; przełączenie stanów na Kompletor dopiero po udanym pilotażu.
+- [ ] **Tryb nadania bez blokad (pilotaż, decyzja Miłosza 2026-12-18, do wyłączenia później).** Domyślnie włączony: przycisk gabarytu / „Utwórz przesyłkę” tworzy przesyłkę i etykietę także dla zamówienia
+      w **ZK**, bez RES w Fakturowni, bez dokumentu i bez faktury, a tryb konta („Tylko podgląd”) i `EKRANY_PRACA` nie blokują nadania. Status zamówienia, dokumenty, stany i zapis do Woo/Allegro
+      działają jak dotąd (zamówienie w ZK zostaje w ZK). Zostaje tylko ochrona przed drugą paczką (ponowne kliknięcie po sukcesie pokazuje istniejącą przesyłkę; po błędzie przewoźnika ponowienie działa)
+      i ustawienia przewoźnika niżej. **Uwaga:** na koncie w „Tylko podgląd” BaseLinker może nadać tę samą paczkę drugi raz — tam klikaj świadomie.
+      Wyłączenie: `NADANIE_BEZ_BLOKAD=0` w env web **i** worker + restart; włączenie z powrotem: usuń zmienną albo `NADANIE_BEZ_BLOKAD=1`. Szczegóły: [przesyłki](przesylki.md), „Tryb nadania bez blokad”.
+- [ ] Konto Allegro pilotażowe i konto Woo są w trybie **„Praca”**, a na serwerze włączona praca (`EKRANY_PRACA=1` w web i worker przy przejściu z BaseLinkera). Bez tego (przy `NADANIE_BEZ_BLOKAD=0`) przycisk nadania pokaże
+      „Tylko podgląd” albo „praca nie jest jeszcze włączona”; w trybie bez blokad nadanie działa, ale zmiany statusów, maile i zapis do sklepu dalej wymagają trybu „Praca”. Drugie konto Allegro zostaje w „Tylko podgląd”. W Base wyłączone te same operacje tylko dla przejmowanych kont. **Stany magazynowe nadal prowadzi BaseLinker** (do Woo i Allegro) — konto pilotażowe w trybie „Aktywny bez stanów”; przełączenie stanów na Kompletor dopiero po udanym pilotażu.
 - [ ] Na koncie pilotażowym Allegro sprawdzone „Nadawanie Wysyłam z Allegro” i „Status i numer nadania”. Na obu przejmowanych kontach sprawdzony osobny „Zapis do sklepu” i mapa statusów.
 - [ ] Base Courier ma poprawny e-mail, klucz API i płatność. Woo ma osobny klucz zapisu. W podglądzie paczkomatu jest kod punktu, u kuriera adres bez punktu.
 - [ ] Przyciski paczek (Przewoźnicy → Przyciski paczek) zgodne z tabelą z P2-2, bez duplikatów. Dla Woo w polu „Pokaż dla modułu” wybierz „Wszystkie obsługiwane moduły” albo „Base Courier (BL Paczka)”.
@@ -92,6 +97,8 @@ Każdy wiersz: jedno kliknięcie guzika właściwego kartonu, na zamówieniu, kt
 
 Przy każdym wierszu dodatkowo:
 - [ ] Ponowne kliknięcie / odświeżenie ekranu **nie** tworzy drugiej przesyłki (pokazuje istniejącą).
+- [ ] (tryb bez blokad) Co najmniej jedno zamówienie w **ZK** (bez RES/dokumentu): guzik aktywny, przesyłka i etykieta powstają, etykieta wychodzi na drukarce tego stanowiska, status zamówienia zostaje ZK.
+- [ ] Gdy guzik dalej jest nieaktywny albo zwraca błąd: przeczytaj powód. „Nadawanie przez … jest wyłączone” = Konta przewoźników → „Nadawanie z Kompletora” przy regule; „tylko liczy przesyłkę” = moduł z tworzeniem przesyłek w regule; Wysyłam z Allegro HTTP 403 = brak funkcji „Nadawanie Wysyłam z Allegro” (zakres `shipments:write`) w autoryzacji konta Allegro; „zaznacz, że sprawdziłeś” = ostrzeżenie do potwierdzenia na karcie zamówienia.
 - [ ] Usługa na etykiecie zgodna z umową (Wysyłam z Allegro: DPD; ShipX: paczkomat/kurier z cennikiem Allegro; Base Courier: właściwy kurier).
 - [ ] Numer przesyłki widoczny w zamówieniu; Woo: sprawdź numer w prywatnej notatce (lub polu wtyczki), a po „Wysłane” osobno status sklepu zgodny z mapą; Allegro: numer w zamówieniu Allegro.
 - [ ] Osobno: jedno zlecenie kończone w tle (opóźniona etykieta) — etykieta wychodzi sama, raz.

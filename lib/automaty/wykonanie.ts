@@ -9,7 +9,8 @@
 //    bramkami; konto w podglądzie = plan SUCHO („wysłałbym”); krok pominięty, gdy ten sam mail planuje już wbudowany
 //    plan maili (lib/akcje/silnik.ts), żeby klient nie dostał dwóch;
 //  - „utwórz przesyłkę”: `utworzPrzesylke` (lib/wysylka/nadanie.ts) z bramką `bramkaNadania` (zapisWlaczony konta
-//    przewoźnika, tryb pracy) i `executeWrite`;
+//    przewoźnika, tryb pracy, obieg ZK) i `executeWrite`; w trybie bez blokad (pilotaż 2026-12-18,
+//    lib/wysylka/bez-blokad.ts, NADANIE_BEZ_BLOKAD=0 wyłącza) bez trybu pracy i obiegu ZK;
 //  - „wydrukuj etykietę”: zlecenie druku jak z panelu (lib/druk/panel.ts `zlecZPanelu`, typ etykieta);
 //  - „wystaw fakturę”: kolejka faktur rdzenia (ponowienie nieudanej `ponowFaktureRecznie`; nową wystawia rdzeń po
 //    spakowaniu, gdy firma ma włączone wystawianie), „anuluj fakturę”: nieudaną anuluje już rdzeń (`failInvoice`);
