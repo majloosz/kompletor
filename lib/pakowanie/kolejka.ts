@@ -79,6 +79,14 @@ export function porownajPilnosc(a: QueueOrder & { pinnedAt: Date | null; termin:
     || a.id.localeCompare(b.id)
 }
 
+/**
+ * Widok „Najpilniejsze”: niespakowane zamówienia ze wszystkich grup kurierów w jednej liście, od przypiętych
+ * (ostatnio przypięte pierwsze), potem z ostrzeżeniem terminowym, potem według terminu (porownajPilnosc).
+ */
+export function najpilniejsze<O extends QueueOrder & { pinnedAt: Date | null; termin: TerminKolejki | null }>(groups: readonly { orders: readonly O[] }[]): O[] {
+  return groups.flatMap((g) => g.orders).filter((o) => o.status !== 'SPAKOWANE').sort(porownajPilnosc)
+}
+
 export interface QueueGroup<O extends QueueOrder = QueueOrder> {
   /** Przewoźnik grupy; null = zamówienia bez przewoźnika (BRAK albo puste). */
   carrier: Carrier | null

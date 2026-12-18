@@ -20,7 +20,7 @@ import { zamowieniaZFakturaBl } from '@/lib/rdzen/faktura-bl'
 import type { ListaWysylkowaDane, NumerZamowienia } from '@/lib/wydruki/typy'
 import { dayLabel, nextPickup, PICKUP_CARRIERS, PICKUP_CARRIERS_NA_ZADANIE, validateSchedule, warsawMinute, type NextPickup, type PickupArrivalT, type PickupCarrier, type PickupScheduleT } from './harmonogram'
 import { raportyPrzyjazdow, zlecWyslanePoPrzyjezdzie } from './wyslane-po-przyjezdzie'
-import { buildQueue, pageOfQueue, porownajPilnosc, QUEUE_STATUSES, terminKolejki, type QueueGroup, type QueueOrder, type TerminKolejki } from './kolejka'
+import { buildQueue, najpilniejsze, pageOfQueue, QUEUE_STATUSES, terminKolejki, type QueueGroup, type QueueOrder, type TerminKolejki } from './kolejka'
 import { cienTerminow } from '../panel/termin-wysylki-dane'
 import { idsKurieraPozaStrona } from './zaznaczenie'
 import { matchesZone, orderZone, parseZoneFilter, productZone, sortZones, zoneCounts, type ZoneCounts, type ZoneDefT, type ZoneFilter, type ZoneOfProduct, type ZoneRuleT } from './strefy'
@@ -332,7 +332,7 @@ export async function packingQueue(
   }))
   const numerStrony = Math.max(1, Math.floor(opts.page ?? 1))
   const pilne = opts.najpilniejsze && opts.tab !== 'etykiety'
-    ? filtered.flatMap((g) => g.orders).filter((o) => o.status !== 'SPAKOWANE').sort(porownajPilnosc)
+    ? najpilniejsze(filtered)
     : null
   const page = pageOfQueue(opts.tab === 'etykiety' || pilne ? [] : filtered, numerStrony, QUEUE_PAGE_SIZE)
   const pages = pilne ? Math.max(1, Math.ceil(pilne.length / QUEUE_PAGE_SIZE)) : page.pages
