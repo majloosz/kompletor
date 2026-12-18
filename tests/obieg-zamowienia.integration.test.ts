@@ -15,10 +15,12 @@ import { pollAccount } from '@/lib/cien/odczyt-zamowien'
 import { zapiszZKanalu } from '@/lib/klienci/zapis'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
-import { przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
+import { NADANIE_CZEKA_NA_DOKUMENT, przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
+import { nadanieCzekaNaDokument } from '@/lib/fakturownia/statusy-obiegu'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { drukujKarty } from '@/lib/stanowisko/karty'
 import { oznaczWygasle, WAZNOSC_MS } from '@/lib/druk/zlecenia'
+import { stanDrukuEtykiety } from '@/lib/wysylka/stan-druku-etykiety'
 import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_WZNOWIONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
@@ -80,7 +82,7 @@ afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
 // 'Częściowa paczka' i 'Moment sprzedaży bez wyniku druku' to tylko nazwy w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż'
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż' | 'Allegro PA – awaria drukarki'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
   const order = {
@@ -878,6 +880,146 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy.some(s => s.powod === POWOD_WSTRZYMANIA_ODLOZONEJ) ?? false).toBe(false)
     await expectInvariants(db)
     zapiszWynikProby('Odłożona paczka wstrzymuje sprzedaż', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Plan 1.1 (awaria drukarki w obiegu Allegro) i decyzja Miłosza z 18.12.2026: PA po nadaniu Wysyłam z Allegro i pobraniu
+  // etykiety, bez czekania na fizyczny wydruk. Numer przesyłki do Allegro dopiero po dokumencie („Wysłane”). Błąd lub
+  // wygaśnięcie zlecenia druku zostaje widoczne (pasek i „Wymaga działania”) także po „Wysłane”. Ponowny wydruk po
+  // naprawie drukarki używa tej samej etykiety: bez drugiego nadania, drugiego pobrania etykiety i drugiego dokumentu.
+  it.each(['BLAD', 'WYGASLO'] as const)('Allegro PA – awaria drukarki (%s): sprzedaż i „Wysłane” bez wydruku, numer po dokumencie, ponowny wydruk bez duplikatów', async (wynikDruku) => {
+    const identyfikatory: Record<string, string | null> = { externalId: AL_ID, wynikDruku }
+    onTestFailed(() => zapiszWynikProby('Allegro PA – awaria drukarki', 'błąd', identyfikatory))
+    const obieg = await uruchom('Allegro PA – awaria drukarki')
+    const { orderId, status, wykonaj, paczka, fk, al } = obieg
+    identyfikatory.orderId = orderId
+    // numer nadania do Allegro w trybie pracy (w pozostałych przebiegach Allegro konto ma numery w podglądzie)
+    await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: { trackingMode: 'PRACA' } })
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    identyfikatory.pakowanieId = await spakuj(obieg)
+
+    // nadanie Wysyłam z Allegro: przesyłka z numerem, etykieta pobrana, zlecenie druku przy pierwszym kliknięciu
+    const druk = await przygotujDruk()
+    const nadanie = await nadaj(orderId, druk.id)
+    expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    const printId = nadanie.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', trackingNumber: expect.any(String), externalRef: expect.any(String), labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
+    expect(al.created).toEqual([przesylka.externalRef])
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    const pobraniaEtykiety = () => al.requests.filter(r => r.endsWith(' /shipment-management/label')).length
+    const nadaniaWAllegro = () => al.requests.filter(r => r === 'POST /shipment-management/shipments/create-commands').length
+    expect(pobraniaEtykiety()).toBe(1)
+    const etykieta = await druk.plik(printId)
+    expect(etykieta).toBe('%PDF-1.4 atrapa etykiety')
+    // Allegro samo dopisuje numer Wysyłam z Allegro do zamówienia (Kompletor tylko to sprawdza, nie dopisuje drugi raz)
+    al.orderShipments.set(AL_ID, [{ id: 'sh-wza', waybill: przesylka.trackingNumber!, carrierId: 'ALLEGRO' }])
+
+    // awaria drukarki albo agenta Windows: błąd bez drukarki zapasowej albo wygaśnięcie zlecenia
+    if (wynikDruku === 'BLAD') expect((await druk.raport(printId, { wynik: 'BLAD', komunikat: 'Drukarka termiczna offline' })).ok).toBe(true)
+    else expect(await oznaczWygasle(db, new Date(Date.now() + WAZNOSC_MS + 60_000), druk.id)).toBe(1)
+    expect(await zleceniaDruku(orderId)).toHaveLength(1)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: wynikDruku }])
+    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+    // ponowne kliknięcie nadania nie tworzy drugiej przesyłki ani drugiego zlecenia (zwraca to samo zlecenie)
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: { id: printId } })
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(nadaniaWAllegro()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+
+    // problem z drukiem widoczny przed sprzedażą: pasek „Wydruk etykiety” i sprawa druku w „Wymaga działania”
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: printId, status: wynikDruku, decyzja: null })
+    const sprawaDruku = expect.objectContaining({ rodzaj: 'druk', powod: stanDrukuEtykiety(wynikDruku) })
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []).toContainEqual(sprawaDruku)
+
+    // numer do Allegro czeka na dokument: przebieg zapisów kanału odkłada go bez pytania Allegro
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 3) * 60_000) })
+    const zapisyNumeru = () => db.channelWrite.findMany({ where: { orderId, kind: 'NADANIE' }, select: { key: true, state: true, lastError: true, result: true } })
+    const odczytyNumerow = () => al.requests.filter(r => r === `GET /order/checkout-forms/${AL_ID}/shipments`).length
+    const dopisaneNumery = () => al.requests.filter(r => r === `POST /order/checkout-forms/${AL_ID}/shipments`).length
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(odczytyNumerow()).toBe(0)
+
+    // sprzedaż bez wyniku druku: PA i WZ w pierwszym przebiegu po nadaniu (atrapa gubi odpowiedź po zapisaniu linku do PA),
+    // numer dalej czeka, bo dokument nie jest zamknięty
+    expect((await wykonaj()).bledy.length).toBeGreaterThan(0)
+    expect(await status()).toBe('SPAKOWANE')
+    expect(fk.faktury).toMatchObject([{ kind: 'receipt' }])
+    expect(fk.linki).toHaveLength(1)
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(odczytyNumerow()).toBe(0)
+
+    // ponowienie przekazania linku: dokument zamknięty, PDF w Kompletorze, „Wysłane”
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId, allegroDocumentId: dokument.allegroDocumentId })
+    expect(dokument).toMatchObject({ orderId, shipmentId: przesylka.id, rezId: resId, saleId: String(fk.faktury[0]?.id), wzId: String(fk.dokumenty[0]?.id), allegroDocumentId: 'pa', pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'system:test', secrets, fetch: async () => { throw new Error('PDF ma być zapisany w Kompletorze') } })
+    expect(Buffer.from(pdf.bytes).toString()).toMatch(/^%PDF-/)
+    expect(fk.faktury).toMatchObject([{ number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id, paid: '20.00' }])
+    expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '2' }] }])
+    expect(fk.linki).toEqual([{ id: 'pa', url: `${FAKTUROWNIA}/invoice/testowy.pdf` }])
+    expect(fk.dokumentyAllegro).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -2 }])
+
+    // po „Wysłane” numer wychodzi raz: Allegro już go ma, więc bez dopisywania drugiego wpisu
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(false)
+    await zapisy()
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'WYSLANE', lastError: null, result: 'JUZ_USTAWIONE' }])
+    expect(odczytyNumerow()).toBe(1)
+    expect(dopisaneNumery()).toBe(0)
+
+    // problem z drukiem dalej widoczny po „Wysłane”
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: printId, status: wynikDruku, decyzja: null })
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []).toContainEqual(sprawaDruku)
+
+    // naprawa drukarki: „Ponów wydruk tej etykiety” po sprawdzeniu kolejki, ta sama etykieta bez pobierania u Allegro
+    expect(await ponowDrukPaczki({ orderId, shipmentId: przesylka.id, stationId: druk.id, sprawdzono: true, klucz: randomUUID() })).toBeNull()
+    const zlecenia = await zleceniaDruku(orderId)
+    expect(zlecenia).toHaveLength(2)
+    const ponowione = zlecenia[1]!
+    identyfikatory.ponowioneId = ponowione.id
+    expect(ponowione).toMatchObject({ stationId: druk.id, idempotencyKey: expect.stringMatching(new RegExp(`^${prefiksRecznejEtykiety(przesylka.id)}[a-f0-9-]{36}$`)) })
+    expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: ponowione.id }] })
+    expect(await druk.plik(ponowione.id)).toBe(etykieta)
+    expect((await druk.raport(ponowione.id, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: ponowione.id, status: 'OK' })
+    expect(((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []).some(s => s.rodzaj === 'druk')).toBe(false)
+
+    // bez duplikatów po kolejnych przebiegach: jedno nadanie, jedno pobranie etykiety, jeden dokument, RES zwolniony raz
+    expect((await wykonaj()).bledy).toEqual([])
+    await zapisy()
+    expect(await status()).toBe('WYSLANE')
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(al.created).toEqual([przesylka.externalRef])
+    expect(nadaniaWAllegro()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    expect(dopisaneNumery()).toBe(0)
+    expect(await zapisyNumeru()).toHaveLength(1)
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+    expect(fk.faktury).toHaveLength(1)
+    expect(fk.linki).toHaveLength(1)
+    expect(fk.wysylki).toBe(1)
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    expect(await obieg.wydane()).toEqual(rozchody)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, orderBy: { createdAt: 'asc' }, select: { id: true, status: true } }))
+      .toEqual([{ id: printId, status: wynikDruku }, { id: ponowione.id, status: 'OK' }])
+    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+    await expectInvariants(db)
+    zapiszWynikProby('Allegro PA – awaria drukarki', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {
