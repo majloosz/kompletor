@@ -1,6 +1,7 @@
+import type { Carrier, OrderStatus } from '@prisma/client'
 import { describe, expect, it } from 'vitest'
 import { dayLabel, lastPickupBy, type PickupScheduleT } from './harmonogram'
-import { porownajPilnosc, terminKolejki, type ZamowienieZTerminem } from './kolejka'
+import { najpilniejsze, porownajPilnosc, terminKolejki, type TerminKolejki, type ZamowienieZTerminem } from './kolejka'
 
 const odbior: PickupScheduleT = { carrier: 'ALLEGRO', weekdays: [1, 2, 3, 4, 5], pickupMinute: 14 * 60, promiseUntilMinute: 11 * 60, active: true }
 const date = (d: string) => new Date(d)
@@ -87,5 +88,61 @@ describe('termin kolejki', () => {
     expect([a, b].sort(porownajPilnosc).map((o) => o.id)).toEqual(['b', 'a'])
     expect([a, { ...b, pinnedAt: null }].sort(porownajPilnosc).map((o) => o.id)).toEqual(['a', 'b'])
     expect(a.termin?.odbior).toEqual(date('2026-03-30T12:00:00Z'))
+  })
+})
+
+describe('widok „Najpilniejsze” i przypinanie', () => {
+  const termin = (sortAt: string, ostrzezenie: string | null = null): TerminKolejki => ({ allegro: null, odbior: date(sortAt), ostrzezenie, pilneOd: date(sortAt), sortAt: date(sortAt).getTime() })
+  const wiersz = (id: string, over: { termin?: TerminKolejki | null; pinnedAt?: Date | null; status?: OrderStatus; carrier?: Carrier | null; createdAtChannel?: Date } = {}) => ({
+    id, carrier: 'DPD' as Carrier | null, status: 'DO_REALIZACJI' as OrderStatus, packedAt: null, createdAtChannel: date('2026-03-25T10:00:00Z'), zone: null,
+    pinnedAt: null as Date | null, termin: null as TerminKolejki | null, ...over,
+  })
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id)
+
+  it('dwa przypięte: ostatnio przypięte na górze, oba przed terminowymi', () => {
+    const wczesny = wiersz('wczesny', { termin: termin('2026-03-30T08:00:00Z') })
+    const p1 = wiersz('p1', { pinnedAt: date('2026-03-30T07:00:00Z'), termin: termin('2026-04-02T12:00:00Z') })
+    const p2 = wiersz('p2', { pinnedAt: date('2026-03-30T07:05:00Z'), termin: termin('2026-04-03T12:00:00Z') })
+    expect(ids([wczesny, p1, p2].sort(porownajPilnosc))).toEqual(['p2', 'p1', 'wczesny'])
+    expect(ids([p2, wczesny, p1].sort(porownajPilnosc))).toEqual(['p2', 'p1', 'wczesny'])
+  })
+
+  it('przypięte przed zamówieniem z ostrzeżeniem terminowym, ostrzeżenie przed zwykłym terminem', () => {
+    const ostrzezenie = wiersz('ostrzezenie', { termin: termin('2026-03-31T12:00:00Z', 'Minął termin nadania Allegro') })
+    const zwykle = wiersz('zwykle', { termin: termin('2026-03-30T12:00:00Z') })
+    const przypiete = wiersz('przypiete', { pinnedAt: date('2026-03-30T07:00:00Z'), termin: termin('2026-04-03T12:00:00Z') })
+    expect(ids([zwykle, ostrzezenie, przypiete].sort(porownajPilnosc))).toEqual(['przypiete', 'ostrzezenie', 'zwykle'])
+  })
+
+  it('cofnięcie przypięcia wraca do kolejności terminowej', () => {
+    const a = wiersz('a', { termin: termin('2026-03-30T12:00:00Z') })
+    const b = wiersz('b', { termin: termin('2026-03-31T12:00:00Z') })
+    const c = wiersz('c', { termin: termin('2026-04-01T12:00:00Z'), pinnedAt: date('2026-03-30T07:00:00Z') })
+    expect(ids([a, b, c].sort(porownajPilnosc))).toEqual(['c', 'a', 'b'])
+    expect(ids([a, b, { ...c, pinnedAt: null }].sort(porownajPilnosc))).toEqual(['a', 'b', 'c'])
+  })
+
+  it('przypięcie nie zmienia terminu ani ostrzeżenia', () => {
+    const now = date('2026-03-27T09:00:00Z')
+    const bez = terminKolejki(zam, [odbior], [], now)
+    const zPrzypieciem = terminKolejki({ ...zam, pinnedAt: now } as ZamowienieZTerminem, [odbior], [], now)
+    expect(zPrzypieciem).toEqual(bez)
+    const t = termin('2026-03-31T12:00:00Z', 'Brak harmonogramu odbiorów')
+    const [przypiete] = najpilniejsze([{ orders: [wiersz('x', { termin: t, pinnedAt: now })] }])
+    expect(przypiete?.termin).toBe(t)
+    expect(przypiete?.termin).toEqual(termin('2026-03-31T12:00:00Z', 'Brak harmonogramu odbiorów'))
+  })
+
+  it('łączy grupy kurierów, pomija spakowane (także przypięte), bez terminu na końcu, remis po dacie zamówienia', () => {
+    const dpd = { orders: [
+      wiersz('dpd-pozny', { termin: termin('2026-04-01T12:00:00Z') }),
+      wiersz('dpd-spakowane', { status: 'SPAKOWANE', pinnedAt: date('2026-03-30T07:00:00Z'), termin: termin('2026-03-30T08:00:00Z') }),
+    ] }
+    const inpost = { orders: [
+      wiersz('inpost-wczesny', { carrier: 'PACZKOMATY', termin: termin('2026-03-30T12:00:00Z') }),
+      wiersz('inpost-bez-terminu-nowe', { carrier: 'PACZKOMATY', createdAtChannel: date('2026-03-26T10:00:00Z') }),
+      wiersz('inpost-bez-terminu-stare', { carrier: 'PACZKOMATY' }),
+    ] }
+    expect(ids(najpilniejsze([dpd, inpost]))).toEqual(['inpost-wczesny', 'dpd-pozny', 'inpost-bez-terminu-stare', 'inpost-bez-terminu-nowe'])
   })
 })

@@ -92,6 +92,32 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: pilne } })).channelDispatchDue).toBe(deadline)
   })
 
+  it('nie przypina spakowanego zamówienia i nie zmienia przypięcia ani terminu po spakowaniu', async () => {
+    const termin = new Date(Date.now() + 24 * 3_600_000).toISOString()
+    const utworz = async () => (await ingestOrder(db, order([{ productId: towar, qty: 1 }], {
+      channel: 'ALLEGRO', createdAtChannel: od, dispatchDue: termin,
+    }))).orderId!
+    const [spakowane, przypiete] = [await utworz(), await utworz()]
+    const przypnij = async (orderId: string, wartosc: 'tak' | 'nie') => {
+      const f = new FormData()
+      f.set('orderId', orderId)
+      f.set('przypnij', wartosc)
+      await przypnijDoKolejki(f)
+    }
+    const stan = async (id: string) => db.order.findUniqueOrThrow({ where: { id }, select: { packingPinnedAt: true, channelDispatchDue: true } })
+    await db.order.update({ where: { id: spakowane }, data: { status: 'SPAKOWANE' } })
+    await przypnij(spakowane, 'tak')
+    expect(await stan(spakowane)).toEqual({ packingPinnedAt: null, channelDispatchDue: termin })
+
+    // przypięte przed spakowaniem: po spakowaniu „Odepnij” też nic nie zmienia (przypięcie zostaje w bazie)
+    await przypnij(przypiete, 'tak')
+    const { packingPinnedAt } = await stan(przypiete)
+    expect(packingPinnedAt).toBeInstanceOf(Date)
+    await db.order.update({ where: { id: przypiete }, data: { status: 'SPAKOWANE' } })
+    await przypnij(przypiete, 'nie')
+    expect(await stan(przypiete)).toEqual({ packingPinnedAt, channelDispatchDue: termin })
+  })
+
   it('pokazuje zgłoszenie gabarytu i czeka na nową etykietę po potwierdzonym anulowaniu starej', async () => {
     const s = await wyslanaPaczka()
     await zapiszProfilePaczek(db, [{ id: 'b', nazwa: 'Karton B', lengthCm: 48, widthCm: 38, heightCm: 17, weightG: 2000, operator: 'allegro' }], 'test')
