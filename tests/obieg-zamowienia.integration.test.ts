@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest'
 import { skanujKarte, zapiszWynik } from '@/app/(stanowisko)/stanowisko/akcje'
+import { ponowDrukPaczki } from '@/app/(stanowisko)/stanowisko/akcje-druku'
 import { pobierzEtykieteAkcja, utworzPrzesylkeAkcja } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
+import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
 import { loadChannelAccounts } from '@/lib/adaptery/konta'
 import { ALLEGRO_SECRETS } from '@/lib/adaptery/allegro'
@@ -231,6 +234,10 @@ async function nadaj(orderId: string, stanowisko: string) {
     : pierwszy
 }
 
+/** Zlecenia druku zamówienia (kolejność utworzenia): komputer docelowy i klucz idempotencji. */
+const zleceniaDruku = (orderId: string) =>
+  db.printJob.findMany({ where: { orderIds: { has: orderId } }, orderBy: { createdAt: 'asc' }, select: { id: true, stationId: true, idempotencyKey: true } })
+
 async function przygotujDruk() {
   const st = await stanowiskoZTokenem(db)
   const fetch = fetchDruku(zaleznosci(sys, { [ORG_A]: db }))
@@ -282,21 +289,45 @@ describe('Pełny obieg zamówienia ZK', () => {
       expect(bc.zamowienia[0]!.package_content).toContain(przesylka.reference)
       expect(shipx.shipments).toEqual([])
     }
+    // pobrania etykiety u przewoźnika: Base Courier getWaybill, Wysyłam z Allegro POST /shipment-management/label,
+    // ShipX GET /v1/shipments/{id}/label (w „Woo PA” 404 opóźnionej etykiety zwraca transport, atrapa go nie liczy)
+    const pobraniaEtykiety = () =>
+      baseCourier ? bc.ile('getWaybill.json')
+        : allegro ? al.requests.filter(r => r.endsWith(' /shipment-management/label')).length
+          : shipx.calls.filter(c => c.method === 'GET' && /^\/v1\/shipments\/[^/]+\/label$/.test(c.path)).length
+    let printId: string
     if (opoznienia) {
+      // etykieta opóźniona: pierwsze kliknięcie tworzy przesyłkę bez pliku, więc nie zleca druku
+      expect(pierwszeNadanie.druk ?? null).toBeNull()
       expect(przesylka).toMatchObject({ labelCiphertext: null, labelError: expect.stringMatching(/Etykieta jeszcze niedostępna/) })
       expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+      expect(await zleceniaDruku(orderId)).toEqual([])
       expect((await wykonaj()).bledy).toEqual([])
       expect(fk.faktury).toHaveLength(0)
       expect(await status()).toBe('SPAKOWANE')
       obieg.transport.opoznionaEtykieta = false
       expect(await pobierzEtykieteAkcja(orderId, przesylka.id)).toMatchObject({ blad: null })
+      expect(await paczka()).toMatchObject({ id: przesylka.id, labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
+      // wydruk drogą z ekranu stanowiska („Ponów wydruk tej etykiety”, druk-paczki.tsx), nie drugim „Utwórz przesyłkę”;
+      // jeszcze bez zlecenia, więc bez „Sprawdziłem wydruk i kolejkę Windows”
+      expect(await ponowDrukPaczki({ orderId, shipmentId: przesylka.id, stationId: druk.id, sprawdzono: false, klucz: randomUUID() })).toBeNull()
+      const zlecenia = await zleceniaDruku(orderId)
+      expect(zlecenia).toEqual([{ id: expect.any(String), stationId: druk.id, idempotencyKey: expect.stringMatching(new RegExp(`^${prefiksRecznejEtykiety(przesylka.id)}[a-f0-9-]{36}$`)) }])
+      printId = zlecenia[0]!.id
+    } else {
+      // etykieta od razu: zlecenie druku powstaje przy PIERWSZYM kliknięciu, z kluczem automatycznej etykiety przesyłki
+      expect(pierwszeNadanie).toMatchObject({ druk: { id: expect.any(String) } })
+      printId = pierwszeNadanie.druk!.id
+      expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+      expect(await paczka()).toMatchObject({ id: przesylka.id, labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
+      // kolejne kliknięcia: ta sama przesyłka, to samo zlecenie, bez ponownego pobrania etykiety
+      expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: { id: printId } })
+      expect((await nadaj(orderId, druk.id)).druk?.id).toBe(printId)
+      expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+      expect(pobraniaEtykiety()).toBe(1)
+      expect(await db.shipment.count({ where: { orderId } })).toBe(1)
     }
-    expect(await paczka()).toMatchObject({ id: przesylka.id, labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
-    const poNadaniu = await nadaj(orderId, druk.id)
-    expect(poNadaniu).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
-    const printId = poNadaniu.druk!.id
     identyfikatory.printId = printId
-    expect((await nadaj(orderId, druk.id)).druk?.id).toBe(printId)
     expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: printId }] })
     const etykieta = await druk.plik(printId)
     expect(etykieta).toMatch(/^%PDF-/)
@@ -388,6 +419,43 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
     await expectInvariants(db)
     zapiszWynikProby(scenariusz, 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  it('Base Courier: błąd createOrderV2 przy pierwszym kliknięciu, bez druku; ponowienie po naprawie = jedna przesyłka i jedno zlecenie', async () => {
+    const obieg = await uruchom('Woo Base Courier PA')
+    const { orderId, paczka, bc, shipx } = obieg
+    await potwierdzRezerwacje(obieg)
+    await spakuj(obieg)
+    const druk = await przygotujDruk()
+    // pewna odmowa (błędy walidacji): przesyłka na pewno nie powstała, więc stan BLAD i wolno ponowić. Odmowa
+    // `success:false` BEZ `validationErrors` (np. brak środków) daje NIEJEDNOZNACZNA bez ponowienia
+    // (tests/basecourier-nadanie.integration.test.ts), nie BLAD.
+    bc.awarie['createOrderV2.json'] = [{ status: 200, body: JSON.stringify({ success: false, message: 'Błąd walidacji', data: { validationErrors: { Cart: [{ Order: { taker_phone: ['Nieprawidłowy numer telefonu'] } }] } } }) }]
+    const pierwsze = await nadaj(orderId, druk.id)
+    expect(pierwsze).toMatchObject({ blad: expect.stringMatching(/^Przewoźnik nie utworzył przesyłki/) })
+    expect(pierwsze.druk ?? null).toBeNull()
+    expect(await zleceniaDruku(orderId)).toEqual([])
+    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+    const bledna = await paczka()
+    expect(bledna).toMatchObject({ state: 'BLAD', failureKind: 'TRWALY', trackingNumber: null, labelCiphertext: null })
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(bc.ile('getWaybill.json')).toBe(0)
+    expect(bc.zamowienia).toEqual([])
+    // naprawa atrapy: kolejka wymuszonych odpowiedzi pusta, następne createOrderV2 przyjmuje zamówienie
+    bc.awarie['createOrderV2.json'] = []
+    const ponowne = await nadaj(orderId, druk.id)
+    expect(ponowne).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    const przesylka = await paczka()
+    // ten sam wiersz przesyłki (ponowienie po BLAD), teraz UTWORZONA z numerem i etykietą
+    expect(przesylka).toMatchObject({ id: bledna.id, reference: bledna.reference, state: 'UTWORZONA', adapterKey: 'basecourier.zapis.v1', trackingNumber: expect.any(String), externalRef: expect.any(String), labelFetchedAt: expect.any(Date) })
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true, state: true } })).toEqual([{ id: przesylka.id, state: 'UTWORZONA' }])
+    expect(bc.ile('createOrderV2.json')).toBe(2)
+    expect(bc.ile('getWaybill.json')).toBe(1)
+    expect(bc.zamowienia.map(z => String(z.id))).toEqual([przesylka.externalRef])
+    expect(shipx.shipments).toEqual([])
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: ponowne.druk!.id, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: ponowne.druk!.id }] })
+    expect(await druk.plik(ponowne.druk!.id)).toBe(BC_ETYKIETA)
   }, 60_000)
 
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {
