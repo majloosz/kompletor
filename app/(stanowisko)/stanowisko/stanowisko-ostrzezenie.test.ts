@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WynikAkcji, ZamowienieEkranu } from './akcje'
 import type { StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
+import { ETYKIETA_ODLOZONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
 
 const zamowienie = (id: string, extra: Partial<ZamowienieEkranu> = {}): ZamowienieEkranu =>
   ({
@@ -261,6 +262,29 @@ it('po nadaniu z jednym profilem zostaje przy paczce z błędem druku', async ()
   expect(przycisk('Ponów wydruk tej etykiety')?.disabled).toBe(true)
   await act(async () => przycisk('Odłóż paczkę do wyjaśnienia')!.click())
   expect(zapiszDecyzjeDruku).toHaveBeenCalledExactlyOnceWith('Z', 'paczka', 'odloz')
+  expect(przycisk('Następne zamówienie')).toBeDefined()
+})
+
+it('odłożona paczka pokazuje wstrzymanie sprzedaży i numeru, a „Wznów paczkę” zapisuje wznowienie', async () => {
+  tryb = 'PRACA'
+  window.localStorage.setItem('kompletor-druk-stanowisko', 'stan2')
+  zapiszWynik.mockResolvedValue({ ok: true })
+  stanNadania.mockResolvedValue({
+    powod: null, nieDotyczy: false, modul: 'InPost ShipX', przesylka: null, moznaPoprawic: false,
+    mozeRozstrzygnac: false, poprzednia: null, podzialAdresu: null,
+    gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_mala', nazwa: 'Kartonik' }],
+    autoStanowiska: ['stan2'],
+  })
+  nadajPoSpakowaniuAkcja.mockResolvedValue({ blad: null, info: 'Przesyłka utworzona.' })
+  stanDrukuPaczki.mockResolvedValue({ id: 'paczka', stan: 'UTWORZONA', numer: '123', etykieta: true, druk: { id: 'wydruk', status: 'OK', tekst: 'Przyjęte', decyzja: ETYKIETA_ODLOZONA } })
+  zapiszDecyzjeDruku.mockResolvedValue(true)
+  await renderuj(['Z', 'D'])
+  await act(async () => przycisk('Spakowano')!.click())
+  await act(async () => (document.querySelector('.st-gabaryty button') as HTMLButtonElement).click())
+  expect(kontener.textContent).toContain(POWOD_WSTRZYMANIA_ODLOZONEJ)
+  expect(przycisk('Odłóż paczkę do wyjaśnienia')).toBeUndefined()
+  await act(async () => przycisk('Wznów paczkę')!.click())
+  expect(zapiszDecyzjeDruku).toHaveBeenCalledExactlyOnceWith('Z', 'paczka', 'wznow')
   expect(przycisk('Następne zamówienie')).toBeDefined()
 })
 

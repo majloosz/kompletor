@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest'
 import { skanujKarte, usunBrak, zapiszBrak, zapiszWynik } from '@/app/(stanowisko)/stanowisko/akcje'
-import { ponowDrukPaczki } from '@/app/(stanowisko)/stanowisko/akcje-druku'
+import { ponowDrukPaczki, zapiszDecyzjeDruku } from '@/app/(stanowisko)/stanowisko/akcje-druku'
 import { pobierzEtykieteAkcja, rozstrzygnijPrzesylkeAkcja, sprawdzPrzesylkeAkcja, utworzPrzesylkeAkcja } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { defaultRegistry } from '@/lib/adaptery/domyslne'
@@ -19,7 +19,8 @@ import { przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { drukujKarty } from '@/lib/stanowisko/karty'
 import { oznaczWygasle, WAZNOSC_MS } from '@/lib/druk/zlecenia'
-import { drukPaczki } from '@/lib/wysylka/druk-paczki'
+import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_WZNOWIONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
+import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
 import { moveOrder } from '@/lib/rdzen/przejscia'
 import { setSecret } from '@/lib/sekrety'
@@ -79,7 +80,7 @@ afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
 // 'Częściowa paczka' i 'Moment sprzedaży bez wyniku druku' to tylko nazwy w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku'
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
   const order = {
@@ -789,6 +790,94 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
     await expectInvariants(db)
     zapiszWynikProby('Moment sprzedaży bez wyniku druku', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Plan 1.2 (decyzja Miłosza z 18.12.2026, 20:57): „Odłóż paczkę do wyjaśnienia” wstrzymuje sprzedaż (PA/FS, WZ, PDF,
+  // „Wysłane”) i numer przesyłki dla sklepu, dopóki paczka jest odłożona. „Wznów paczkę” puszcza obieg dalej bez duplikatów.
+  it('odłożona paczka: bez PA/FS, WZ, PDF, „Wysłane” i numeru w sklepie; po „Wznów paczkę” jedna sprzedaż i numer wysłany raz', async () => {
+    const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
+    onTestFailed(() => zapiszWynikProby('Odłożona paczka wstrzymuje sprzedaż', 'błąd', identyfikatory))
+    const obieg = await uruchom('Woo Base Courier PA')
+    const { orderId, status, wykonaj, paczka, fk, bc, woo } = obieg
+    identyfikatory.orderId = orderId
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    identyfikatory.pakowanieId = await spakuj(obieg)
+
+    const druk = await przygotujDruk()
+    const nadanie = await nadaj(orderId, druk.id)
+    expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    const printId = nadanie.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', trackingNumber: expect.any(String), labelFetchedAt: expect.any(Date) })
+    // wynik OK z Windows nie zdejmuje odłożenia: wstrzymanie to decyzja osoby, nie stan druku
+    expect((await druk.raport(printId, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+    expect(await zapiszDecyzjeDruku(orderId, przesylka.id, 'odloz')).toBe(true)
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: printId, status: 'OK', decyzja: ETYKIETA_ODLOZONA })
+
+    // odłożony zapis numeru wraca po `retryAfterMs`: każdy przebieg kanałów dalej w czasie, żeby wiersz był należny
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 10) * 60_000) })
+    const numerWSklepie = () => woo.notatki.filter(n => n.note.includes(przesylka.trackingNumber!)).length
+    for (let i = 0; i < 2; i++) {
+      const w = await wykonaj()
+      expect(w.bledy).toEqual([])
+      expect(w.dokumenty).toMatchObject({ wystawione: 0, wstrzymane: 1 })
+      await zapisy()
+    }
+    // brak sprzedaży i dokumentów, bez „Błąd” i bez lastError: odłożenie to decyzja, nie awaria
+    expect(await status()).toBe('SPAKOWANE')
+    expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).companyStatus).not.toBe('BLAD')
+    expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+    expect(fk.faktury).toEqual([])
+    expect(fk.dokumenty).toMatchObject([{ id: Number(resId), kind: 'res' }])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA', lastError: null })
+    expect(await obieg.wydane()).toEqual([])
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 10, reserved: 2 })
+    // numer przesyłki nie poszedł do sklepu
+    expect(numerWSklepie()).toBe(0)
+    expect(woo.zmianyStatusu).not.toContain('completed')
+    // powód widoczny w „Wymaga działania” jako sprawa druku, bez mylącej sprawy „brak PA/FS”
+    const sprawy = (await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []
+    expect(sprawy).toContainEqual(expect.objectContaining({ rodzaj: 'druk', powod: POWOD_WSTRZYMANIA_ODLOZONEJ }))
+    expect(sprawy.some(s => s.rodzaj === 'sprzedaz')).toBe(false)
+
+    // „Wznów paczkę” (stanowisko albo karta): jeden wpis, powtórzone kliknięcie niczego nie dopisuje
+    expect(await zapiszDecyzjeDruku(orderId, przesylka.id, 'wznow')).toBe(true)
+    expect(await zapiszDecyzjeDruku(orderId, przesylka.id, 'wznow')).toBe(true)
+    expect(await db.orderEvent.count({ where: { orderId, kind: ETYKIETA_WZNOWIONA } })).toBe(1)
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: printId, status: 'OK', decyzja: ETYKIETA_WZNOWIONA })
+
+    // obieg rusza w pierwszym przebiegu: PA, WZ, PDF i „Wysłane”, potem numer w sklepie
+    const poWznowieniu = await wykonaj()
+    expect(poWznowieniu.bledy).toEqual([])
+    expect(poWznowieniu.dokumenty?.wstrzymane).toBeUndefined()
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId })
+    expect(dokument).toMatchObject({ shipmentId: przesylka.id, rezId: resId, pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    expect(fk.faktury).toMatchObject([{ kind: 'receipt' }])
+    await zapisy()
+    await zapisy()
+    expect(numerWSklepie()).toBe(1)
+    expect(woo.zmianyStatusu.filter(s => s === 'completed')).toHaveLength(1)
+
+    // bez duplikatów po kolejnych przebiegach
+    expect((await wykonaj()).bledy).toEqual([])
+    await zapisy()
+    expect(numerWSklepie()).toBe(1)
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(await zleceniaDruku(orderId)).toHaveLength(1)
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -2 }])
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy.some(s => s.powod === POWOD_WSTRZYMANIA_ODLOZONEJ) ?? false).toBe(false)
+    await expectInvariants(db)
+    zapiszWynikProby('Odłożona paczka wstrzymuje sprzedaż', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {

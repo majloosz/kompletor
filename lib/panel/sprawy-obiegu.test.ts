@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BLAD_KSEF, CZEKA_NA_KSEF, stanKsefFakturowni } from '../fakturownia/oczekiwanie-ksef'
 import { stanDrukuEtykiety } from '../wysylka/stan-druku-etykiety'
+import { POWOD_WSTRZYMANIA_ODLOZONEJ } from '../wysylka/druk-paczki'
 import { CZAS_NA_PRZEBIEG_MS, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, ZWYKLE_OCZEKIWANIE_ALLEGRO, type DrukSprawy, type PrzesylkaSprawy } from './sprawy-obiegu'
 
 const od = new Date('2026-12-10T09:00:00Z')
@@ -141,5 +142,15 @@ describe('sprawy obiegu: przyczyna, czas oczekiwania i ostatni potwierdzony etap
     expect(wygaslo).toMatchObject({ powod: stanDrukuEtykiety('WYGASLO'), od })
     expect(sprawaDruku({ ...paczka, packageNo: 2, extraNo: 1 }, zlecenie, undefined, now)?.drukarka).toEqual({ klucz: 'stacja:TERM', nazwa: 'Pakowanie · TERM', paczka: '2+1' })
     expect(sprawaDruku(paczka, undefined, odlozono, now)?.drukarka).toBeUndefined()
+  })
+
+  it('odłożona paczka (wstrzymana sprzedaż i numer): sprawa zawsze, także po wyniku OK i bez etykiety, z powodem wstrzymania', () => {
+    const odlozono = new Date(od.getTime() + 3 * 60_000)
+    for (const z of [{ ...zlecenie, status: 'OK' as const }, zlecenie, undefined]) {
+      expect(sprawaDruku(paczka, z, odlozono, now, true)).toMatchObject({ rodzaj: 'druk', powod: POWOD_WSTRZYMANIA_ODLOZONEJ, etap: 'Paczka odłożona do wyjaśnienia', od: odlozono })
+    }
+    expect(sprawaDruku({ ...paczka, labelFetchedAt: null }, undefined, odlozono, now, true)?.powod).toBe(POWOD_WSTRZYMANIA_ODLOZONEJ)
+    // bez wstrzymania (np. po „Wznów paczkę”) wynik OK zamyka sprawę jak dotąd
+    expect(sprawaDruku(paczka, { ...zlecenie, status: 'OK' }, undefined, now, false)).toBeNull()
   })
 })

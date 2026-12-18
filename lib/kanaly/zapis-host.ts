@@ -55,6 +55,7 @@ import { AKCJA_WZNOWIENIA_ZLECONEGO, dziennikStanuZerowego, ENCJA_DZIENNIKA, kon
 import { limitWznowien, limitZakonczen, wznawiaPoBrakuStanu } from '../adaptery/stan-zerowy'
 import { ofert, ofertyZWlasnymWznawianiem, type OfertaZakonczonaZeStanem, wymusJobyStanu, zakonczoneZeStanem, zdanieWlasnychUstawien } from './wznawianie-ofert'
 import { linkSledzenia } from '../wysylka/link-sledzenia'
+import { paczkaOdlozona } from '../wysylka/druk-paczki'
 import { przewoznikDoKanalu } from '../wysylka/zdarzenia'
 import { KLUCZ_PELNY_ZAPIS, PELNY_ZAPIS_MAX_GODZ, PELNY_ZAPIS_MIN_GODZ, pelnyZapisCoGodz, planujZapis, uniewaznijKonto, zapiszWyniki } from './rejestr-synchronizacji'
 import { obiekt } from '../pomocniki/json'
@@ -1098,6 +1099,13 @@ export const STATUS_PO_NUMERZE_MS = 60_000
 /** odstęp sprawdzania, czy dokument obiegu ZK jest już zamknięty (numer nadania czeka bez liczenia próby). */
 export const NADANIE_PO_DOKUMENCIE_MS = 2 * 60_000
 export const NADANIE_CZEKA_NA_DOKUMENT = 'czeka na dokument sprzedaży i PDF w Kompletorze (obieg ZK): numer przesyłki idzie do sklepu po „Wysłane”'
+export const NADANIE_CZEKA_NA_WZNOWIENIE = 'paczka odłożona do wyjaśnienia: numer przesyłki idzie do sklepu po „Wznów paczkę”'
+
+/** Numer nadania należy do przesyłki odłożonej do wyjaśnienia (`paczkaOdlozona`). */
+async function numerOdlozonejPaczki(db: PrismaClient, orderId: string, numer: string): Promise<boolean> {
+  const s = await db.shipment.findFirst({ where: { orderId, trackingNumber: numer, state: { not: 'ANULOWANA' } }, orderBy: { createdAt: 'desc' }, select: { id: true } })
+  return !!s && paczkaOdlozona(db, orderId, s.id)
+}
 
 async function wykonajJeden(db: PrismaClient, a: ChannelAdapter, w: Claimed, defs: DefsFirmy, acc: Pick<ChannelAccountSettings, 'config'>): Promise<WriteOutcome | 'POMINIETE' | { pominiete: string }> {
   const o = await db.order.findUnique({ where: { id: w.orderId }, select: { externalId: true, status: true, statusBeforeClarify: true, cancelReason: true, carrier: true, companyStatus: true, paymentState: true } })
@@ -1158,6 +1166,8 @@ async function wykonajJeden(db: PrismaClient, a: ChannelAdapter, w: Claimed, def
   // obieg ZK (workflow Miłosza, krok 3): numer przesyłki idzie do sklepu dopiero po dokumencie i PDF w Kompletorze.
   // Odłożenie nie zużywa prób; po „Wysłane” (albo wyłączeniu automatu dokumentów) wiersz wychodzi sam.
   if (await nadanieCzekaNaDokument(db, w.orderId)) return { kind: 'PRZEJSCIOWY', reference: w.reference, message: NADANIE_CZEKA_NA_DOKUMENT, retryAfterMs: NADANIE_PO_DOKUMENCIE_MS, odlozone: true }
+  // paczka odłożona do wyjaśnienia (decyzja 18.12.2026, każdy obieg): numer czeka bez liczenia prób, po „Wznów paczkę” wychodzi sam
+  if (await numerOdlozonejPaczki(db, w.orderId, w.key)) return { kind: 'PRZEJSCIOWY', reference: w.reference, message: NADANIE_CZEKA_NA_WZNOWIENIE, retryAfterMs: NADANIE_PO_DOKUMENCIE_MS, odlozone: true }
   if (!dosylka) return executeWrite(a, w.reference, () => a.setTracking(o.externalId, { number: w.key, carrier: w.carrier ?? 'BRAK', url: w.trackingUrl }, w.reference))
   // dosyłka: sklep zna tylko zamówienie główne, więc numer idzie pod jego numerem; kanał z jednym numerem na zamówienie
   // (nadpisuje) nie dostaje go wcale, bo zgubiłby numer głównej paczki

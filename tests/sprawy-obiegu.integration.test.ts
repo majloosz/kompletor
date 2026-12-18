@@ -12,7 +12,8 @@ import { idPasujacych, licznikiPanelu } from '@/lib/panel/zamowienia-lista'
 import { packOrder } from '@/lib/rdzen/rozchod'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
-import { ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
+import { ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
+import { stanDrukuEtykiety } from '@/lib/wysylka/stan-druku-etykiety'
 import { podgladKorekty, zapiszKorekteEtykiety } from '@/lib/wysylka/korekta-etykiety-dane'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 import { testDb, truncateAll } from './db'
@@ -73,7 +74,8 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
   it.each([ETYKIETA_ODLOZONA, NIE_ZLECONO_ETYKIETY])('zachowuje stan %s bez zlecenia po zmianie statusu', async (kind) => {
     const s = await wyslanaPaczka()
     await db.orderEvent.create({ data: { orderId: s.orderId, kind, actorId: 'test', data: { shipmentId: s.id }, createdAt: od } })
-    expect((await sprawyObieguNaZadanie(db)).get(s.orderId)?.sprawy[0]?.powod).toContain('Brak automatycznego')
+    // odłożenie (decyzja 18.12.2026) wstrzymuje numer przesyłki dla sklepu także po „Wysłane”: powód wstrzymania zamiast stanu druku
+    expect((await sprawyObieguNaZadanie(db)).get(s.orderId)?.sprawy[0]?.powod).toBe(kind === ETYKIETA_ODLOZONA ? POWOD_WSTRZYMANIA_ODLOZONEJ : stanDrukuEtykiety(null))
     await db.orderEvent.create({ data: { orderId: s.orderId, kind: ETYKIETA_POTWIERDZONA, actorId: 'test', data: { shipmentId: s.id } } })
     expect((await idPasujacych(db, { widok: 'wymaga' }, 10)).razem).toBe(0)
   })

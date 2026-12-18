@@ -8,6 +8,7 @@ import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
 import { mapujPozycjeZk, stanObieguZk } from './obieg-zk'
 import { odczytajGotowosc } from './oczekiwanie-na-dokument'
 import { pozycjePelnejPaczki } from './pelna-paczka'
+import { paczkaOdlozona } from '../wysylka/druk-paczki'
 
 export async function zapiszOczekiwanieNaDokument(db: PrismaClient, api: KlientFakturowni, orderId: string, magazynId: number, dopuszczoneSku: readonly string[] | null, towary: ReadonlyMap<string, number>): Promise<boolean> {
   const organizationId = organizationIdOf(db)
@@ -27,6 +28,8 @@ export async function zapiszOczekiwanieNaDokument(db: PrismaClient, api: KlientF
     ])
     if (!rez?.docId || rez.stan !== 'AKTYWNA' || rez.providerAccountKey !== providerAccountKey || !przesylka ||
         !rez.pozycje || typeof rez.pozycje !== 'object' || Array.isArray(rez.pozycje)) return null
+    // paczka odłożona do wyjaśnienia: sprzedaż czeka na wznowienie (decyzja 18.12.2026); sprawdzane też pod blokadą przed zapisem
+    if (await paczkaOdlozona(tx, orderId, przesylka.id)) return null
     let lokalnyMagazynId: string | null | undefined
     let pozycje: Record<string, number> | null
     if (zk?.stan === 'POTWIERDZONA') {
