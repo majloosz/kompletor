@@ -4,7 +4,7 @@
 // (okno pakowania nad kolejką), lokalizacja i koszyk przy pozycjach, przyciski „Otwórz stanowisko” i „Koszyki”.
 import Link from 'next/link'
 import { CARRIER_SHORT, countdownText, dayLabel, warsawMinute } from '@/lib/pakowanie/harmonogram'
-import { isUrgent, zakladkiKolejki, type QueueGroup } from '@/lib/pakowanie/kolejka'
+import { isUrgent, zakladkiKolejki, znacznikPrzypiecia, type QueueGroup } from '@/lib/pakowanie/kolejka'
 import { arrivalText, isQueueTab, packingQueue, QUEUE_TABS, type QueueRow, type QueueTab } from '@/lib/pakowanie/dane'
 import { tekstPodgladu, tekstRaportu } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { automatyWysylki } from '@/lib/wysylka/automaty'
@@ -254,6 +254,7 @@ function Wiersze({ rows, now, canPack, back, zones }: { rows: QueueRow[]; now: D
           const shown = o.lines.slice(0, PRODUKTY_W_WIERSZU)
           const rest = o.lines.slice(PRODUKTY_W_WIERSZU)
           const spakowane = o.status === 'SPAKOWANE' || o.cwiczenie === 'SPAKOWANE'
+          const pin = znacznikPrzypiecia(o)
           return [
             <tr key={o.id} className="orow" data-href={href} tabIndex={0} aria-label={`${o.number}: otwórz zamówienie`}>
               <td className="ck nolabel">
@@ -262,6 +263,11 @@ function Wiersze({ rows, now, canPack, back, zones }: { rows: QueueRow[]; now: D
                 </label>
               </td>
               <td data-label="Zamówienie">
+                {pin && (
+                  <span className="pin" role="img" aria-label="Przypięte" title={pin.opis}>
+                    {pin.tekst}
+                  </span>
+                )}
                 <Link className="ord" href={href} title={o.externalId}>
                   {o.number}
                 </Link>

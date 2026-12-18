@@ -183,7 +183,9 @@ export async function packOrderInTx(tx: Tx, orderId: string, ctx: Ctx = {}): Pro
   // braki zamknięte zwrotem oddają sztuki do puli przedsprzedaży
   for (const id of new Set(open.filter((s) => s.presale).map((s) => s.productId))) await outbox(tx, 'AVAILABLE_CHANGED', id, now)
   const invoiced = open.length ? await tx.invoiceAttempt.count({ where: { orderId, packageNo: o.packageNo, state: 'ISSUED' } }) : 0
-  await tx.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE', flags: mergeFlags(o, { brakuje: false, ...(invoiced ? { doKorekty: true } : {}) }) } })
+  // przypięcie w kolejce pakowania („Najpilniejsze”) kończy się ze spakowaniem: każda droga spakowania przechodzi tędy,
+  // a zamówienie cofnięte później do pakowania nie wraca samo na górę kolejki (decyzja Miłosza 2026-12-18)
+  await tx.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE', packingPinnedAt: null, flags: mergeFlags(o, { brakuje: false, ...(invoiced ? { doKorekty: true } : {}) }) } })
   await zwolnijKoszykPoStatusie(tx, orderId, 'SPAKOWANE') // spakowane z karty też wychodzi z koszyka
   await zamknijAlertySciezki(tx, orderId, 'SPAKOWANE', now) // każda droga spakowania zamyka alert o pakowaniu
   await tx.orderEvent.create({ data: { orderId, kind: 'SPAKOWANE', actorId: ctx.actorId ?? 'panel', data: { braki: open.length, tor: open.length ? target : null, ...(bezWysylki ? { bezWysylki: true } : {}), ...(ponowna ? { ponownaWysylka: true } : {}) } } })

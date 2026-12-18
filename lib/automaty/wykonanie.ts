@@ -66,6 +66,11 @@ export interface KontekstWykonania {
    * AutomationRun.steps): firma w podglądzie z regułami presetu ma tę samą historię zamówień co bez reguł.
    */
   cicho?: boolean
+  /**
+   * stanowisko druku operatora, który kliknął przycisk reguły na stanowisku pakowania. Krok „Wydrukuj etykietę” drukuje
+   * tam (jak zwykłe nadanie ze stanowiska), przed stanowiskiem z reguły i „pierwszym aktywnym”.
+   */
+  stanowiskoOperatora?: string | null
 }
 
 /** Autor zmian reguły: `automat:<głębokość>:<id reguły>` — silnik z niego czyta długość łańcucha (bezpiecznik pętli). */
@@ -289,7 +294,12 @@ async function drukujEtykiete(db: Db, orderId: string, a: Extract<Krok, { typ: '
     if (!s) return pominiety(db, orderId, k, krok, 'zamówienie nie ma utworzonej przesyłki')
     shipmentId = s.id
   }
-  const stan = a.stanowisko ?? (await db.printStation.findFirst({ where: { disabledAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } }))?.id ?? null
+  // przycisk na stanowisku: etykieta na stanowisko operatora (aktywne stanowisko tej firmy), inaczej stanowisko z reguły
+  // albo pierwsze aktywne
+  const operatora = k.stanowiskoOperatora && /^[a-z0-9]{1,40}$/i.test(k.stanowiskoOperatora)
+    ? (await db.printStation.findFirst({ where: { id: k.stanowiskoOperatora, disabledAt: null }, select: { id: true } }))?.id ?? null
+    : null
+  const stan = operatora ?? a.stanowisko ?? (await db.printStation.findFirst({ where: { disabledAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } }))?.id ?? null
   if (!stan) return pominiety(db, orderId, k, krok, 'brak stanowiska druku (Ustawienia → Wysyłka i druk → Druk)')
   const klucz = shipmentId ? kluczAutomatycznejEtykiety(shipmentId) : `automat-${k.regulaId}-${k.okazja}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64).padEnd(16, '0')
   if (k.deps?.druk) {

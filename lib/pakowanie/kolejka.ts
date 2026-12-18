@@ -80,6 +80,15 @@ export function porownajPilnosc(a: QueueOrder & { pinnedAt: Date | null; termin:
 }
 
 /**
+ * Znacznik 📌 przy numerze zamówienia w kolejce pakowania: tłumaczy, czemu zamówienie stoi na górze „Najpilniejsze”.
+ * Tylko przypięte i niespakowane (spakowanie zdejmuje przypięcie, packOrderInTx; starsze dane mogą je mieć).
+ */
+export function znacznikPrzypiecia(o: { pinnedAt: Date | null; status: OrderStatus }): { tekst: string; opis: string } | null {
+  if (!o.pinnedAt || o.status === 'SPAKOWANE') return null
+  return { tekst: '📌', opis: 'Przypięte na górze kolejki najpilniejszych. „Odepnij” przywraca kolejność według terminu.' }
+}
+
+/**
  * Widok „Najpilniejsze”: niespakowane zamówienia ze wszystkich grup kurierów w jednej liście, od przypiętych
  * (ostatnio przypięte pierwsze), potem z ostrzeżeniem terminowym, potem według terminu (porownajPilnosc).
  */

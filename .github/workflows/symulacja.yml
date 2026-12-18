@@ -42,7 +42,7 @@ jobs:
         run: bash scripts/ci/baza.sh
 
       - name: Instalacja zależności (z prisma generate w postinstall)
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Symulacja grudnia
         env:

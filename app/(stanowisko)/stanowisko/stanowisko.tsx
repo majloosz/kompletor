@@ -1301,7 +1301,8 @@ export function Stanowisko({
                   {okno.spakowane && !brakPolaczenia && <NadaniePrzesylki orderId={okno.z.id} poczatkowy={okno.stanNadania} gabarytZPakowania={okno.gabaryt ?? null} onStart={() => setOdliczanie(null)} onOperacja={stanOperacjiNadania} kontrolaDruku podzialAdresu />}
                   {okno.spakowane && okno.z.tryb === 'PRACA' && !brakPolaczenia && <DrukPaczki key={okno.z.id} orderId={okno.z.id} onRozwiazane={drukRozwiazany} onSiec={przerwane} />}
                   {/* przyciski automatycznych akcji firmy (Ustawienia → Automatyczne akcje) */}
-                  {okno.spakowane && !brakPolaczenia && <PrzyciskiRegulStanowiska orderId={okno.z.id} onStart={() => setOdliczanie(null)} />}
+                  {/* przycisk z przesyłką albo etykietą: druk na stanowisku tego komputera i wstrzymanie następnej paczki jak przy nadaniu */}
+                  {okno.spakowane && !brakPolaczenia && <PrzyciskiRegulStanowiska orderId={okno.z.id} onStart={() => setOdliczanie(null)} onOperacja={okno.z.tryb === 'PRACA' ? stanOperacjiNadania : undefined} stanowiska={stanowiskaDruku} />}
                 </>
               ) : okno.krok === 'gabaryt' ? (
                 <WyborGabarytu z={okno.z} zebrane={okno.zebrane} zajety={okno.zajety || brakPolaczenia} onWybierz={(g, recznie) => zakoncz('SPAKOWANE', g, recznie)} onWroc={() => setOkno({ ...okno, krok: 'pozycje' })} />

@@ -112,7 +112,7 @@ o zdarzeniu). Warunki ze słowem „nie” działają odwrotnie.
 | Wystaw fakturę | Nieudaną fakturę oddaje do kolejki faktur ponownie. Nową wystawia Kompletor sam po spakowaniu, gdy wystawianie jest włączone. | Brak faktury do ponowienia. |
 | Anuluj fakturę | Nieudana faktura jest już anulowana przez Kompletor (towar wraca do rezerwacji). | Wystawionej faktury reguła nie cofa (korekta z karty zamówienia). |
 | Utwórz przesyłkę | Przesyłka u przewoźnika zamówienia, opcjonalnie z gabarytem. | Nadawanie wyłączone w ustawieniach przewoźnika, konto w podglądzie, status, w którym przesyłki się nie tworzy. |
-| Wydrukuj etykietę | Najnowsza etykieta przesyłki na stanowisku druku; przy odbiorze osobistym etykieta odbioru do naklejenia na paczkę. | Brak przesyłki (poza odbiorem osobistym) albo stanowiska druku; odbiór osobisty na koncie w podglądzie. |
+| Wydrukuj etykietę | Najnowsza etykieta przesyłki na stanowisku druku; przy odbiorze osobistym etykieta odbioru do naklejenia na paczkę. Przycisk kliknięty na stanowisku pakowania drukuje na stanowisku druku wybranym na tym komputerze (jak zwykłe nadanie); poza tym stanowisko z reguły albo pierwsze aktywne. | Brak przesyłki (poza odbiorem osobistym) albo stanowiska druku; odbiór osobisty na koncie w podglądzie. |
 | Oznacz zamówienie | Gwiazdka na liście zamówień. | Nigdy. |
 | Anuluj zamówienie | Anulowanie przez Kompletor (zwolnienie rezerwacji, informacja do sklepu przez zwykły zapis do sklepu). | Po fakturze reguła nie anuluje; konto sklepu w trybie podglądu. |
 
@@ -143,7 +143,11 @@ wyłącznikami (konto w trybie pracy, „zapis włączony”, „nadawanie włą
   sprawdzenia na karcie zamówienia.
 - **Przycisk tylko w swoim miejscu.** Przycisk działa tam, gdzie reguła go pokazuje (karta albo stanowisko). Klucz
   kliknięcia powstaje przy wyświetleniu strony: podwójne kliknięcie to jedno wykonanie, ale kliknięcie, odświeżenie
-  strony i ponowne kliknięcie to dwa wykonania (przesyłki i status Kompletor i tak nie zdubluje).
+  strony i ponowne kliknięcie to dwa wykonania (przesyłki i status Kompletor i tak nie zdubluje). Powtórka tego
+  samego klucza pokazuje wynik pierwszego wykonania: po błędzie błąd, nigdy „zrobione”. Na stanowisku pakowania
+  przycisk po błędzie dostaje nowy klucz, więc ponowne kliknięcie naprawdę ponawia kroki (np. nadanie po odmowie
+  przewoźnika); po sukcesie klucz zostaje. Przycisk, który tworzy przesyłkę albo drukuje etykietę, wstrzymuje na
+  stanowisku następną paczkę do sprawdzenia etykiety, jak zwykłe nadanie.
 
 ## Przykłady
 

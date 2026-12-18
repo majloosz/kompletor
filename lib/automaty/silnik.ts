@@ -20,6 +20,7 @@ import { alert } from '@/lib/rdzen/stan'
 import { KROKI, type Krok, LIMIT_LANCUCHA, type RegulaT, type Warunek, type Zdarzenie, ZDARZENIA, przejscieMozliwe, SZABLONY_MAILI } from './schemat'
 import { type FaktyWarunkow, spelniaWszystkie } from './warunki'
 import { type KontekstWykonania, lancuchZAktora, wykonajKroki, ZDARZENIE_AUTOMATU, type WynikKroku } from './wykonanie'
+import { wynikPowtorki } from './powtorka'
 import type { DepsNadania } from '@/lib/wysylka/nadanie'
 import { BEZ_STANU_Z_PUNKTU_CIECIA } from '@/lib/kanaly/zamkniete-przy-przejsciu'
 
@@ -57,6 +58,8 @@ export interface CtxSilnika {
   deps?: KontekstWykonania['deps'] & DepsNadania
   /** opóźnienie odczytu dziennika (domyślnie 30 s; testy 0) */
   opoznienieMs?: number
+  /** stanowisko druku operatora, który kliknął przycisk na stanowisku pakowania (krok „Wydrukuj etykietę”) */
+  stanowiskoOperatora?: string | null
 }
 
 export interface RegulaSilnika extends RegulaT {
@@ -313,7 +316,7 @@ export async function wykonajDlaZdarzenia(db: Db, z: ZdarzenieZamowienia, reguly
       }
       const runId = await zajmij(db, r, z, 'W_TOKU')
       if (!runId) continue
-      const kroki = await wykonajKroki(db, z.orderId, r.actions, { regulaId: r.id, regulaNazwa: r.name, lancuch: z.lancuch, okazja: z.okazja, statusy, env: ctx.env ?? process.env, now, deps: ctx.deps, cicho: z.zdarzenie !== 'PRZYCISK' })
+      const kroki = await wykonajKroki(db, z.orderId, r.actions, { regulaId: r.id, regulaNazwa: r.name, lancuch: z.lancuch, okazja: z.okazja, statusy, env: ctx.env ?? process.env, now, deps: ctx.deps, cicho: z.zdarzenie !== 'PRZYCISK', stanowiskoOperatora: z.zdarzenie === 'PRZYCISK' ? ctx.stanowiskoOperatora ?? null : null })
       const result = kroki.every((k) => k.wynik === 'WYKONANY') ? 'WYKONANA' : kroki.some((k) => k.wynik === 'WYKONANY') ? 'CZESCIOWO' : kroki.some((k) => k.wynik === 'BLAD') ? 'BLAD' : 'POMINIETA'
       await db.automationRun.update({ where: { id: runId }, data: { result, steps: kroki as unknown as Prisma.InputJsonArray } })
       out.wykonane.push({ regulaId: r.id, kroki })
@@ -478,6 +481,8 @@ export interface PrzyciskZamowienia {
   etykieta: string
   /** null = można kliknąć */
   powod: string | null
+  /** reguła tworzy przesyłkę albo drukuje etykietę: stanowisko wstrzymuje następną paczkę jak przy zwykłym nadaniu */
+  nadaje: boolean
 }
 
 /**
@@ -502,7 +507,7 @@ export async function przyciskiZamowienia(db: Db, orderId: string, miejsce: 'kar
       }
       powod = bramka
     }
-    out.push({ regulaId: r.id, etykieta: r.buttonLabel || r.name, powod })
+    out.push({ regulaId: r.id, etykieta: r.buttonLabel || r.name, powod, nadaje: r.actions.some((a) => a.typ === 'utworzPrzesylke' || a.typ === 'drukujEtykiete') })
   }
   return out
 }
@@ -518,8 +523,15 @@ export async function kliknijPrzycisk(db: Db, regulaId: string, orderId: string,
   const f = await faktyZamowienia(db, orderId, statusy)
   if (!f) return { blad: 'Nie ma takiego zamówienia.', kroki: [] }
   if (!spelniaWszystkie(r.conditions, f)) return { blad: 'Ten przycisk nie dotyczy tego zamówienia: odśwież stronę.', kroki: [] }
-  const w = await wykonajDlaZdarzenia(db, { orderId, zdarzenie: 'PRZYCISK', okazja: `przycisk:${klucz}`, lancuch: 0, regulaId }, [r], statusy, ctx)
-  const kroki = w.wykonane[0]?.kroki ?? []
+  const okazja = `przycisk:${klucz}`
+  const w = await wykonajDlaZdarzenia(db, { orderId, zdarzenie: 'PRZYCISK', okazja, lancuch: 0, regulaId }, [r], statusy, ctx)
+  if (!w.wykonane.length) {
+    // nic nie wykonane: ten klucz już był (podwójne kliknięcie) albo reguła padła przed krokami. Ekran dostaje wynik
+    // tamtego wykonania, nigdy „zrobione” bez kroków (fałszywe „zrobione” po błędzie przewoźnika)
+    const juz = await db.automationRun.findUnique({ where: { organizationId_ruleId_orderId_occasion: { organizationId: organizationIdOf(db), ruleId: r.id, orderId, occasion: okazja.slice(0, 190) } }, select: { result: true, steps: true } })
+    return wynikPowtorki(juz)
+  }
+  const kroki = w.wykonane[0]!.kroki
   const pom = kroki.find((k) => k.wynik !== 'WYKONANY')
   return { blad: pom ? pom.opis : null, kroki }
 }
