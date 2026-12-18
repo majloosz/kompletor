@@ -3,6 +3,7 @@ import { writeAccountSecrets } from '@/lib/adaptery/rotacja-sekretow'
 import { setSecret } from '@/lib/sekrety'
 import { moveOrder } from '@/lib/rdzen/przejscia'
 import { sprawaDokumentu } from '@/lib/panel/sprawy-obiegu'
+import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { wyslijPoOdbiorze } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { API, AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegroZapis, UA } from './allegro-zapis-atrapa'
@@ -283,6 +284,8 @@ describe('Allegro, od etykiety do potwierdzenia dokumentu', () => {
 describe('„Wysłane” dopiero po dokumencie i PDF', () => {
   const sprawa = async (orderId: string, kanal: 'WOO' | 'ALLEGRO') =>
     sprawaDokumentu(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } }), kanal, now)
+  // 1.5: ta sama sprawa musi dotrzeć do „Wymaga działania” (`sprawyObieguNaZadanie`), nie tylko wynikać z reguły
+  const wWidoku = async (orderId: string) => (await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []
 
   it('sukces dokumentu i PDF: „Wysłane”, bez sprawy', async () => {
     const { wykonaj, orderId, status } = await przygotuj()
@@ -299,6 +302,7 @@ describe('„Wysłane” dopiero po dokumencie i PDF', () => {
     expect(await status()).toBe('SPAKOWANE')
     expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ completedAt: null, pdfSavedAt: null, deliveryError: expect.any(String) })
     expect(await sprawa(orderId, 'WOO')).toMatchObject({ rodzaj: 'sprzedaz' })
+    expect(await wWidoku(orderId)).toContainEqual(expect.objectContaining({ rodzaj: 'sprzedaz', powod: 'Brak potwierdzenia wystawienia PA lub FS.' }))
     await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
     expect(await wyslijPoOdbiorze(db, orderId, { actorId: 'test', env: { EKRANY_PRACA: '1' }, now })).toMatchObject({ ok: false, powod: expect.stringContaining('Obieg ZK') })
     expect(await status()).toBe('SPAKOWANE')
@@ -311,11 +315,13 @@ describe('„Wysłane” dopiero po dokumencie i PDF', () => {
     expect(await status()).toBe('SPAKOWANE')
     expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ state: 'UZGODNIONY', pdfSavedAt: null, completedAt: null, deliveryError: expect.any(String) })
     expect(await sprawa(orderId, 'WOO')).toMatchObject({ rodzaj: 'pdf' })
+    expect(await wWidoku(orderId)).toContainEqual(expect.objectContaining({ rodzaj: 'pdf', powod: 'Brakuje PDF dokumentu sprzedaży.' }))
     await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
     api.brakPdf = false
     expect((await wykonaj()).bledy).toEqual([])
     expect(await status()).toBe('WYSLANE')
     expect(await sprawa(orderId, 'WOO')).toBeNull()
+    expect(await wWidoku(orderId)).toEqual([])
     expect(api.faktury).toHaveLength(1)
   })
 
@@ -327,6 +333,7 @@ describe('„Wysłane” dopiero po dokumencie i PDF', () => {
     expect(await status()).toBe('SPAKOWANE')
     expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ pdfSavedAt: expect.any(Date), allegroDocumentId: null, completedAt: null })
     expect(await sprawa(orderId, 'ALLEGRO')).toMatchObject({ rodzaj: 'allegro', powod: 'Allegro odrzuciło dokument sprzedaży.' })
+    expect(await wWidoku(orderId)).toContainEqual(expect.objectContaining({ rodzaj: 'allegro', powod: 'Allegro odrzuciło dokument sprzedaży.', etap: 'PDF zapisany w Kompletorze' }))
     await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
   })
 })

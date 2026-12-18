@@ -31,6 +31,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Zamówienia, oferty i kanały
 
+- **Brak SKU zawsze w „Wymaga działania”** (2026-12-18, decyzja Miłosza): sprawa SKU (pozycja niepowiązana z produktem magazynowym) pojawia się także dla zamówień spoza obiegu ZK, bez terminu nadania Allegro i bez harmonogramu odbioru przewoźnika. Dotyczy statusów od „Do realizacji” do „Spakowane” i „Do wyjaśnienia”; nowe, anulowane i wysłane bez zmian. Sprawa znika po powiązaniu pozycji. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.5.
 - **Miniatury ofert** (2026-12-15, `05eba97`, PR #14): pozycje bez zdjęcia produktu pokazują zdjęcie oferty Allegro/Woo także na karcie zamówienia, w kolejce pakowania i na stanowisku (wspólne `lib/produkty/zdjecia-ofert.ts`); zdjęcia Allegro z `a.allegroimg.com` bez nagłówka Referer (2026-12-12, `e197832`).
 - Numeracja Kompletora i kopiowanie numerów (2026-12-12, `6610632`, `747eeae`); numer Allegro ukryty na liście wszystkich zamówień (2026-12-12, `f15904b`).
 - Przyjmowanie zamówień Woo i Allegro do lokalnego ZK z dopasowaniem ofert (2026-12-12, `5954bff`); rozszerzony obieg zamówień, pakowanie i publikacja ofert Allegro (2026-12-12, `eed434a`).
