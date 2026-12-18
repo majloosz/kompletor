@@ -595,8 +595,10 @@ describe('Pełny obieg zamówienia ZK', () => {
       status: 'DO_REALIZACJI', companyStatus: 'ZK',
     })
     const resId = await potwierdzRezerwacje(obieg)
+    // Po poprawnej rezerwacji workflow ustawia status kuriera; w tym presecie
+    // jest to ogólne DO_REALIZACJI, nie DO_REALIZACJI_ALLEGRO.
     expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
-      status: 'DO_REALIZACJI', companyStatus: 'DO_REALIZACJI_ALLEGRO',
+      status: 'DO_REALIZACJI', companyStatus: 'DO_REALIZACJI',
     })
     if (pakowanie) await spakuj(obieg)
     expect(await obieg.status()).toBe(pakowanie ? 'SPAKOWANE' : 'DO_REALIZACJI')
