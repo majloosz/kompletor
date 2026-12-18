@@ -24,7 +24,7 @@ import { odczytajSkan } from './kod'
 import { kartaZKodu } from './rozpoznaj-kod'
 import { ustawieniaStanowiska } from './ustawienia'
 import { gabarytyDla, isGabaryt, type Gabaryt } from './gabaryty'
-import { czyDoZebraniaZmienione, limityPakowania, odczytajPostep, zmienioneIlosci, type PostepPakowania } from './postep'
+import { limityPakowania, odczytajPostep, postepPoOperacji, type OperacjaPostepu, type PostepPakowania } from './postep'
 import type { PozycjaSesji } from './sesja'
 import { MAX_ZAMOWIEN, takaSamaMigawka, tylkoSkutkiBraku, wczytajZamowienia, zKomentarzemKlienta, zmianaWTrakcie, type MigawkaPozycji, type ZamowienieStanowiska } from './zamowienia'
 
@@ -454,9 +454,7 @@ export async function otwarteCwiczenie(db: Db, drillId: string) {
   return { d, z }
 }
 
-export type OperacjaPostepu =
-  | { typ: 'zapisz'; id: string; wersja: string | null; zebrane: Record<string, number>; limity: Record<string, number> }
-  | { typ: 'odczytaj'; po?: { id: string; wersja: string | null } }
+export type { OperacjaPostepu }
 
 export async function postepCwiczenia(db: Db, drillId: string, userId: string, operacja: OperacjaPostepu) {
   const d = await db.packDrill.findFirst({ where: { id: drillId, actorId: userId }, select: { orderId: true } })
@@ -473,18 +471,10 @@ export async function postepCwiczenia(db: Db, drillId: string, userId: string, o
     const braki = Object.fromEntries(teraz.fixes.map((f) => [`${f.orderLineId}:${f.productId}`, { fixId: f.id, ilosc: f.qtyBase }]))
     const limity = limityPakowania(z.pozycje, z.tryb === 'PRACA' ? {} : braki)
     let postep = odczytajPostep(teraz.progress)
-    if (operacja.typ === 'zapisz' && postep.wersja === operacja.wersja && !czyDoZebraniaZmienione(limity, operacja.limity)) {
-      const zebrane = Object.fromEntries(Object.entries(limity).flatMap(([klucz, limit]) => {
-        const n = operacja.zebrane[klucz] ?? 0
-        return n > 0 && n <= limit ? [[klucz, n]] : []
-      }))
-      const ostatniKlucz = zmienioneIlosci(postep.zebrane, zebrane).at(-1) ?? postep.ostatniKlucz ?? null
-      postep = { wersja: operacja.id, ostatnia: operacja.id, ostatniKlucz, zebrane, limity }
-      await tx.packDrill.update({ where: { id: drillId }, data: { progress: { ...postep } } })
-    }
-    if (operacja.typ === 'odczytaj' && operacja.po && postep.wersja === operacja.po.wersja && postep.ostatnia !== operacja.po.id) {
-      // Po utracie odpowiedzi unieważnia wysłany wcześniej zapis, jeżeli jeszcze nie dotarł do bazy.
-      postep = { ...postep, wersja: operacja.po.id }
+    // zapis ilości albo (po utracie odpowiedzi) unieważnienie wysłanego wcześniej zapisu, który jeszcze nie dotarł do bazy
+    const nowy = postepPoOperacji(postep, limity, operacja)
+    if (nowy) {
+      postep = nowy
       await tx.packDrill.update({ where: { id: drillId }, data: { progress: { ...postep } } })
     }
     return { typ: 'otwarte' as const, postep, braki, z }

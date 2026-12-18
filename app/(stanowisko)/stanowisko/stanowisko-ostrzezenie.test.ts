@@ -328,3 +328,100 @@ describe('stanowisko: gabaryt z historii nadania', () => {
     expect(document.querySelector('.st-gabaryty button.hint')?.textContent).toContain('podpowiedź')
   })
 })
+
+// 1.3 (plan obiegu zamówień): utrata połączenia podczas skanowania. Reguły postępu: lib/stanowisko/postep.test.ts,
+// sprawdzanie serwera: polaczenie.test.ts, serwer z bazą: tests/pakowanie-przejecie-a424.integration.test.ts.
+describe('stanowisko: utrata połączenia podczas skanowania', () => {
+  const POSTEP_LIMITY = { 'l-1:p-1': 2, 'l-2:p-2': 1 }
+  const zapisy = () => fetchPostep.mock.calls.filter(([, init]) => init?.body && JSON.parse(String(init.body)).typ === 'zapisz')
+  const odczyty = () => fetchPostep.mock.calls.filter(([, init]) => init?.body && JSON.parse(String(init.body)).typ === 'odczytaj').map(([, init]) => JSON.parse(String(init.body)))
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await act(async () => {})
+  }
+
+  /** Serwer z potwierdzonym postępem; `serwer.dziala = false` = odpowiedź 503 (Wi-Fi działa, serwer nie). */
+  function serwerPostepu(z: ZamowienieEkranu, przejete: { tekst: string | null } = { tekst: null }) {
+    const serwer = { dziala: true, postep: { wersja: null as string | null, ostatnia: null as string | null, ostatniKlucz: null as string | null, zebrane: {} as Record<string, number>, limity: POSTEP_LIMITY } }
+    fetchPostep.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (!serwer.dziala) return new Response(null, { status: 503 })
+      if (!init?.body) return new Response(null, { status: 204 })
+      if (przejete.tekst) return Response.json({ typ: 'blokada', tekst: przejete.tekst })
+      const p = JSON.parse(String(init.body))
+      if (p.typ === 'zapisz') serwer.postep = { wersja: p.id, ostatnia: p.id, ostatniKlucz: Object.keys(p.zebrane).at(-1) ?? null, zebrane: p.zebrane, limity: p.limity }
+      return Response.json({ typ: 'otwarte', z, braki: {}, postep: serwer.postep })
+    })
+    return serwer
+  }
+
+  it('serwer nie odpowiada przy działającym Wi-Fi: liczniki i „Spakowano” wstrzymane, widać ostatnią potwierdzoną pozycję; po powrocie praca wraca', async () => {
+    const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+    const serwer = serwerPostepu(z)
+    await renderuj()
+    await act(async () => przycisk('Wszystko w koszyku')!.click())
+    expect(zapisy()).toHaveLength(1)
+
+    serwer.dziala = false
+    await act(async () => window.dispatchEvent(new Event('online')))
+    await flush()
+    expect(kontener.textContent).toContain('Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.')
+    expect(kontener.textContent).toContain('Potwierdzono Produkt testowy stały (2 szt.). Łącznie potwierdzonych pozycji: 1.')
+    expect(przycisk('Spakowano')?.disabled).toBe(true)
+    const odhacz = pozycja('zmieniony').querySelector('button[aria-label^="Wszystko:"]') as HTMLButtonElement
+    await act(async () => odhacz.click())
+    expect(zapisy()).toHaveLength(1)
+    expect(zapiszWynik).not.toHaveBeenCalled()
+
+    serwer.dziala = true
+    await act(async () => przycisk('Sprawdź połączenie')!.click())
+    await flush()
+    expect(kontener.textContent).not.toContain('Brak połączenia z serwerem.')
+    expect(pozycja('stały').classList.contains('gotowe')).toBe(true)
+    expect(pozycja('zmieniony').classList.contains('gotowe')).toBe(false)
+    expect(przycisk('Spakowano')?.disabled).toBe(false)
+    expect(zapisy()).toHaveLength(1)
+  })
+
+  it('odświeżenie ekranu po zapisie bez odpowiedzi: liczniki z serwera, nazwana pozycja do sprawdzenia, skan nie jest wysyłany ponownie', async () => {
+    const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+    otworzZListy.mockClear()
+    // zapis „Produkt testowy zmieniony” wysłany przed odświeżeniem, odpowiedź nie dotarła (karta pamięta przerwaną operację)
+    window.sessionStorage.setItem('kompletor-pakowanie-proba', JSON.stringify({ drillId: 'd-Z', rodzaj: 'ilosci', zmienione: ['l-2:p-2'], po: { id: 'op-utracona', wersja: 'op1' } }))
+    fetchPostep.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (!init?.body) return new Response(null, { status: 204 })
+      // serwer unieważnił niedostarczony zapis: ostatni potwierdzony to op1
+      return Response.json({ typ: 'otwarte', z, braki: {}, postep: { wersja: 'op-utracona', ostatnia: 'op1', ostatniKlucz: 'l-1:p-1', zebrane: { 'l-1:p-1': 2 }, limity: POSTEP_LIMITY } })
+    })
+    await renderuj()
+    await flush()
+    expect(odczyty()).toEqual([{ drillId: 'd-Z', typ: 'odczytaj', po: { id: 'op-utracona', wersja: 'op1' } }])
+    expect(zapisy()).toHaveLength(0)
+    expect(otworzZListy).not.toHaveBeenCalled()
+    expect(kontener.textContent).toContain('Sprawdź zawartość paczki: Produkt testowy zmieniony. Liczniki pokazują potwierdzony zapis.')
+    expect(pozycja('stały').classList.contains('gotowe')).toBe(true)
+    expect(pozycja('zmieniony').classList.contains('gotowe')).toBe(false)
+    expect(window.sessionStorage.getItem('kompletor-pakowanie-proba')).toBeNull()
+  })
+
+  it('zamówienie przejęte przez inną osobę w czasie przerwy: po powrocie stare okno jest zablokowane i niczego nie zapisuje', async () => {
+    const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+    const przejete = { tekst: null as string | null }
+    const serwer = serwerPostepu(z, przejete)
+    await renderuj()
+    serwer.dziala = false
+    await act(async () => window.dispatchEvent(new Event('online')))
+    await flush()
+    expect(kontener.textContent).toContain('Brak połączenia z serwerem.')
+
+    serwer.dziala = true
+    przejete.tekst = 'TEST Z: przejęte przez Osoba druga o 10:15. Pakuje je teraz ta osoba, z tego okna nic się już nie zapisze. Zamknij okno.'
+    await act(async () => przycisk('Sprawdź połączenie')!.click())
+    await flush()
+    expect(kontener.textContent).not.toContain('Brak połączenia z serwerem.')
+    expect(kontener.textContent).toContain('przejęte przez Osoba druga')
+    expect(przycisk('Spakowano')?.disabled ?? true).toBe(true)
+    const wszystko = przycisk('Wszystko w koszyku')
+    if (wszystko) await act(async () => wszystko.click())
+    expect(zapisy()).toHaveLength(0)
+    expect(zapiszWynik).not.toHaveBeenCalled()
+  })
+})
