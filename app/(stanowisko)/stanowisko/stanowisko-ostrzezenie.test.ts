@@ -264,6 +264,33 @@ it('po nadaniu z jednym profilem zostaje przy paczce z błędem druku', async ()
   expect(przycisk('Następne zamówienie')).toBeDefined()
 })
 
+it('przy nieznanym wyniku druku ponowienie dopiero po sprawdzeniu wydruku, a potwierdzenie etykiety zwalnia następną paczkę', async () => {
+  tryb = 'PRACA'
+  window.localStorage.setItem('kompletor-druk-stanowisko', 'stan2')
+  zapiszWynik.mockResolvedValue({ ok: true })
+  stanNadania.mockResolvedValue({
+    powod: null, nieDotyczy: false, modul: 'InPost ShipX', przesylka: null, moznaPoprawic: false,
+    mozeRozstrzygnac: false, poprzednia: null, podzialAdresu: null,
+    gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_mala', nazwa: 'Kartonik' }],
+    autoStanowiska: ['stan2'],
+  })
+  nadajPoSpakowaniuAkcja.mockResolvedValue({ blad: null, info: 'Przesyłka utworzona.' })
+  stanDrukuPaczki.mockResolvedValue({ id: 'paczka', stan: 'UTWORZONA', numer: '123', etykieta: true, druk: { id: 'wydruk', status: 'WYGASLO', tekst: 'Zlecenie wygasło; sprawdź, czy etykieta została wydrukowana', decyzja: null } })
+  zapiszDecyzjeDruku.mockResolvedValue(true)
+  await renderuj(['Z', 'D'])
+  await act(async () => przycisk('Spakowano')!.click())
+  await act(async () => (document.querySelector('.st-gabaryty button') as HTMLButtonElement).click())
+  expect(przycisk('Następne zamówienie')).toBeUndefined()
+  expect(przycisk('Sprawdź kolejkę druku')).toBeDefined()
+  expect(przycisk('Ponów wydruk tej etykiety')?.disabled).toBe(true)
+  await act(async () => (document.querySelector('.st-pasek input[type="checkbox"]') as HTMLInputElement).click())
+  expect(przycisk('Ponów wydruk tej etykiety')?.disabled).toBe(false)
+  expect(przycisk('Następne zamówienie')).toBeUndefined()
+  await act(async () => przycisk('Etykieta jest na paczce')!.click())
+  expect(zapiszDecyzjeDruku).toHaveBeenCalledExactlyOnceWith('Z', 'paczka', 'potwierdz')
+  expect(przycisk('Następne zamówienie')).toBeDefined()
+})
+
 describe('stanowisko: gabaryt z historii nadania', () => {
   it('wyróżnia historię przed heurystyką i pozwala wybrać inny gabaryt', async () => {
     daneZamowienia = { carrier: 'PACZKOMATY', gabarytZHistorii: 'INPOST_C' }

@@ -43,6 +43,25 @@ export function decyzjaDruku(shipmentId: string, zdarzenia: { data: unknown; kin
     && (!zlecenie || e.createdAt >= zlecenie.createdAt))?.kind ?? null
 }
 
+/**
+ * Czy pasek „Wydruk etykiety” pozwala zlecić ponowny druk tej samej etykiety (ta sama przesyłka, bez nowego nadania).
+ * Przy znanym zleceniu (wynik nieznany, błąd, wygaśnięcie, przyjęcie przez Windows) operator najpierw potwierdza,
+ * że sprawdził fizyczny wydruk i kolejkę Windows; zlecenie w toku i potwierdzona etykieta blokują ponowienie.
+ */
+export function mozliwePonowienieDruku(p: { stan: string; etykieta: boolean; druk: { id: string | null; status: PrintJobStatus | null; decyzja: string | null } }, sprawdzono: boolean) {
+  return p.stan === 'UTWORZONA' && p.etykieta && !oczekujeNaDruk(p.druk.status) && (!p.druk.id || sprawdzono) && p.druk.decyzja !== ETYKIETA_POTWIERDZONA
+}
+
+/** Dostępne drukarki zapasowe: działający agent, drukarka DOSTEPNA, inna niż ta, na którą poszło bieżące zlecenie. */
+export function drukarkiZapasowe(
+  stanowiska: { id: string; name: string; agentDziala: boolean; drukarki?: { rola: string; nazwa: string; stan: string }[] | null }[] | null,
+  cel: { stationId: string; rola: string } | null,
+) {
+  return (stanowiska ?? []).flatMap((s) => (s.drukarki ?? [])
+    .filter((d) => s.agentDziala && d.stan === 'DOSTEPNA' && (s.id !== cel?.stationId || d.rola !== cel.rola))
+    .map((d) => ({ id: `${s.id}:${d.rola}`, nazwa: `${s.name}, ${d.nazwa}` })))
+}
+
 export async function drukPaczki(db: PrismaClient, shipmentId: string, orderId: string, now = new Date()) {
   const [zlecenia, zdarzenia] = await Promise.all([
     db.printJob.findMany({
