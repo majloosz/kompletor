@@ -34,6 +34,30 @@ describe('Oczekiwanie na dokument po nadaniu całej paczki (KOMP-9 i KOMP-18)', 
     expect(gotowaDoOczekiwania(dowod, rezerwacja, [{ ...akcje[0], warehouse_document_id: 513 }, akcje[1]])).toBe(false)
   })
 
+  // Plan 1.2, moment sprzedaży: wystarczy przesyłka główna utworzona u przewoźnika, z numerem i zapisaną etykietą
+  // (PDF albo ZPL). Dowód gotowości nie ma pól druku, więc wynik zlecenia druku nie wchodzi w warunek.
+  it('moment sprzedaży: przesyłka utworzona u przewoźnika, numer i kompletna zapisana etykieta (plan 1.2)', () => {
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelFormat: 'ZPL' } }, rezerwacja, akcje)).toBe(true)
+    // przed nadaniem albo przy nadaniu bez pewnego wyniku nie ma sprzedaży
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: null }, rezerwacja, akcje)).toBe(false)
+    for (const state of ['TWORZENIE', 'NIEJEDNOZNACZNA', 'BLAD', 'ANULOWANA']) {
+      expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, state } }, rezerwacja, akcje), state).toBe(false)
+    }
+    // sam numer bez etykiety (etykieta opóźniona u przewoźnika) nie wystarcza i odwrotnie
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, trackingNumber: '   ' } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelFetchedAt: null } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelFetchedAt: new Date(Number.NaN) } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelFormat: null } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelFormat: 'PNG' } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelIv: new Uint8Array() } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelKeyVersion: 0 } }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, przesylka: { ...przesylka, labelKeyVersion: null } }, rezerwacja, akcje)).toBe(false)
+    // RES musi być aktywny (nie zwalniany ani zwolniony) i dotyczyć bieżącej paczki
+    expect(gotowaDoOczekiwania({ ...dowod, rezerwacjaStan: 'ZWALNIANIE' }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, rezerwacjaId: null }, rezerwacja, akcje)).toBe(false)
+    expect(gotowaDoOczekiwania({ ...dowod, packageNo: 0, przesylka: { ...przesylka, packageNo: 0 } }, rezerwacja, akcje)).toBe(false)
+  })
+
   it('czyta rezerwację i jej akcje bez zapisu (KOMP-18)', async () => {
     const zadania: string[] = []
     const api = new KlientFakturowni({
