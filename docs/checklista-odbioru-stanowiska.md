@@ -130,6 +130,17 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
   - [ ] Wstrzymaj automatyczny druk i „nadanie po pakowaniu”, przywróć poprzednie przypisanie w „Co na jakiej drukarce”. Dalej tylko ręcznie.
 - [ ] **Etykieta na złej drukarce / zły numer na etykiecie**: wstrzymaj automatyczny druk, przywróć przypisanie, porównaj skan z numerem w zamówieniu przed naklejeniem.
 
+### Utrata połączenia podczas pakowania
+Ekran sam sprawdza serwer co 5 s, także przy działającym Wi-Fi. Gdy serwer nie odpowiada, pokazuje czerwony pasek **„Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.”**.
+1. [ ] Nie skanuj i nie odhaczaj dalej. Pole skanu, liczniki, „Spakowano” i nadanie są wtedy wyłączone. Skany z czytnika w tym czasie **nie są zapamiętywane** ani wysyłane później.
+2. [ ] Odczytaj z paska ostatnią potwierdzoną pozycję i liczbę jej sztuk („Potwierdzono … (2 szt.). Łącznie potwierdzonych pozycji: …”). Tylko to zapisał serwer. Paczki nie rozpakowuj.
+3. [ ] Sprawdź Wi-Fi albo kabel. Gdy sieć wróci, kliknij **„Sprawdź połączenie”** (ekran sprawdza też sam co 5 s). Odświeżenie strony (F5) jest bezpieczne, bo przerwana operacja zostaje zapamiętana w tej karcie.
+4. [ ] Po powrocie liczniki pokazują stan potwierdzony przez serwer. Gdy pojawi się pasek **„Sprawdź zawartość paczki: …”**, przelicz w paczce wymienione pozycje i popraw liczniki. Niepotwierdzonego skanu ekran nie dolicza sam.
+5. [ ] „Serwer potwierdził spakowanie” oznacza, że zapis „Spakowano” doszedł. Nie klikaj go drugi raz. Po przerwie w trakcie nadania ekran zostaje przy paczce z komunikatem „Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.”. Najpierw sprawdź numer przesyłki i kolejkę druku (patrz „Brak wydruku etykiety”), **nie klikaj nadania ponownie w ciemno**.
+6. [ ] „Przejęte przez … z tego okna nic się już nie zapisze”: zamówienie pakuje teraz inna osoba. Zamknij okno i oddaj jej koszyk. Stara karta niczego już nie zapisze.
+7. [ ] Gdy pasek „Brak połączenia” nie znika mimo działającej sieci, odśwież stronę. Jeśli pojawi się logowanie, sesja wygasła: zaloguj się i otwórz zamówienie z listy.
+- [ ] **Test odbioru 🆓** (konto w „Tylko podgląd”): wyłącz Wi-Fi przed skanem, po kliknięciu licznika i po „Spakowano”. Za każdym razem włącz je z powrotem i odśwież ekran. Każda sztuka liczy się raz. Na drugim komputerze przejmij to samo zamówienie w czasie przerwy: stara karta pokazuje „przejęte przez…” i nie pakuje dalej.
+
 ### Nadanie odrzucone przez przewoźnika
 - [ ] Przeczytaj komunikat (brak punktu, kod kuriera, wymiary, termin podjazdu). Popraw dane i dopiero wtedy jedno ponowienie.
 - [ ] Wynik niejednoznaczny (timeout): **najpierw sprawdź u przewoźnika**, czy przesyłka powstała. Nie powtarzaj nadania w ciemno.
@@ -137,6 +148,7 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 ## 9. Znane luki na dzień odbioru
 
 - **Woo DPD nie testujemy**. Sklep nie oferuje tej metody. Brak reguły w presecie i obsługi guzików kartonów dla Woo DPD przez Base Courier to znana luka odłożona do czasu wprowadzenia metody.
+- **Utrata połączenia przy „Cofnij” braku i „Wyczyść”**. Te dwie czynności nie przełączają ekranu w „Brak połączenia” i po przerwie nie wskazują braków do sprawdzenia. Po błędzie przy nich zamknij okno i otwórz zamówienie ponownie z listy, a braki „Na półce nie było” sprawdź na ekranie.
 - **Woo „Kurier”**. Preset rozpoznaje też „Kurier” i „Kurier za pobraniem” jako InPost. Sprawdź nazwy przed dodaniem innego przewoźnika.
 
 ## 10. Odbiór

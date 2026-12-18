@@ -29,7 +29,7 @@ import { useStanowiskaDruku } from '@/app/(panel)/_komponenty/druk'
 import { etykietaOdbioruPoSpakowaniu, nadajPoSpakowaniuAkcja, stanNadania, type StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { PrzyciskiRegulStanowiska } from './przyciski-regul'
 import { opcjeTekst } from '@/lib/zamowienia/opcje-pozycji'
-import { limityPakowania, odtworzIlosci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
+import { limityPakowania, odtworzIlosci, ostatniaPotwierdzona, poPowrocieSieci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
 import { kluczOperacji, pamietajProbe, probaZKarty, sprawdzPolaczenie, stanZapisu, type ProbaZapisu, type StanZapisu } from './polaczenie'
 import { DrukPaczki } from './druk-paczki'
 import { tekstDlaPakujacego } from '@/lib/zamowienia/ponowna-wysylka-widok'
@@ -611,11 +611,8 @@ export function Stanowisko({
       return
     }
     const limity = limityPakowania(r.z.pozycje, r.z.tryb === 'CIEN' ? r.braki : {})
-    const zebrane = odtworzIlosci(r.postep, limity)
-    const ruszone = new Set(zmienioneIlosci(r.postep.zebrane, zebrane))
-    if (p?.po && p.po.id !== r.postep.ostatnia) for (const klucz of p.zmienione ?? []) ruszone.add(klucz)
-    const pozycje = r.z.pozycje.filter((poz) => ruszone.has(poz.klucz)).map((poz) => poz.nazwa)
-    setDoSprawdzenia(ruszone.size ? `Sprawdź zawartość paczki${pozycje.length ? `: ${pozycje.join(', ')}` : ' (pozycje zmieniły się w zamówieniu)'}. Liczniki pokazują potwierdzony zapis.` : p?.rodzaj === 'zmiana' ? 'Sprawdź zgłoszone braki i zawartość paczki po przerwanej operacji.' : null)
+    const { zebrane, doSprawdzenia: sprawdz } = poPowrocieSieci(r.postep, r.z.pozycje, limity, p)
+    setDoSprawdzenia(sprawdz)
     dodajDoSesji({ id: r.z.id, numer: r.z.numer, tryb: r.z.tryb, printId: null, stan: 'czeka', komunikat: null, czerwona: false })
     setOkno((o) => ({
       z: r.z.tryb === 'PRACA' ? { ...r.z, pozycje: poCofnieciuWPracy({ pozycje: o?.z.pozycje ?? [], braki: r.braki, zebrane }, r.z.pozycje).pozycje } : r.z,
@@ -1085,14 +1082,13 @@ export function Stanowisko({
   const podsumowaniePoWyborze = !!okno?.stanNadania && poZapisie(sesja, okno.z.id) === 'podsumowanie'
   const spakowanych = sesja.filter((x) => x.stan === 'spakowane').length
   const zKolejki = !wNakladce && sesjaStart.length > 0
-  const potwierdzone = okno?.potwierdzone?.zebrane ?? {}
-  const ostatniaPozycja = okno?.z.pozycje.find((p) => p.klucz === okno.potwierdzone?.ostatniKlucz)
+  const ostatnia = okno ? ostatniaPotwierdzona(okno.z.pozycje, okno.potwierdzone) : null
   const informacjaSieci = brakPolaczenia || doSprawdzenia ? (
     <div className="st-pasek blad" role="status">
       {brakPolaczenia && (
         <>
           <p>Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.</p>
-          {ostatniaPozycja ? <p>Potwierdzono {ostatniaPozycja.nazwa} ({ilosc(potwierdzone[ostatniaPozycja.klucz] ?? 0, ostatniaPozycja.jednostka)}). Łącznie potwierdzonych pozycji: {Object.values(potwierdzone).filter((n) => n > 0).length}.</p> : <p>Brak potwierdzonej pozycji.</p>}
+          {ostatnia ? <p>Potwierdzono {ostatnia.pozycja.nazwa} ({ilosc(ostatnia.ilosc, ostatnia.pozycja.jednostka)}). Łącznie potwierdzonych pozycji: {ostatnia.pozycji}.</p> : <p>Brak potwierdzonej pozycji.</p>}
           <button type="button" className="btn small" disabled={sprawdzamPolaczenie} onClick={() => void polacz.current()}>
             {sprawdzamPolaczenie ? 'Sprawdzam połączenie…' : 'Sprawdź połączenie'}
           </button>
