@@ -5,6 +5,7 @@ import { packingQueue } from '@/lib/pakowanie/dane'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { idPasujacych, licznikiPanelu } from '@/lib/panel/zamowienia-lista'
+import { packOrder } from '@/lib/rdzen/rozchod'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
 import { ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
 import { podgladKorekty, zapiszKorekteEtykiety } from '@/lib/wysylka/korekta-etykiety-dane'
@@ -92,7 +93,7 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: pilne } })).channelDispatchDue).toBe(deadline)
   })
 
-  it('nie przypina spakowanego zamówienia i nie zmienia przypięcia ani terminu po spakowaniu', async () => {
+  it('nie przypina spakowanego zamówienia, a spakowanie czyści przypięcie bez zmiany terminu', async () => {
     const termin = new Date(Date.now() + 24 * 3_600_000).toISOString()
     const utworz = async () => (await ingestOrder(db, order([{ productId: towar, qty: 1 }], {
       channel: 'ALLEGRO', createdAtChannel: od, dispatchDue: termin,
@@ -109,13 +110,14 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
     await przypnij(spakowane, 'tak')
     expect(await stan(spakowane)).toEqual({ packingPinnedAt: null, channelDispatchDue: termin })
 
-    // przypięte przed spakowaniem: po spakowaniu „Odepnij” też nic nie zmienia (przypięcie zostaje w bazie)
+    // przypięte przed spakowaniem: „Spakowano” (packOrder, wspólna droga każdego spakowania) zdejmuje przypięcie,
+    // termin zostaje; zamówienie cofnięte później do pakowania nie wróci samo na górę „Najpilniejsze”
     await przypnij(przypiete, 'tak')
-    const { packingPinnedAt } = await stan(przypiete)
-    expect(packingPinnedAt).toBeInstanceOf(Date)
-    await db.order.update({ where: { id: przypiete }, data: { status: 'SPAKOWANE' } })
+    expect((await stan(przypiete)).packingPinnedAt).toBeInstanceOf(Date)
+    await packOrder(db, przypiete)
+    expect(await stan(przypiete)).toEqual({ packingPinnedAt: null, channelDispatchDue: termin })
     await przypnij(przypiete, 'nie')
-    expect(await stan(przypiete)).toEqual({ packingPinnedAt, channelDispatchDue: termin })
+    expect(await stan(przypiete)).toEqual({ packingPinnedAt: null, channelDispatchDue: termin })
   })
 
   it('pokazuje zgłoszenie gabarytu i czeka na nową etykietę po potwierdzonym anulowaniu starej', async () => {
