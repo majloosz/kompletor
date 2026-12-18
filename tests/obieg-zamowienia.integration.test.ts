@@ -18,6 +18,8 @@ import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
 import { przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { drukujKarty } from '@/lib/stanowisko/karty'
+import { oznaczWygasle, WAZNOSC_MS } from '@/lib/druk/zlecenia'
+import { drukPaczki } from '@/lib/wysylka/druk-paczki'
 import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
 import { moveOrder } from '@/lib/rdzen/przejscia'
 import { setSecret } from '@/lib/sekrety'
@@ -76,8 +78,8 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
-// 'Częściowa paczka' to tylko nazwa w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania'
+// 'Częściowa paczka' i 'Moment sprzedaży bez wyniku druku' to tylko nazwy w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
   const order = {
@@ -717,6 +719,76 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
     await expectInvariants(db)
     zapiszWynikProby('Częściowa paczka', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Plan 1.2 (moment sprzedaży, decyzja Miłosza z 18.12.2026): PA/FS po spakowaniu całej paczki, nadaniu i pobraniu etykiety
+  // z numerem, nie po fizycznym wydruku. Agent Windows potwierdza tylko przyjęcie zlecenia, więc wynik druku (brak, BLAD,
+  // WYGASLO) nie wstrzymuje sprzedaży, a problem z drukiem zostaje widoczny przy paczce po „Wysłane”.
+  it.each(['OCZEKUJE', 'BLAD', 'WYGASLO'] as const)('moment sprzedaży: PA po nadaniu i pobraniu etykiety, bez czekania na wynik druku (%s)', async (wynikDruku) => {
+    const identyfikatory: Record<string, string | null> = { externalId: WO_ID, wynikDruku }
+    onTestFailed(() => zapiszWynikProby('Moment sprzedaży bez wyniku druku', 'błąd', identyfikatory))
+    const obieg = await uruchom('Woo Base Courier PA')
+    const { orderId, status, wykonaj, paczka, fk, bc } = obieg
+    identyfikatory.orderId = orderId
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    // `spakuj` sprawdza też brak sprzedaży po „Spakowano”, zanim powstanie przesyłka
+    identyfikatory.pakowanieId = await spakuj(obieg)
+    expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+
+    const druk = await przygotujDruk()
+    const nadanie = await nadaj(orderId, druk.id)
+    expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    const printId = nadanie.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', trackingNumber: expect.any(String), labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
+    if (wynikDruku === 'BLAD') {
+      // bez `rolaZapasowa`: nie powstaje zlecenie zapasowe, etykieta nie wyszła
+      expect((await druk.raport(printId, { wynik: 'BLAD', komunikat: 'Brak papieru w drukarce termicznej' })).ok).toBe(true)
+    }
+    if (wynikDruku === 'WYGASLO') expect(await oznaczWygasle(db, new Date(Date.now() + WAZNOSC_MS + 60_000), druk.id)).toBe(1)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: wynikDruku }])
+
+    // sprzedaż w pierwszym przebiegu po nadaniu: PA, WZ, PDF w Kompletorze i „Wysłane”, wynik druku bez znaczenia
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId })
+    expect(dokument).toMatchObject({ shipmentId: przesylka.id, rezId: resId, pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    expect(fk.faktury).toMatchObject([{ kind: 'receipt' }])
+    expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '2' }] }])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -2 }])
+
+    // problem z drukiem widoczny przy paczce po „Wysłane” (pasek „Wydruk etykiety” i droga paczki czytają `drukPaczki`)
+    expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: printId, status: wynikDruku, decyzja: null })
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: wynikDruku }])
+
+    if (wynikDruku !== 'OCZEKUJE') {
+      // ponowny wydruk po „Wysłane”: ta sama etykieta i przesyłka, bez nowego nadania i bez drugiej sprzedaży
+      expect(await ponowDrukPaczki({ orderId, shipmentId: przesylka.id, stationId: druk.id, sprawdzono: true, klucz: randomUUID() })).toBeNull()
+      const zlecenia = await zleceniaDruku(orderId)
+      expect(zlecenia).toHaveLength(2)
+      const ponowione = zlecenia[1]!
+      expect(ponowione.idempotencyKey).toMatch(new RegExp(`^${prefiksRecznejEtykiety(przesylka.id)}[a-f0-9-]{36}$`))
+      expect(await druk.plik(ponowione.id)).toBe(BC_ETYKIETA)
+      expect((await druk.raport(ponowione.id, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+      expect(await drukPaczki(db, przesylka.id, orderId)).toMatchObject({ id: ponowione.id, status: 'OK' })
+    }
+
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(bc.ile('getWaybill.json')).toBe(1)
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await obieg.wydane()).toEqual(rozchody)
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+    await expectInvariants(db)
+    zapiszWynikProby('Moment sprzedaży bez wyniku druku', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {
