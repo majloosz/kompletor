@@ -22,6 +22,31 @@ describe('termin kolejki', () => {
     expect(lastPickupBy(odbior, [], date('2026-04-03T08:00:00Z'), date('2026-04-07T10:00:00Z'))).toEqual(date('2026-04-03T12:00:00Z'))
   })
 
+  it('po zimowej zmianie czasu odbiór 14:00 to 13:00 UTC', () => {
+    // 25.10.2026 koniec czasu letniego: pt. 23.10 14:00 = 12:00 UTC, pon. 26.10 14:00 = 13:00 UTC
+    const wynik = terminKolejki({ ...zam, channelDispatchDue: '2026-10-26T13:30:00Z' }, [odbior], [], date('2026-10-23T13:00:00Z'))
+    expect(wynik).toMatchObject({ odbior: date('2026-10-26T13:00:00Z'), ostrzezenie: null, pilneOd: date('2026-10-26T12:00:00Z') })
+  })
+
+  it('termin Allegro bez godziny w święto: ostatni odbiór dzień wcześniej, na ekranie sam dzień', () => {
+    // śr. 11.11.2026 (Święto Niepodległości) → odbiór wt. 10.11 14:00 (CET = 13:00 UTC)
+    const now = date('2026-11-09T08:00:00Z')
+    const wynik = terminKolejki({ ...zam, channelDispatchDue: '2026-11-11' }, [odbior], [], now)
+    expect(wynik).toMatchObject({ allegro: '2026-11-11', odbior: date('2026-11-10T13:00:00Z'), ostrzezenie: null })
+    expect(dayLabel(wynik!.allegro!, null, now)).toBe('śr.')
+  })
+
+  it('ostrzega, gdy termin Allegro wypada przed kolejnym odbiorem, a po terminie zgłasza minięcie', () => {
+    // wt. 31.03 10:00 (Warszawa): odbiór tego dnia o 14:00 jest za późno, poniedziałkowy już minął
+    const due = '2026-03-31T08:00:00Z'
+    const wynik = terminKolejki({ ...zam, channelDispatchDue: due }, [odbior], [], date('2026-03-31T06:00:00Z'))
+    expect(wynik).toMatchObject({ odbior: null, ostrzezenie: 'Brak dostępnego odbioru przed terminem Allegro', pilneOd: date('2026-03-30T12:00:00Z') })
+    // weekend: w sobotę przed terminem w poniedziałek 10:00 nie ma już żadnego odbioru (piątkowy minął)
+    expect(terminKolejki({ ...zam, channelDispatchDue: '2026-03-30T08:00:00Z' }, [odbior], [], date('2026-03-28T09:00:00Z'))?.ostrzezenie)
+      .toBe('Brak dostępnego odbioru przed terminem Allegro')
+    expect(terminKolejki({ ...zam, channelDispatchDue: due }, [odbior], [], date('2026-03-31T09:00:00Z'))?.ostrzezenie).toBe('Minął termin nadania Allegro')
+  })
+
   it('ostrzega po wcześniejszym przyjeździe, gdy kolejny odbiór wypada po terminie Allegro', () => {
     const arrivedAt = date('2026-03-30T10:30:00Z')
     const wynik = terminKolejki(zam, [odbior], [{ carrier: 'ALLEGRO', pickupDay: '2026-03-30', arrivedAt, actorName: 'Test' }], date('2026-03-30T10:45:00Z'))
