@@ -102,6 +102,7 @@ export const CARRIER_LABEL: Record<Carrier, string> = {
   ORLEN_PACZKA: 'Orlen Paczka',
   GLS: 'GLS',
   POCZTA_POLSKA: 'Poczta Polska',
+  DHL: 'DHL',
   ALLEGRO: 'Allegro',
   OSOBISTY: 'Odbiór osobisty',
   BRAK: 'bez przewoźnika',

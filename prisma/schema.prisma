@@ -570,6 +570,7 @@ enum Carrier {
   ORLEN_PACZKA // punkty i automaty Orlen Paczki (bez kuriera pod adres)
   GLS // GLS Polska (kurier i punkty ParcelShop)
   POCZTA_POLSKA // Pocztex Kurier pod adres przez eNadawcę
+  DHL // kurier DHL Parcel: reguły, odbiór, „Przyjechał DHL”; nadanie modułem zewnętrznym (Base Courier, Wysyłam z Allegro)
   ALLEGRO
   OSOBISTY
   BRAK

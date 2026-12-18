@@ -514,6 +514,7 @@ const PRZEWOZNIK_DO_MAILA: Readonly<Record<string, string>> = {
   GLS: 'GLS',
   ORLEN_PACZKA: 'Orlen Paczka',
   POCZTA_POLSKA: 'Poczta Polska',
+  DHL: 'DHL',
 }
 
 /** Dosyłka = podzamówienie zamówienia głównego z dopiskiem `#dosle-n` (paczka z ręcznego podziału nią nie jest). */

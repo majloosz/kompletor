@@ -410,8 +410,8 @@ export function arrivalText(label: string, arrival: PickupArrivalT, next: NextPi
 
 /**
  * Harmonogramy przewoźników (brak wiersza = wyłączony, godziny domyślne do formularza). Przewoźnik „na żądanie”
- * (Orlen Paczka) jest na liście tylko u firmy, która go używa: zapisany harmonogram, reguła przewoźnika
- * albo klucz konta (`PICKUP_CARRIERS_NA_ZADANIE`).
+ * (GLS, Poczta Polska) jest na liście tylko u firmy, która go używa: zapisany harmonogram, reguła przewoźnika
+ * albo klucz konta (`PICKUP_CARRIERS_NA_ZADANIE`). Orlen Paczka i DHL są zawsze na liście.
  */
 export async function pickupSettings(db: Db): Promise<PickupScheduleT[]> {
   assertOrg(db)

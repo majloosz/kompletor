@@ -638,6 +638,8 @@ const CARRIER_NAME: Record<Carrier, string> = {
   ORLEN_PACZKA: 'Orlen Paczka',
   GLS: 'GLS',
   POCZTA_POLSKA: 'Poczta Polska',
+  // bez kodu w EMPIK_KODY_PRZEWOZNIKOW: kod DHL z listy SH21 niepotwierdzony, więc OR23 idzie z nazwą
+  DHL: 'DHL',
   ALLEGRO: 'Allegro',
   OSOBISTY: 'Odbiór osobisty',
   BRAK: 'Inny',

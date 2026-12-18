@@ -40,9 +40,9 @@ describe('Układ statusów firmy', () => {
   })
 
   it('rozdziela przewoźników i zostawia ręczne statusy do wyboru', () => {
-    for (const carrier of ['DPD', 'DPD_EMPIK', 'PACZKOMATY', 'INPOST_KURIER', 'ALLEGRO', null] as const) {
+    for (const carrier of ['DPD', 'DPD_EMPIK', 'PACZKOMATY', 'INPOST_KURIER', 'DHL', 'ALLEGRO', null] as const) {
       const nazwa = wybierzStatusFirmy(defs, { status: 'DO_REALIZACJI', carrier })?.name
-      expect(nazwa).toBe('Do realizacji ' + (carrier?.startsWith('DPD') ? 'DPD' : carrier === 'ALLEGRO' || !carrier ? 'Pozostałe' : 'InPost'))
+      expect(nazwa).toBe('Do realizacji ' + (carrier?.startsWith('DPD') ? 'DPD' : carrier === 'DHL' ? 'DHL' : carrier === 'ALLEGRO' || !carrier ? 'Pozostałe' : 'InPost'))
     }
     for (const d of defs) expect(wybierzStatusFirmy(defs, { status: d.baseStatus, carrier: null, companyStatus: d.key })).toBe(d)
     expect(wybierzStatusFirmy(defs, { status: 'DO_WYSLANIA', carrier: null })?.name).toBe('Do wysłania')

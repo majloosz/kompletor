@@ -50,6 +50,7 @@ export function rodzajDostawy(c: Carrier): RodzajDostawy | null {
       return 'PUNKT'
     case 'INPOST_KURIER':
     case 'POCZTA_POLSKA':
+    case 'DHL': // kurier pod adres; punkty DHL POP / DHL BOX bez własnej sieci punktów w Kompletorze
       return 'ADRES'
     case 'DPD':
     case 'GLS':
