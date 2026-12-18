@@ -76,7 +76,7 @@ afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
 // 'Częściowa paczka' to tylko nazwa w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka'
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
   const order = {
@@ -134,6 +134,9 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
       if (adres.origin === WOO) return woo.fetch(adres, init)
       const dokumentAllegro = adres.origin === API && (adres.pathname.startsWith(`/order/${AL_ID}/billing-documents/`) || adres.pathname === `/order/checkout-forms/${AL_ID}/invoices`)
       if (adres.origin === FAKTUROWNIA || dokumentAllegro) return fk.fetch(url, init)
+      if (adres.origin === API && adres.pathname === '/shipment-management/label' && init?.method === 'POST' && transport.opoznionaEtykieta) {
+        return Response.json({ errors: [{ code: 'NOT_FOUND' }] }, { status: 404 })
+      }
       if (adres.origin === API || adres.origin === AUTH) return al.fetch(url, init)
       if (adres.origin === INPOST_SANDBOX) {
         if (transport.opoznionaEtykieta && adres.pathname.endsWith('/label')) return new Response(null, { status: 404 })
@@ -261,17 +264,29 @@ function zapiszWynikProby(scenariusz: Scenariusz, wynik: 'zaliczony' | 'błąd',
 }
 
 describe('Pełny obieg zamówienia ZK', () => {
-  it.each(['Woo PA', 'Woo Base Courier PA', 'Woo Base Courier COD', 'Allegro FS', 'Allegro PA', 'Woo COD'] as const)('%s przez stanowisko, przewoźnika, druk i sprzedaż', async (scenariusz) => {
+  it.each(['Woo PA', 'Woo Base Courier PA', 'Woo Base Courier COD', 'Allegro FS', 'Allegro PA', 'Allegro PA – opóźniona etykieta', 'Woo COD'] as const)('%s przez stanowisko, przewoźnika, druk i sprzedaż', async (scenariusz) => {
     const allegro = scenariusz.startsWith('Allegro')
     const faktura = scenariusz === 'Allegro FS'
     const cod = scenariusz === 'Woo COD' || scenariusz === 'Woo Base Courier COD'
     const opoznienia = scenariusz === 'Woo PA'
+    const opoznionaEtykietaAllegro = scenariusz === 'Allegro PA – opóźniona etykieta'
+    const opoznionaEtykieta = opoznienia || opoznionaEtykietaAllegro
     const baseCourier = scenariusz.startsWith('Woo Base Courier ')
     const identyfikatory: Record<string, string | null> = { externalId: allegro ? AL_ID : WO_ID }
     onTestFailed(() => zapiszWynikProby(scenariusz, 'błąd', identyfikatory))
-    const obieg = await uruchom(scenariusz, { brakSku: opoznienia, brakEtykiety: opoznienia })
+    if (opoznionaEtykietaAllegro) {
+      await db.orderStatusDef.createMany({ data: [
+        { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' },
+        { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+        { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+      ] })
+    }
+    const obieg = await uruchom(scenariusz, { brakSku: opoznienia, brakEtykiety: opoznionaEtykieta })
     const { orderId, status, wykonaj, paczka, fk, shipx, al, bc } = obieg
     identyfikatory.orderId = orderId
+    if (opoznionaEtykietaAllegro) {
+      expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'ZK' })
+    }
     if (opoznienia) {
       expect(await wykonaj()).toMatchObject({ rezerwacje: { BLAD: 1 } })
       expect(await obieg.rez()).toMatchObject({ stan: 'BLAD', lastError: expect.stringMatching(/SKU bombka-1/i) })
@@ -281,6 +296,9 @@ describe('Pełny obieg zamówienia ZK', () => {
     }
     const resId = await potwierdzRezerwacje(obieg)
     identyfikatory.resId = resId
+    if (opoznionaEtykietaAllegro) {
+      expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'DO_REALIZACJI' })
+    }
     identyfikatory.pakowanieId = await spakuj(obieg)
     const druk = await przygotujDruk()
     const pierwszeNadanie = baseCourier && cod
@@ -312,7 +330,7 @@ describe('Pełny obieg zamówienia ZK', () => {
         : allegro ? al.requests.filter(r => r.endsWith(' /shipment-management/label')).length
           : shipx.calls.filter(c => c.method === 'GET' && /^\/v1\/shipments\/[^/]+\/label$/.test(c.path)).length
     let printId: string
-    if (opoznienia) {
+    if (opoznionaEtykieta) {
       // etykieta opóźniona: pierwsze kliknięcie tworzy przesyłkę bez pliku, więc nie zleca druku
       expect(pierwszeNadanie.druk ?? null).toBeNull()
       expect(przesylka).toMatchObject({ labelCiphertext: null, labelError: expect.stringMatching(/Etykieta jeszcze niedostępna/) })
@@ -321,6 +339,23 @@ describe('Pełny obieg zamówienia ZK', () => {
       expect((await wykonaj()).bledy).toEqual([])
       expect(fk.faktury).toHaveLength(0)
       expect(await status()).toBe('SPAKOWANE')
+      if (opoznionaEtykietaAllegro) {
+        expect(przesylka).toMatchObject({ labelFetchedAt: null, labelError: expect.stringMatching(/HTTP 404/) })
+        expect(al.created).toEqual([przesylka.externalRef])
+        expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: null })
+        expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+        expect(await zleceniaDruku(orderId)).toEqual([])
+        expect((await wykonaj()).bledy).toEqual([])
+        expect(await status()).toBe('SPAKOWANE')
+        expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
+        expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+        expect(fk.faktury).toEqual([])
+        expect(fk.wysylki).toBe(0)
+        expect(fk.dokumenty).toMatchObject([{ id: Number(resId), kind: 'res' }])
+        expect(await obieg.wydane()).toEqual([])
+        expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 10, reserved: 2 })
+        expect(pobraniaEtykiety()).toBe(0)
+      }
       obieg.transport.opoznionaEtykieta = false
       expect(await pobierzEtykieteAkcja(orderId, przesylka.id)).toMatchObject({ blad: null })
       expect(await paczka()).toMatchObject({ id: przesylka.id, labelFormat: 'PDF', labelFetchedAt: expect.any(Date) })
@@ -330,6 +365,10 @@ describe('Pełny obieg zamówienia ZK', () => {
       const zlecenia = await zleceniaDruku(orderId)
       expect(zlecenia).toEqual([{ id: expect.any(String), stationId: druk.id, idempotencyKey: expect.stringMatching(new RegExp(`^${prefiksRecznejEtykiety(przesylka.id)}[a-f0-9-]{36}$`)) }])
       printId = zlecenia[0]!.id
+      if (opoznionaEtykietaAllegro) {
+        expect(await paczka()).toMatchObject({ id: przesylka.id, externalRef: przesylka.externalRef, trackingNumber: przesylka.trackingNumber, labelError: null })
+        expect(pobraniaEtykiety()).toBe(1)
+      }
     } else {
       // etykieta od razu: zlecenie druku powstaje przy PIERWSZYM kliknięciu, z kluczem automatycznej etykiety przesyłki
       expect(pierwszeNadanie).toMatchObject({ druk: { id: expect.any(String) } })
@@ -347,6 +386,7 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: printId }] })
     const etykieta = await druk.plik(printId)
     expect(etykieta).toMatch(/^%PDF-/)
+    if (opoznionaEtykietaAllegro) expect(etykieta).toBe('%PDF-1.4 atrapa etykiety')
     if (baseCourier) expect(etykieta).toBe(BC_ETYKIETA)
     let zapasId: string | null = null
     if (opoznienia) {
@@ -382,7 +422,7 @@ describe('Pełny obieg zamówienia ZK', () => {
       // Atrapa potwierdza istniejący wpis po interwencji u dostawcy. Worker wznawia odczyt tego samego ID.
       fk.weryfikacjaPdf = 'ACCEPTED'
     }
-    if (scenariusz === 'Allegro PA') {
+    if (allegro && !faktura) {
       expect((await wykonaj()).bledy.length).toBeGreaterThan(0)
       expect(await status()).toBe('SPAKOWANE')
     }
@@ -429,6 +469,18 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.shipment.count({ where: { orderId } })).toBe(1)
     expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
     expect(await obieg.wydane()).toEqual(rozchody)
+    if (opoznionaEtykietaAllegro) {
+      expect(await status()).toBe('WYSLANE')
+      expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+      expect(al.created).toEqual([przesylka.externalRef])
+      expect(al.requests.filter(r => r === 'POST /shipment-management/shipments/create-commands')).toHaveLength(1)
+      expect(pobraniaEtykiety()).toBe(1)
+      expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+      expect(fk.faktury).toHaveLength(1)
+      expect(fk.dokumenty).toMatchObject([{ id: Number(dokument.wzId), kind: 'wz' }])
+      expect(fk.linki).toHaveLength(1)
+      expect(fk.wysylki).toBe(1)
+    }
     if (baseCourier && cod) {
       expect(bc.calls.map(c => c.endpoint)).toEqual(['createOrderV2.json', 'getWaybill.json'])
       expect(shipx.calls).toEqual([])
