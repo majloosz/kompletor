@@ -5,7 +5,7 @@ import { prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { agentDziala, drukarkiZBazy, jestRola } from '@/lib/druk/role'
 import { BladDruku, utworzZlecenie } from '@/lib/druk/zlecenia'
 import { requirePermission } from '@/lib/panel/kontekst'
-import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, oczekujeNaDruk } from '@/lib/wysylka/druk-paczki'
+import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, oczekujeNaDruk, paczkaOdlozona } from '@/lib/wysylka/druk-paczki'
 import { etykietaPrzesylkiPoId } from '@/lib/wysylka/etykieta-przewoznika'
 import { powodBlokadyEtykiety } from '@/lib/wysylka/etykiety-zbiorcze'
 import { RECZNA_KEY } from '@/lib/wysylka/nadanie'
@@ -31,13 +31,19 @@ export async function stanDrukuPaczki(orderId: string) {
   }
 }
 
-export async function zapiszDecyzjeDruku(orderId: string, shipmentId: string, decyzja: 'odloz' | 'potwierdz') {
+/**
+ * Decyzja o paczce z paska „Wydruk etykiety” (stanowisko) i z drogi paczki na karcie zamówienia („Wznów paczkę”).
+ * „odloz” wstrzymuje sprzedaż w obiegu ZK i numer przesyłki dla kanału (`paczkaOdlozona`), „wznow” to zdejmuje;
+ * „wznow” przy paczce, która nie jest odłożona, niczego nie zapisuje (podwójne kliknięcie, dwie karty).
+ */
+export async function zapiszDecyzjeDruku(orderId: string, shipmentId: string, decyzja: 'odloz' | 'potwierdz' | 'wznow') {
   const ctx = await requirePermission('pakowanie.stanowisko')
   const { db, user } = ctx
-  if (!ID.test(orderId) || !ID.test(shipmentId) || (decyzja !== 'odloz' && decyzja !== 'potwierdz')) return false
+  if (!ID.test(orderId) || !ID.test(shipmentId) || (decyzja !== 'odloz' && decyzja !== 'potwierdz' && decyzja !== 'wznow')) return false
   const p = await db.shipment.findFirst({ where: { id: shipmentId, orderId, state: { not: 'ANULOWANA' }, adapterKey: { not: RECZNA_KEY } }, select: { labelFetchedAt: true } })
   if (!p || (decyzja === 'potwierdz' && !p.labelFetchedAt)) return false
-  const kind = decyzja === 'odloz' ? ETYKIETA_ODLOZONA : ETYKIETA_POTWIERDZONA
+  if (decyzja === 'wznow' && !await paczkaOdlozona(db, orderId, shipmentId)) return true
+  const kind = decyzja === 'odloz' ? ETYKIETA_ODLOZONA : decyzja === 'wznow' ? ETYKIETA_WZNOWIONA : ETYKIETA_POTWIERDZONA
   await db.orderEvent.create({ data: { orderId, kind, actorId: `user:${user.id}`, data: { shipmentId } } })
   revalidatePath(`/zamowienia/${orderId}`)
   return true

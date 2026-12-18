@@ -215,6 +215,10 @@ const EVENT_LABEL: Record<string, string> = {
   DO_WYJASNIENIA: 'Do wyjaśnienia',
   SCIEZKA_ZATRZYMANA: 'Ścieżka zatrzymana',
   SCIEZKA_WSTRZYMANA: 'Automat wstrzymany',
+  // decyzje o paczce z paska „Wydruk etykiety” i karty (lib/wysylka/druk-paczki.ts)
+  ETYKIETA_POTWIERDZONA: 'Potwierdzono etykietę na paczce',
+  ETYKIETA_ODLOZONA: 'Paczka odłożona do wyjaśnienia: sprzedaż i numer przesyłki wstrzymane',
+  ETYKIETA_WZNOWIONA: 'Paczka wznowiona po wyjaśnieniu',
   PRZYWROCONE_W_KANALE: 'Przywrócone w kanale',
   NIEUDANA_PLATNOSC_OTWARTE: 'Nieudana płatność w sklepie: zamówienie otwarte, czeka na wpłatę',
   NIEUDANA_PLATNOSC_PO_TERMINIE: 'Nieudana płatność w sklepie: anulowane, nieopłacone po terminie',

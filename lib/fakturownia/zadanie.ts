@@ -13,6 +13,7 @@ import { resolveSecrets, type SecretSource } from '../sekrety'
 import type { FetchLike } from '../zrodla/http'
 import { zewnetrznyStan } from './zrodlo-stanu'
 import { zakonczDokument } from './finalizacja'
+import { paczkaOdlozona, zamowienieOdlozone } from '../wysylka/druk-paczki'
 import { BladPrzekazania } from './allegro'
 import { BladTresci } from './dokument'
 import { sprzedaj } from './sprzedaz'
@@ -38,7 +39,8 @@ export interface WynikPrzebiegu {
   zwolnienia?: Record<string, number>
   /** zamówienia z ZK po potwierdzonym RES przeniesione do realizacji u przewoźnika (statusy-obiegu.ts) */
   doRealizacji?: number
-  dokumenty?: { wystawione: number; blokada?: string; odzyskane?: number; oczekujace?: number }
+  /** `wstrzymane`: paczki odłożone do wyjaśnienia (sprzedaż albo finalizacja czeka na „Wznów paczkę”) */
+  dokumenty?: { wystawione: number; blokada?: string; odzyskane?: number; oczekujace?: number; wstrzymane?: number }
   korekty?: Awaited<ReturnType<typeof przebiegKorektFakturowni>>
   bledy: string[]
 }
@@ -217,6 +219,11 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
           continue
         }
       }
+      // odłożona paczka to decyzja osoby, nie błąd: bez „Błąd” i bez lastError; powód pokazuje sprawa druku
+      if (await zamowienieOdlozone(db, orderId)) {
+        wynik.dokumenty.wstrzymane = (wynik.dokumenty.wstrzymane ?? 0) + 1
+        continue
+      }
       const lastError = 'Wstrzymano dokument. Sprawdź kompletność paczki, etykietę z numerem i zgodność rezerwacji RES w Fakturowni.'
       wynik.bledy.push(`dokument ${orderId}: ${lastError}`)
       await db.fakturowniaRezerwacja.updateMany({ where: { orderId, stan: 'AKTYWNA', lastError: null }, data: { lastError } })
@@ -227,13 +234,21 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
   if (obieg && !u.suchyPrzebieg && wynik.dokumenty) {
     const zadania = await db.fakturowniaDokument.findMany({
       where: { completedAt: null, state: { in: ['OCZEKUJE_NA_WZ', 'UZGODNIONY'] }, order: zamowieniaZk },
-      select: { id: true, orderId: true, state: true }, orderBy: { updatedAt: 'asc' }, take: 50,
+      select: { id: true, orderId: true, state: true, shipmentId: true, saleStartedAt: true, releaseStartedAt: true }, orderBy: { updatedAt: 'asc' }, take: 50,
     })
-    for (const { id, orderId, state } of zadania) {
+    for (const { id, orderId, state, shipmentId, saleStartedAt, releaseStartedAt } of zadania) {
       deps.signal?.throwIfAborted()
       let powod = 'Sprawdź kompletność zamówienia, rezerwację i ustawienia konta.'
       // „Błąd” tylko przy błędzie; oczekiwanie na odczyt w Fakturowni albo na KSeF to zwykłe czekanie
       let blad = true
+      // paczka odłożona do wyjaśnienia (decyzja 18.12.2026): sprzedaż jeszcze nieruszona w Fakturowni czeka; sprzedaż
+      // już rozpoczęta (RES zwalniany, PA/FS w drodze) kończy się, ale PDF, Allegro i „Wysłane” czekają na wznowienie
+      const wstrzymana = () => paczkaOdlozona(db, orderId, shipmentId)
+      const wstrzymaj = () => { wynik.dokumenty!.wstrzymane = (wynik.dokumenty!.wstrzymane ?? 0) + 1 }
+      if ((state === 'UZGODNIONY' || (!saleStartedAt && !releaseStartedAt)) && await wstrzymana()) {
+        wstrzymaj()
+        continue
+      }
       try {
         await oznaczGenerowanieDokumentuZk(db, orderId, 'Rozpoczęto generowanie dokumentu.')
         const stan = state === 'UZGODNIONY' ? state : await sprzedaj(db, api, orderId, u, await towary(), now, fetchApi, deps.secrets)
@@ -247,8 +262,17 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
         }
         if (stan === 'UZGODNIONY') {
           if (state !== stan) wynik.dokumenty.wystawione++
+          if (await wstrzymana()) {
+            wstrzymaj()
+            continue
+          }
           // sukces: finalizacja zdejmuje „Błąd” i przenosi do „Wysłane” w jednej transakcji
           if (await zakonczDokument(db, api, id, deps, now)) continue
+          // odłożenie w trakcie finalizacji: zakonczDokument sprawdza je pod blokadą i nie przenosi do „Wysłane”
+          if (await wstrzymana()) {
+            wstrzymaj()
+            continue
+          }
         }
         if (stan === 'CZEKA') {
           powod = 'Oczekiwanie na potwierdzenie rezerwacji, sprzedaży lub WZ w Fakturowni.'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
-import { aktualneZlecenieEtykiety, decyzjaDruku, drukarkiZapasowe, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, mozliwePonowienieDruku, oczekujeNaDruk, statusEtykiety } from './druk-paczki'
+import { aktualneZlecenieEtykiety, DECYZJE_DRUKU, decyzjaDruku, drukarkiZapasowe, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, mozliwePonowienieDruku, oczekujeNaDruk, paczkaOdlozona, statusEtykiety } from './druk-paczki'
 import { stanDrukuEtykiety } from './stan-druku-etykiety'
 
 // Czysta logika paska „Wydruk etykiety” na stanowisku pakowania (app/(stanowisko)/stanowisko/druk-paczki.tsx).
@@ -105,6 +105,41 @@ describe('decyzjaDruku: decyzja operatora dla przesyłki', () => {
 
   it('bez zlecenia obowiązuje ostatnia decyzja', () => {
     expect(decyzjaDruku(sid, [ev(ETYKIETA_ODLOZONA, minut(-30))], null)).toBe(ETYKIETA_ODLOZONA)
+  })
+
+  it('wznowienie po odłożeniu jest obowiązującą decyzją', () => {
+    expect(decyzjaDruku(sid, [ev(ETYKIETA_WZNOWIONA, minut(-1)), ev(ETYKIETA_ODLOZONA, minut(-30))], null)).toBe(ETYKIETA_WZNOWIONA)
+  })
+})
+
+describe('paczkaOdlozona: wstrzymanie sprzedaży i numeru przesyłki (decyzja 18.12.2026)', () => {
+  const sid = 'abc'
+  const ev = (kind: string, createdAt: Date) => ({ kind, createdAt, data: { shipmentId: sid } })
+  // atrapa bazy: zdarzenia już posortowane malejąco i przycięte do jednego (jak `take: 1` w zapytaniu)
+  const baza = (zdarzenia: ReturnType<typeof ev>[], zlecenia: ReturnType<typeof zKluczem>[] = []) => ({
+    orderEvent: { findMany: async (a: { where: { kind: { in: string[] } } }) => zdarzenia.filter((e) => a.where.kind.in.includes(e.kind)).slice(0, 1) },
+    printJob: { findMany: async () => zlecenia },
+  }) as unknown as Parameters<typeof paczkaOdlozona>[0]
+
+  it('bez decyzji, po potwierdzeniu etykiety i po wznowieniu paczka nie jest wstrzymana', async () => {
+    expect(await paczkaOdlozona(baza([]), 'Z', sid)).toBe(false)
+    expect(await paczkaOdlozona(baza([ev(ETYKIETA_POTWIERDZONA, minut(-1)), ev(ETYKIETA_ODLOZONA, minut(-5))]), 'Z', sid)).toBe(false)
+    expect(await paczkaOdlozona(baza([ev(ETYKIETA_WZNOWIONA, minut(-1)), ev(ETYKIETA_ODLOZONA, minut(-5))]), 'Z', sid)).toBe(false)
+  })
+
+  it('obowiązujące odłożenie wstrzymuje, także po wyniku OK wcześniejszego zlecenia', async () => {
+    const ok = zKluczem(zlecenie('auto', 'OK', minut(-10)), kluczAutomatycznejEtykiety(sid))
+    expect(await paczkaOdlozona(baza([ev(ETYKIETA_ODLOZONA, minut(-5))], [ok]), 'Z', sid)).toBe(true)
+    expect(await paczkaOdlozona(baza([ev(ETYKIETA_ODLOZONA, minut(-1)), ev(ETYKIETA_WZNOWIONA, minut(-3))]), 'Z', sid)).toBe(true)
+  })
+
+  it('nowe zlecenie druku tej etykiety po odłożeniu zdejmuje wstrzymanie (jak pasek „Wydruk etykiety”)', async () => {
+    const ponowienie = zKluczem(zlecenie('reczne', 'OCZEKUJE', minut(-1)), prefiksRecznejEtykiety(sid) + 'uuid')
+    expect(await paczkaOdlozona(baza([ev(ETYKIETA_ODLOZONA, minut(-5))], [ponowienie]), 'Z', sid)).toBe(false)
+  })
+
+  it('decyzje są tylko o paczce: odłożenie, potwierdzenie, wznowienie', () => {
+    expect(DECYZJE_DRUKU).toEqual([ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA])
   })
 })
 

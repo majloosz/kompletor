@@ -1,6 +1,7 @@
 import type { Carrier, Channel, FakturowniaDokument, FakturowniaRezerwacja, PrintJobStatus, ShipmentState } from '@prisma/client'
 import { BLAD_KSEF, CZEKA_NA_KSEF } from '../fakturownia/oczekiwanie-ksef'
 import { stanDrukuEtykiety } from '../wysylka/stan-druku-etykiety'
+import { POWOD_WSTRZYMANIA_ODLOZONEJ } from '../wysylka/druk-paczki'
 
 export type SprawaObiegu = {
   rodzaj: 'sku' | 'res' | 'termin' | 'druk' | 'nadanie' | 'sprzedaz' | 'pdf' | 'allegro' | 'ksef' | 'gabaryt'
@@ -65,7 +66,13 @@ export function sprawaPrzesylki(s: PrzesylkaSprawy, now: Date): SprawaObiegu | n
   return null
 }
 
-export function sprawaDruku(s: PrzesylkaSprawy, druk: DrukSprawy | undefined, odlozonaAt: Date | undefined, now: Date): SprawaObiegu | null {
+/**
+ * Sprawa druku etykiety. `wstrzymana`: obowiązuje decyzja „Odłóż paczkę do wyjaśnienia” (`paczkaOdlozona`), która
+ * wstrzymuje sprzedaż i numer przesyłki; wtedy sprawa jest zawsze (także po wyniku OK i bez etykiety), z tym powodem.
+ */
+export function sprawaDruku(s: PrzesylkaSprawy, druk: DrukSprawy | undefined, odlozonaAt: Date | undefined, now: Date, wstrzymana = false): SprawaObiegu | null {
+  const drukarka = druk ? { drukarka: { klucz: `${druk.stationId}:${druk.role}`, nazwa: `${druk.station.name} · ${druk.role}`, paczka: s.extraNo ? `${s.packageNo}+${s.extraNo}` : String(s.packageNo) } } : {}
+  if (wstrzymana) return { rodzaj: 'druk', powod: POWOD_WSTRZYMANIA_ODLOZONEJ, etap: 'Paczka odłożona do wyjaśnienia', od: odlozonaAt ?? s.labelFetchedAt ?? s.createdAt, ...drukarka }
   if (!s.labelFetchedAt || druk?.status === 'OK') return null
   const status = druk?.status
   const wygasl = !!druk && druk.expiresAt <= now
@@ -75,6 +82,6 @@ export function sprawaDruku(s: PrzesylkaSprawy, druk: DrukSprawy | undefined, od
     powod: stanDrukuEtykiety(status === 'BLAD' ? status : wygasl ? 'WYGASLO' : status ?? null),
     etap: 'Etykieta dostępna',
     od: odlozonaAt ?? druk?.reportedAt ?? (wygasl ? druk?.expiresAt : druk?.createdAt) ?? s.labelFetchedAt,
-    ...(druk ? { drukarka: { klucz: `${druk.stationId}:${druk.role}`, nazwa: `${druk.station.name} · ${druk.role}`, paczka: s.extraNo ? `${s.packageNo}+${s.extraNo}` : String(s.packageNo) } } : {}),
+    ...drukarka,
   }
 }

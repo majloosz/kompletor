@@ -9,6 +9,7 @@ import { parseUstawieniaFakturowni } from './ustawienia'
 import { wyczyscStatusDokumentuZkTx } from './statusy-obiegu'
 import type { ZaleznosciPrzebiegu } from './zadanie'
 import { zapakujPdf } from '../klienci/pdf-fakturowni'
+import { paczkaOdlozona } from '../wysylka/druk-paczki'
 
 export async function zakonczDokument(db: PrismaClient, api: KlientFakturowni, id: string, deps: ZaleznosciPrzebiegu, now: Date) {
   const d = await db.fakturowniaDokument.findFirstOrThrow({ where: { id }, include: { order: true, shipment: true } })
@@ -33,6 +34,8 @@ export async function zakonczDokument(db: PrismaClient, api: KlientFakturowni, i
     const u = parseUstawieniaFakturowni(org.settings)
     if (order.status !== 'SPAKOWANE' || order.packageNo !== d.packageNo || order.pendingAction ||
         !u.dokumenty || !await czyZamowienieWObieguZk(tx, order, u)) return false
+    // paczka odłożona do wyjaśnienia (także w trakcie tej finalizacji): „Wysłane” i numer dla sklepu czekają na wznowienie
+    if (await paczkaOdlozona(tx, o.id, d.shipmentId)) return false
     const s = await tx.shipment.findFirst({ where: { id: d.shipmentId, state: 'UTWORZONA' }, select: { trackingNumber: true } })
     if (!s?.trackingNumber || s.trackingNumber !== d.shipment.trackingNumber) throw new BladPrzekazania('Sprawdź numer przesyłki przed zamknięciem.')
     await tx.fakturowniaDokument.update({ where: { id }, data: { completedAt: now, deliveryError: null } })

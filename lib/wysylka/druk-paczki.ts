@@ -5,6 +5,11 @@ import { stanDrukuEtykiety } from './stan-druku-etykiety'
 
 export const ETYKIETA_ODLOZONA = 'ETYKIETA_ODLOZONA'
 export const ETYKIETA_POTWIERDZONA = 'ETYKIETA_POTWIERDZONA'
+/** „Wznów paczkę”: osoba wyjaśniła odłożoną paczkę; zdejmuje wstrzymanie sprzedaży i numeru przesyłki (decyzja 18.12.2026). */
+export const ETYKIETA_WZNOWIONA = 'ETYKIETA_WZNOWIONA'
+/** Zdarzenia decyzji o paczce; obowiązuje najnowsze, nie starsze niż bieżące zlecenie druku (`decyzjaDruku`). */
+export const DECYZJE_DRUKU = [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA] as const
+export const POWOD_WSTRZYMANIA_ODLOZONEJ = 'Paczka odłożona do wyjaśnienia. PA lub FS, WZ, „Wysłane” i numer przesyłki dla sklepu czekają na wznowienie.'
 
 const daneZlecenia = {
   id: true, role: true, status: true, createdAt: true, expiresAt: true, resultMessage: true,
@@ -62,19 +67,40 @@ export function drukarkiZapasowe(
     .map((d) => ({ id: `${s.id}:${d.rola}`, nazwa: `${s.name}, ${d.nazwa}` })))
 }
 
+type OdczytDruku = Pick<PrismaClient, 'printJob' | 'orderEvent'>
+
+const zleceniaPaczki = (db: OdczytDruku, shipmentId: string, orderId: string) => db.printJob.findMany({
+  where: { type: 'etykieta', orderIds: { has: orderId }, OR: [{ idempotencyKey: kluczAutomatycznejEtykiety(shipmentId) }, { idempotencyKey: { startsWith: prefiksRecznejEtykiety(shipmentId) } }] },
+  select: WYBOR_ZLECENIA_ETYKIETY,
+})
+
+const ostatniaDecyzja = (db: OdczytDruku, shipmentId: string, orderId: string) => db.orderEvent.findMany({
+  where: { orderId, kind: { in: [...DECYZJE_DRUKU] }, data: { path: ['shipmentId'], equals: shipmentId } },
+  orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  take: 1,
+  select: { data: true, kind: true, createdAt: true },
+})
+
+/**
+ * Czy paczka (przesyłka główna) jest odłożona do wyjaśnienia: obowiązująca decyzja to ETYKIETA_ODLOZONA (ta sama reguła,
+ * którą widać na stanowisku, w drodze paczki i w „Wymaga działania”). Odłożenie wstrzymuje sprzedaż w obiegu ZK
+ * (PA/FS, WZ, PDF, „Wysłane”) i numer przesyłki dla kanału. Zdejmują je „Wznów paczkę”, „Etykieta jest na paczce” albo
+ * nowe zlecenie druku tej etykiety (decyzja sprzed zlecenia nie obowiązuje).
+ */
+export async function paczkaOdlozona(db: OdczytDruku, orderId: string, shipmentId: string): Promise<boolean> {
+  const zdarzenia = await ostatniaDecyzja(db, shipmentId, orderId)
+  if (zdarzenia[0]?.kind !== ETYKIETA_ODLOZONA) return false
+  return decyzjaDruku(shipmentId, zdarzenia, aktualneZlecenieEtykiety(shipmentId, await zleceniaPaczki(db, shipmentId, orderId))) === ETYKIETA_ODLOZONA
+}
+
+/** `paczkaOdlozona` dla bieżącej przesyłki głównej zamówienia (UTWORZONA, `extraNo` 0, najnowsza). */
+export async function zamowienieOdlozone(db: OdczytDruku & Pick<PrismaClient, 'shipment'>, orderId: string): Promise<boolean> {
+  const s = await db.shipment.findFirst({ where: { orderId, extraNo: 0, state: 'UTWORZONA' }, orderBy: { createdAt: 'desc' }, select: { id: true } })
+  return !!s && paczkaOdlozona(db, orderId, s.id)
+}
+
 export async function drukPaczki(db: PrismaClient, shipmentId: string, orderId: string, now = new Date()) {
-  const [zlecenia, zdarzenia] = await Promise.all([
-    db.printJob.findMany({
-      where: { type: 'etykieta', orderIds: { has: orderId }, OR: [{ idempotencyKey: kluczAutomatycznejEtykiety(shipmentId) }, { idempotencyKey: { startsWith: prefiksRecznejEtykiety(shipmentId) } }] },
-      select: WYBOR_ZLECENIA_ETYKIETY,
-    }),
-    db.orderEvent.findMany({
-      where: { orderId, kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA] }, data: { path: ['shipmentId'], equals: shipmentId } },
-      orderBy: { createdAt: 'desc' },
-      take: 1,
-      select: { data: true, kind: true, createdAt: true },
-    }),
-  ])
+  const [zlecenia, zdarzenia] = await Promise.all([zleceniaPaczki(db, shipmentId, orderId), ostatniaDecyzja(db, shipmentId, orderId)])
   const j = aktualneZlecenieEtykiety(shipmentId, zlecenia)
   const status = statusEtykiety(j, now)
   const decyzja = decyzjaDruku(shipmentId, zdarzenia, j)

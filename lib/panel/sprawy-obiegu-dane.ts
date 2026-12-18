@@ -8,7 +8,7 @@ import { STATUSY_REZERWACJI } from '../fakturownia/rezerwacje'
 import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from '../fakturownia/ustawienia'
 import { numerListy } from '../karta/opis'
 import { terminKolejki } from '../pakowanie/kolejka'
-import { aktualneZlecenieEtykiety, decyzjaDruku, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, statusEtykiety } from '../wysylka/druk-paczki'
+import { aktualneZlecenieEtykiety, decyzjaDruku, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, statusEtykiety } from '../wysylka/druk-paczki'
 import { ZAMKNIETO_KOREKTE_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY } from '../wysylka/korekta-etykiety'
 import { obiekt } from '../pomocniki/json'
 import { CZAS_NA_PRZEBIEG_MS, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, type SprawaObiegu } from './sprawy-obiegu'
@@ -109,7 +109,7 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
         fakturowniaDokument: { select: dokument },
         fakturowniaRezerwacje: { select: { stan: true, docId: true, lastError: true, createdAt: true }, take: 1 },
         events: {
-          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
+          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
           select: { kind: true, data: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         },
       },
@@ -138,10 +138,16 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
       dodaj({ rodzaj: 'sku', powod: 'Pozycja nie jest powiązana z produktem magazynowym.', etap: 'Przyjęte zamówienie', od: o.createdAt })
     }
     const r = o.fakturowniaRezerwacje[0]
+    const zdarzeniaDruku = o.events.filter((e) => e.kind === ETYKIETA_ODLOZONA || e.kind === ETYKIETA_POTWIERDZONA || e.kind === ETYKIETA_WZNOWIONA || e.kind === NIE_ZLECONO_ETYKIETY)
+    const jobs = drukPoZamowieniu.get(o.id) ?? []
+    // ta sama reguła co `paczkaOdlozona` (bez NIE_ZLECONO_ETYKIETY): odłożona paczka wstrzymuje sprzedaż i numer przesyłki
+    const decyzjePaczki = zdarzeniaDruku.filter((e) => e.kind !== NIE_ZLECONO_ETYKIETY)
+    const odlozona = (sId: string) => decyzjaDruku(sId, decyzjePaczki, aktualneZlecenieEtykiety(sId, jobs)) === ETYKIETA_ODLOZONA
     if (wZk && oczekujeNaRes && !o.fakturowniaDokument) {
       const problem = sprawaRezerwacji(r, przyjecie.createdAt, now)
       if (problem?.rodzaj !== 'sku' || !sprawy.some((s) => s.rodzaj === 'sku')) dodaj(problem)
-      if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
+      // odłożona paczka: brak PA/FS to skutek decyzji, powód pokazuje sprawa druku niżej
+      if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && !odlozona(gotowa.id) && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
         dodaj({ rodzaj: 'sprzedaz', powod: 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.', etap: 'Etykieta i numer nadania', od: gotowa.labelFetchedAt })
       }
     }
@@ -155,21 +161,23 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
       if (e.kind === ZGLOSZONO_KOREKTE_ETYKIETY)
         dodaj({ rodzaj: 'gabaryt', powod: 'Zmiana gabarytu przesyłki czeka na wyjaśnienie.', etap: 'Gabaryt i numer pierwotnej przesyłki zapisane', od: e.createdAt })
     }
-    const zdarzeniaDruku = o.events.filter((e) => e.kind === ETYKIETA_ODLOZONA || e.kind === ETYKIETA_POTWIERDZONA || e.kind === NIE_ZLECONO_ETYKIETY)
     for (const s of o.carrierShipments) {
       if (o.status !== 'ANULOWANE') dodaj(sprawaPrzesylki(s, now))
-      const jobs = drukPoZamowieniu.get(o.id) ?? []
       const druk = aktualneZlecenieEtykiety(s.id, jobs)
       const decyzja = decyzjaDruku(s.id, zdarzeniaDruku, druk)
       if (decyzja === ETYKIETA_POTWIERDZONA) continue
-      const odlozono = decyzja ? zdarzeniaDruku.find((e) => decyzjaDruku(s.id, [e], druk) === decyzja)?.createdAt : undefined
+      const wstrzymana = o.status !== 'ANULOWANE' && odlozona(s.id)
+      // wznowienie zdejmuje odłożenie: zostaje tylko ewentualny problem samego druku
+      const odlozono = wstrzymana
+        ? decyzjePaczki.find((e) => decyzjaDruku(s.id, [e], druk) === ETYKIETA_ODLOZONA)?.createdAt
+        : decyzja && decyzja !== ETYKIETA_WZNOWIONA ? zdarzeniaDruku.find((e) => decyzjaDruku(s.id, [e], druk) === decyzja)?.createdAt : undefined
       const wToku = druk?.status === 'PRZYGOTOWANIE' || druk?.status === 'OCZEKUJE'
       const blad = (j: Parameters<typeof statusEtykiety>[0]) => ['BLAD', 'WYGASLO'].includes(statusEtykiety(j, now) ?? '')
       const bledy = wToku
         ? jobs.flatMap((j) => blad(j.fallback) ? [j] : blad(j) ? [{ ...j, fallback: null }] : [])
         : []
       const poBledzie = aktualneZlecenieEtykiety(s.id, bledy)
-      dodaj(sprawaDruku(s, druk ?? undefined, odlozono ?? poBledzie?.reportedAt ?? poBledzie?.createdAt, now))
+      dodaj(sprawaDruku(s, druk ?? undefined, odlozono ?? poBledzie?.reportedAt ?? poBledzie?.createdAt, now, wstrzymana))
     }
     if (sprawy.length) wynik.set(o.id, { id: o.id, numer: numerListy(o).numer, sprawy })
   }

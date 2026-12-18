@@ -12,21 +12,28 @@ import { powodKontaWylaczonego } from '@/lib/wysylka/masowo'
 import { POWOD_BEZ_ETYKIETY_DODATKOWEJ, powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
 import { automatyWysylki } from '@/lib/wysylka/automaty'
 import { drogaPaczek, type DrogaPrzesylki } from '@/lib/wysylka/droga-paczki'
-import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
+import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
 import { dodatkowaDoWyjasnienia, RECZNA_KEY } from '@/lib/wysylka/nadanie'
 import { when } from '@/lib/panel/format'
 import type { PanelContext } from '@/lib/panel/kontekst'
 import { DodajPrzesylke } from './dodaj-przesylke'
 import { podgladKorekty } from '@/lib/wysylka/korekta-etykiety-dane'
 import { KorektaGabarytu } from './korekta-gabarytu'
+import { WznowPaczke } from './wznow-paczke'
 
 export async function BlokDrogiPaczek({ ctx, orderId }: { ctx: PanelContext; orderId: string }) {
   const [przesylki, automaty, doWyjasnienia] = await Promise.all([drogaPaczek(ctx.db, orderId), automatyWysylki(ctx.db), dodatkowaDoWyjasnienia(ctx.db, orderId)])
   if (!przesylki.length && !doWyjasnienia) return null
+  // odłożona paczka (decyzja 18.12.2026) wstrzymuje sprzedaż i numer przesyłki; „Wznów paczkę” obok stanu druku
+  const odlozone = new Set<string>()
   const druk = new Map(await Promise.all(przesylki.filter((p) => !p.dodatkowa && !p.anulowana && p.konto.adapterKey !== RECZNA_KEY).map(async (p) => {
     const stan = await drukPaczki(ctx.db, p.id, orderId)
     if (stan.decyzja === ETYKIETA_POTWIERDZONA) return [p.id, 'Potwierdzono fizyczną etykietę na paczce.'] as const
-    if (stan.decyzja === ETYKIETA_ODLOZONA) return [p.id, `Paczka odłożona do wyjaśnienia. ${stan.tekst}`] as const
+    if (stan.decyzja === ETYKIETA_ODLOZONA) {
+      odlozone.add(p.id)
+      return [p.id, `${POWOD_WSTRZYMANIA_ODLOZONEJ} ${stan.tekst}`] as const
+    }
+    if (stan.decyzja === ETYKIETA_WZNOWIONA) return [p.id, p.etykieta ? `Paczka wznowiona po wyjaśnieniu. ${stan.tekst}` : 'Paczka wznowiona po wyjaśnieniu.'] as const
     return [p.id, p.etykieta ? stan.tekst : null] as const
   })))
   const now = new Date()
@@ -43,6 +50,7 @@ export async function BlokDrogiPaczek({ ctx, orderId }: { ctx: PanelContext; ord
       {przesylki.map((p, i) => (
         <Przesylka key={p.id} p={p} now={now} tytul={tytulPrzesylki(p, i, przesylki.length, wiele)} druk={druk.get(p.id) ?? null}>
           {/* anulowana przesyłka nie ma czego drukować; osoba bez dostępu do pakowania nie widzi przycisków (jak „Dodaj przesyłkę”) */}
+          {moze && odlozone.has(p.id) && <WznowPaczke orderId={orderId} shipmentId={p.id} />}
           {moze && !p.anulowana && <EtykietaPrzesylki id={p.id} powod={powodEtykiety(p)} pobierzZ={powodEtykiety(p) === POWOD_BEZ_ETYKIETY_DODATKOWEJ ? orderId : undefined} />}
           {korekty.get(p.id) && <KorektaGabarytu orderId={orderId} shipmentId={p.id} dane={korekty.get(p.id)!} />}
         </Przesylka>
