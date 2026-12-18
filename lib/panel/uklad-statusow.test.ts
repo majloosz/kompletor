@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { brakujaceBazowe, wybierzStatusFirmy } from './statusy'
 import { ukladStatusow } from './uklad-statusow'
+import { zoneKeyFromName } from '../pakowanie/strefy'
+import { STATUS_BLAD_DOKUMENTU, STATUS_BLAD_REZERWACJI } from '../rdzen/statusy-zk'
 
 describe('Układ statusów firmy', () => {
   const { statusy, grupy } = ukladStatusow([], [])
@@ -11,8 +13,21 @@ describe('Układ statusów firmy', () => {
     expect(grupy.map((x) => x.name)).toEqual(['Do realizacji', 'Techniczne', 'Magazyn'])
     expect(ukladStatusow(statusy, grupy)).toEqual({ statusy, grupy })
     expect(statusy.filter((x) => x.group === grupy[1]!.ref).map((x) => x.name)).toEqual([
-      'ZK', 'Utworzono ZK', 'Generowanie dokumentu', 'Do wyjaśnienia', 'Błąd importu', 'Błąd etykiety', 'Wysłane',
+      'ZK', 'Utworzono ZK', 'Błąd rezerwacji', 'Generowanie dokumentu', 'Do wyjaśnienia', 'Błąd importu', 'Błąd etykiety', 'Wysłane', 'Błąd dokumentu',
     ])
+  })
+
+  it('zakłada statusy błędów obiegu ZK z kluczami, których szuka worker Fakturowni', () => {
+    const rezerwacja = statusy.find((x) => x.name === 'Błąd rezerwacji')!
+    const dokument = statusy.find((x) => x.name === 'Błąd dokumentu')!
+    expect(rezerwacja).toMatchObject({ baseStatus: 'DO_REALIZACJI', color: 'czerwony', carriers: [] })
+    expect(dokument).toMatchObject({ baseStatus: 'SPAKOWANE', color: 'czerwony', carriers: [] })
+    expect(zoneKeyFromName(rezerwacja.name, [])).toBe(STATUS_BLAD_REZERWACJI)
+    expect(zoneKeyFromName(dokument.name, [])).toBe(STATUS_BLAD_DOKUMENTU)
+    // „Spakowane” zostaje statusem domyślnym etapu, „Błąd dokumentu” tylko wprost
+    const zKluczami = statusy.map((x, sortOrder) => ({ ...x, sortOrder, key: zoneKeyFromName(x.name, []) }))
+    expect(wybierzStatusFirmy(zKluczami, { status: 'SPAKOWANE', carrier: null })?.name).toBe('Spakowane')
+    expect(wybierzStatusFirmy(zKluczami, { status: 'DO_REALIZACJI', carrier: null })?.name).toBe('Do realizacji Pozostałe')
   })
 
   it('rozdziela przewoźników i zostawia ręczne statusy do wyboru', () => {

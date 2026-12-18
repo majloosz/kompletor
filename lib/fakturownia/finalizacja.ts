@@ -6,6 +6,7 @@ import { BladPrzekazania, przekazDoAllegro } from './allegro'
 import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
 import { czyZamowienieWObieguZk } from './obieg-zk'
 import { parseUstawieniaFakturowni } from './ustawienia'
+import { zdejmijBladDokumentuZkTx } from './statusy-obiegu'
 import type { ZaleznosciPrzebiegu } from './zadanie'
 import { zapakujPdf } from '../klienci/pdf-fakturowni'
 
@@ -35,6 +36,8 @@ export async function zakonczDokument(db: PrismaClient, api: KlientFakturowni, i
     const s = await tx.shipment.findFirst({ where: { id: d.shipmentId, state: 'UTWORZONA' }, select: { trackingNumber: true } })
     if (!s?.trackingNumber || s.trackingNumber !== d.shipment.trackingNumber) throw new BladPrzekazania('Sprawdź numer przesyłki przed zamknięciem.')
     await tx.fakturowniaDokument.update({ where: { id }, data: { completedAt: now, deliveryError: null } })
+    // ponowienie po „Błąd dokumentu” się udało: błąd schodzi razem z przejściem do „Wysłane” (workflow krok 3)
+    await zdejmijBladDokumentuZkTx(tx, o.id, 'Dokument i PDF zapisane w Kompletorze. Zamówienie wysłane.')
     const ctx = { actorId, now, trackingNo: s.trackingNumber }
     await moveOrderInTx(tx, o.id, 'DO_WYSLANIA', ctx)
     await moveOrderInTx(tx, o.id, 'WYSLANE', ctx)

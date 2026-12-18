@@ -1,11 +1,14 @@
 // Maszyna statusów i wyznaczanie przewoźnika (spec 7). Czyste funkcje — testy w statusy.test.ts.
 import type { Carrier, Channel, OrderStatus } from '@prisma/client'
 import { type CarrierChoice, carrierFromRules, type CarrierRuleT } from './przewoznicy'
+import { STATUS_BLAD_REZERWACJI, STATUS_ZK } from './statusy-zk'
 
 export type { CarrierChoice } from './przewoznicy'
+export { STATUS_BLAD_DOKUMENTU, STATUS_BLAD_REZERWACJI, STATUS_ZK, STATUSY_BLEDU_ZK } from './statusy-zk'
 
+/** Zamówienie czeka w ZK na RES: status firmy „ZK” albo „Błąd rezerwacji” (ten sam etap, worker ponawia). */
 export function czekaWZk(o: { status: OrderStatus; companyStatus: string | null }): boolean {
-  return o.status === 'DO_REALIZACJI' && o.companyStatus === 'ZK'
+  return o.status === 'DO_REALIZACJI' && (o.companyStatus === STATUS_ZK || o.companyStatus === STATUS_BLAD_REZERWACJI)
 }
 
 /**

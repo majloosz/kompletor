@@ -58,6 +58,8 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   dodaj('DO_REALIZACJI', realizacja, 'Do realizacji DHL')
   dodaj('DO_REALIZACJI', techniczne, 'ZK')
   dodaj('DO_REALIZACJI', techniczne, 'Utworzono ZK')
+  // klucz BLAD_REZERWACJI (lib/rdzen/statusy-zk.ts): RES w Fakturowni się nie utworzył, zamówienie czeka w ZK
+  dodaj('DO_REALIZACJI', techniczne, 'Błąd rezerwacji', [], 'czerwony')
   dodaj('DO_WYSLANIA', magazyn)
   dodaj('DO_WYSLANIA', techniczne, 'Generowanie dokumentu')
   dodaj('DO_WYJASNIENIA', techniczne)
@@ -67,5 +69,7 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   for (const { baseStatus } of DOMYSLNE_STATUSY) {
     if (!statusy.some((x) => x.baseStatus === baseStatus)) dodaj(baseStatus, magazyn)
   }
+  // po domyślnych: „Spakowane” musi już być, bo „Błąd dokumentu” (klucz BLAD_DOKUMENTU) nie jest statusem domyślnym etapu
+  dodaj('SPAKOWANE', techniczne, 'Błąd dokumentu', [], 'czerwony')
   return { statusy: [...statusy, ...pozostale], grupy: [...grupy, ...g.filter((x) => !grupy.includes(x))] }
 }

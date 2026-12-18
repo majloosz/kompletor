@@ -100,6 +100,32 @@ Najpierw próby na izolowanych danych, następnie jedno stanowisko Windows i wyd
 
 Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przyciski dla nowych paczek i uzgodnić rozpoczęte operacje z przewoźnikiem oraz Fakturownią. Dla zamówień o nieznanym wyniku nie powtarzać nadania. Pełne cofnięcie opisuje sekcja „Cofnięcie pilotażu”.
 
+## Workflow docelowy (Miłosz, 18.12.2026)
+
+Wzór z BaseLinkera, słowami Miłosza: „ZK > jak się poprawnie utworzy rezerwacja, to idzie do realizacji do danego kuriera, jak nie to do statusu błąd > po spakowaniu i nadaniu i wydruku etykiety idzie do generowania dokumentu > jak się poprawnie wygeneruje paragon/faktura oraz wczyta PDF do Kompletora idzie do wysłane i przekazuje status przesyłki do Woo/marketplace. Jak nie to idzie do błąd”.
+
+Błąd to w Kompletorze **status firmy** nad etapem, w którym zamówienie stoi, a nie nowy etap rdzenia. Dzięki temu nie ma migracji, a worker Fakturowni sam ponawia krok, bo zamówienie zostaje w swoim etapie. Statusy zakłada przycisk układu w Ustawienia → Sprzedaż i kanały → Statusy zamówień (grupa „Techniczne”, kolor czerwony). Firma bez tych statusów działa jak dotąd: błąd widać tylko w opisie obiegu na karcie.
+
+| Etap Miłosza | Sukces | Błąd | Ponowienie bez dubli |
+|---|---|---|---|
+| 1. ZK → rezerwacja RES w Fakturowni | Opłacone (albo pobranie) zamówienie z potwierdzonym RES dostaje status realizacji swojego przewoźnika (np. „Do realizacji InPost”). Nieopłacony przelew czeka w „ZK” z RES do wpłaty. | „Błąd rezerwacji” (etap Do realizacji, klucz `BLAD_REZERWACJI`): brak lub niejednoznaczne SKU w Fakturowni, niepełny przydział towaru, błąd zapisu RES. Sklep nie dostaje statusu, jak w „ZK”. | Worker co 2 min ponawia RES (wiersz `FakturowniaRezerwacja` w stanie BLAD). RES ma numer `REZ/<id>` i wiersz zapisany przed żądaniem, więc po awarii szuka dokumentu zamiast zakładać drugi. Po sukcesie błąd schodzi sam. |
+| 2. Spakowanie, nadanie, etykieta → dokument | Paczka z etykietą (pobrana) i numerem przesyłki dostaje zadanie dokumentu (`FakturowniaDokument`). Zamówienie zostaje „Spakowane”. | „Błąd dokumentu” (etap Spakowane, klucz `BLAD_DOKUMENTU`), gdy paczka nie przechodzi do dokumentu (kompletność, etykieta z numerem, zgodność RES). | Kolejny przebieg sprawdza paczkę od nowa. Jedno zadanie dokumentu na zamówienie i paczkę. |
+| 3. Paragon/faktura + PDF w Kompletorze → Wysłane + status przesyłki do sklepu | Po sprzedaży, WZ, zapisaniu PDF przy zamówieniu i (Allegro) przyjęciu dokumentu przez Allegro zamówienie przechodzi do „Wysłane”. Dopiero wtedy numer przesyłki idzie do Woo/Allegro, a status „Wysłane” według mapy statusów konta. | „Błąd dokumentu”: błąd sprzedaży, WZ, PDF albo przekazania do Allegro. Oczekiwanie na KSeF i na odczyt w Fakturowni to zwykłe czekanie, nie błąd. Numer przesyłki dalej czeka. | Worker ponawia od zapisanego etapu: sprzedaż po referencji, PDF tylko raz (`pdfSavedAt`), dokument Allegro tylko raz (`allegroDocumentId`). Sukces zdejmuje błąd w tej samej transakcji co „Wysłane”. |
+
+Gdzie w kodzie: `lib/fakturownia/statusy-obiegu.ts` (przejścia statusów firmy i reguła numeru nadania), `lib/fakturownia/zadanie.ts` (wywołania w przebiegu workera), `lib/fakturownia/finalizacja.ts` (zdjęcie błędu przy „Wysłane”), `lib/kanaly/zapis-host.ts` (odłożenie numeru nadania bez liczenia prób). Testy: `lib/fakturownia/statusy-obiegu.test.ts`, `lib/panel/uklad-statusow.test.ts`, `tests/fakturownia-workflow.integration.test.ts`.
+
+Różnice wobec słów Miłosza, do decyzji:
+
+- **Wydruk etykiety.** Dokument powstaje po pobraniu etykiety i numerze przesyłki, nie po potwierdzeniu fizycznego wydruku (ustalenie z 1.2). Agent Windows potwierdza tylko przyjęcie zlecenia do kolejki, więc „wydrukowano” nie jest dziś pewnym sygnałem.
+- **„Generowanie dokumentu”.** Nie ma osobnego statusu widocznego w panelu. Zamówienie stoi w „Spakowane” od nadania do „Wysłane”. Do zrobienia tą samą drogą co błędy (status firmy nad Spakowane), ale układ BL ma „Generowanie dokumentu” nad etapem Do wysłania, więc trzeba wybrać klucz i etap.
+- **Jeden „Błąd” czy dwa.** Status firmy ma jeden etap, dlatego są dwa: „Błąd rezerwacji” i „Błąd dokumentu”. Obie nazwy można zmienić na „Błąd”, ale w menu „Zamówienia” będą wtedy dwie pozycje o tej samej nazwie.
+- **Wysyłam z Allegro.** Allegro zna przesyłkę od chwili utworzenia etykiety w Allegro. Kompletor wstrzymuje tylko swój zapis numeru i statusu.
+- **Termin nadania Allegro.** Przy „Błąd dokumentu” Allegro nie dostaje numeru przesyłki od Kompletora, dopóki dokument nie przejdzie. Długi błąd może więc oznaczać spóźnione nadanie w statystykach Allegro.
+
+Przyczynę błędu i właściwą akcję pokazuje widok spraw z 1.5 (`sprawaRezerwacji`, `sprawaDokumentu`). Status błędu jest znacznikiem na liście i w menu „Zamówienia”, nie zastępuje tego widoku.
+
+Kolejne kroki (nie zrobione): status „Generowanie dokumentu” w panelu, zdarzenie automatów dla statusu błędu (dziś zmiana statusu obiegu ZK nie uruchamia reguł „Ustawiono status”), test całego przebiegu 1.1 z błędem PDF i ponowieniem przez worker (dziś „Błąd dokumentu” ma test integracyjny funkcji, a wywołania w `zadanie.ts` sprawdzono tylko przeglądem kodu).
+
 ## Przebieg zamówienia
 
 1. Zaimportuj zamówienie z WooCommerce albo Allegro i sprawdź pozycje, płatność oraz dane dostawy. Pilotaż obejmuje te dwa kanały. Do obiegu trafiają zamówienia przyjęte od daty włączenia rezerwacji na kontach w trybie „Praca”.
@@ -128,7 +154,7 @@ Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przy
 - [ ] Sprawdź pełną rezerwację przed zbieraniem i zwolnienie po anulowaniu. Sprawdź blokadę przy brakującym SKU, ponowienie po poprawce oraz brak automatycznej sprzedaży dla niepełnej paczki.
 - [ ] Nadaj paczkę przez Base Courier, ShipX i Wysyłam z Allegro. Porównaj numer na etykiecie z numerem w zamówieniu, wydrukuj etykietę i sprawdź, że ponowne kliknięcie nie tworzy drugiej przesyłki.
 - [ ] Sprawdź PA i FS, także FS oczekującą na przyjęcie przez KSeF. Porównaj klienta, dane nabywcy, kwoty i VAT. Potwierdź powiązanie sprzedaży z właściwym WZ, pojedynczy rozchód i dostępność PDF przy zamówieniu.
-- [ ] Odczytaj w Allegro zaakceptowany PDF FS i zaakceptowany link PA. Przy błędzie domeny, odrzuceniu pliku lub oczekiwaniu na weryfikację sprawdź, że zamówienie pozostaje „Spakowane”.
+- [ ] Odczytaj w Allegro zaakceptowany PDF FS i zaakceptowany link PA. Przy błędzie domeny, odrzuceniu pliku lub oczekiwaniu na weryfikację sprawdź, że zamówienie pozostaje w etapie „Spakowane” (ze statusem „Błąd dokumentu”, gdy firma go ma), a numer przesyłki nie poszedł do Allegro.
 - [ ] Po błędzie lub przerwaniu sprawdź komunikat i stan u dostawcy przed ręczną próbą. Potwierdź brak drugiej sprzedaży, WZ i przekazania dokumentu. W razie niejednoznacznego wyniku sprawdź, czy poprzedni zapis dotarł. Potwierdź „Wysłane” dopiero po zakończeniu całej ścieżki.
 - [ ] Przed rozszerzeniem pilotażu wykonaj testy jednostkowe, integracyjne na izolowanej bazie i kompilację. Zapisz wyniki prób na kontach oraz wydruku na fizycznej drukarce.
 

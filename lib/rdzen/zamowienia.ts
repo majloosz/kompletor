@@ -1362,7 +1362,7 @@ export const POWOD_TOWAR_BEZ_WYSYLKI = 'towar w zamówieniu bez wysyłki'
  * Do wyjaśnienia z Nowych / Do realizacji (albo bez zapisanego etapu).
  */
 export function przedZbieraniem(o: Pick<Order, 'status' | 'statusBeforeClarify'> & { companyStatus?: string | null }): boolean {
-  if (o.status === 'NOWE' || (o.status === 'DO_REALIZACJI' && o.companyStatus === 'ZK')) return true
+  if (o.status === 'NOWE' || czekaWZk({ status: o.status, companyStatus: o.companyStatus ?? null })) return true
   return o.status === 'DO_WYJASNIENIA' && (o.statusBeforeClarify === null || o.statusBeforeClarify === 'NOWE' || o.statusBeforeClarify === 'DO_REALIZACJI')
 }
 
@@ -1892,7 +1892,7 @@ export async function cofnijPobraniePodBlokada(tx: Tx, order: Order, ctx: Ctx = 
   }
   if (order.status === 'DO_REALIZACJI') {
     upd.status = 'NOWE'
-    if (order.companyStatus === 'ZK') upd.companyStatus = null
+    if (czekaWZk(order)) upd.companyStatus = null
   }
   if (order.status === 'DO_WYJASNIENIA' && order.statusBeforeClarify === 'DO_REALIZACJI') upd.statusBeforeClarify = 'NOWE'
   await tx.order.update({ where: { id: order.id }, data: { ...upd, flags: mergeFlags(order, { platnoscZKarty: 'UNPAID', nieudanaPlatnoscOnline: undefined, potwierdzanieOnlineOd: undefined, niedoplataPoTerminie: undefined }) } as never })

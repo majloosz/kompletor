@@ -13,6 +13,7 @@
 // Bez wpisu idzie wartość z mapy enumu jak dotąd. Wiersz z nadpisaniem ma klucz `F:<klucz statusu firmy>`; anulowanie
 // nieopłaconego po terminie (osłona płatności) nadpisania nie bierze.
 import { czekaWZk } from '../rdzen/statusy'
+import { nadanieCzekaNaDokument } from '../fakturownia/statusy-obiegu'
 import type { Carrier, Channel, ChannelMode, ChannelWriteState, OrderStatus, Prisma, PrismaClient } from '@prisma/client'
 import { parseMapaStatusowFirmy, wybierzStatusFirmy, type StatusFirmyT } from '@/lib/panel/statusy'
 import { statusyFirmy } from '@/lib/panel/statusy-firmy-dane'
@@ -1094,6 +1095,9 @@ async function ponowZapisyPoOtwarciu(db: PrismaClient, orderId: string, now: Dat
 
 /** odstęp ponownej próby statusu, który czeka na numer nadania tego zamówienia (bez liczenia próby). */
 export const STATUS_PO_NUMERZE_MS = 60_000
+/** odstęp sprawdzania, czy dokument obiegu ZK jest już zamknięty (numer nadania czeka bez liczenia próby). */
+export const NADANIE_PO_DOKUMENCIE_MS = 2 * 60_000
+export const NADANIE_CZEKA_NA_DOKUMENT = 'czeka na dokument sprzedaży i PDF w Kompletorze (obieg ZK): numer przesyłki idzie do sklepu po „Wysłane”'
 
 async function wykonajJeden(db: PrismaClient, a: ChannelAdapter, w: Claimed, defs: DefsFirmy, acc: Pick<ChannelAccountSettings, 'config'>): Promise<WriteOutcome | 'POMINIETE' | { pominiete: string }> {
   const o = await db.order.findUnique({ where: { id: w.orderId }, select: { externalId: true, status: true, statusBeforeClarify: true, cancelReason: true, carrier: true, companyStatus: true, paymentState: true } })
@@ -1151,6 +1155,9 @@ async function wykonajJeden(db: PrismaClient, a: ChannelAdapter, w: Claimed, def
     return executeWrite(a, w.reference, () => a.setOrderStatus(o.externalId, channelStatus, w.reference, guard))
   }
   if (!hasTrackingWriter(a)) return { kind: 'TRWALY', reference: w.reference, message: 'adapter nie zapisuje numerów nadania' }
+  // obieg ZK (workflow Miłosza, krok 3): numer przesyłki idzie do sklepu dopiero po dokumencie i PDF w Kompletorze.
+  // Odłożenie nie zużywa prób; po „Wysłane” (albo wyłączeniu automatu dokumentów) wiersz wychodzi sam.
+  if (await nadanieCzekaNaDokument(db, w.orderId)) return { kind: 'PRZEJSCIOWY', reference: w.reference, message: NADANIE_CZEKA_NA_DOKUMENT, retryAfterMs: NADANIE_PO_DOKUMENCIE_MS, odlozone: true }
   if (!dosylka) return executeWrite(a, w.reference, () => a.setTracking(o.externalId, { number: w.key, carrier: w.carrier ?? 'BRAK', url: w.trackingUrl }, w.reference))
   // dosyłka: sklep zna tylko zamówienie główne, więc numer idzie pod jego numerem; kanał z jednym numerem na zamówienie
   // (nadpisuje) nie dostaje go wcale, bo zgubiłby numer głównej paczki

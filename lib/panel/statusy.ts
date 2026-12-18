@@ -2,6 +2,7 @@
 // i `StanPlatnosci` (app/ui/statusy.tsx) czytają tylko stąd, więc status zamówienia wygląda tak samo na liście,
 // w pakowaniu i na karcie. Ton to nazwa semantyczna (tokeny `--kolor-<ton>` w app/ui/tokeny.css), nie kolor.
 import type { Carrier, ChannelMode, OrderStatus, PaymentState, Prisma } from '@prisma/client'
+import { STATUSY_BLEDU_ZK } from '../rdzen/statusy-zk'
 
 export type Ton = 'neutralny' | 'info' | 'sukces' | 'ostrzezenie' | 'blad' | 'uwaga' | 'akcent'
 
@@ -171,6 +172,7 @@ export interface ZamowienieDoStatusu {
  * Status firmy zamówienia: przypisany wprost (gdy jego status bazowy = status rdzenia), inaczej pierwszy aktywny
  * status z tym statusem bazowym i tym przewoźnikiem, inaczej pierwszy aktywny bez przewoźników. null = żaden
  * nie pasuje (pokazujemy nazwę rdzenia). Brak przewoźnika liczy się jak „bez przewoźnika” (BRAK).
+ * Statusy błędów obiegu ZK (`STATUSY_BLEDU_ZK`) zamówienie dostaje tylko wprost, nigdy jako status domyślny etapu.
  */
 export function wybierzStatusFirmy<T extends StatusFirmyT>(defs: readonly T[], o: ZamowienieDoStatusu): T | null {
   if (o.companyStatus) {
@@ -180,7 +182,7 @@ export function wybierzStatusFirmy<T extends StatusFirmyT>(defs: readonly T[], o
   const c: Carrier = o.carrier ?? 'BRAK'
   let ogolny: T | null = null
   for (const d of sortujStatusy(defs)) {
-    if (!d.active || d.baseStatus !== o.status) continue
+    if (!d.active || d.baseStatus !== o.status || STATUSY_BLEDU_ZK.includes(d.key)) continue
     if (d.carriers.includes(c)) return d
     if (!d.carriers.length && !ogolny) ogolny = d
   }
