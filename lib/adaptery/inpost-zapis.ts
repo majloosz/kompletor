@@ -3,7 +3,7 @@
 // przewoźnika firmy wskazuje ten klucz, (2) konfiguracja ma `zapisWlaczony: true`, (3) host woła `createShipment`
 // (tylko host przesyłek lib/wysylka/nadanie.ts: pilnuje test lib/adaptery/inpost.test.ts). Bez wyłącznika klient zapisu w ogóle nie powstaje, więc
 // żadne żądanie nie wychodzi. Dane odbiorcy są tylko w argumencie `createShipment`, w pamięci; wynik ich nie ma.
-import { darmoweUbezpieczenie } from '../wysylka/ubezpieczenie'
+import { darmoweUbezpieczenie, ubezpieczenieDoWartosci } from '../wysylka/ubezpieczenie'
 import { InpostZapis } from '../zrodla/inpost-zapis'
 import { INPOST_ID_RE, type InpostReadOnly } from '../zrodla/inpost'
 import { czyAllegroShipx, czyPunktShipx, ustawieniaInpost, wyliczPrzesylkeInpost, type UstawieniaInpost } from '../wysylka/inpost'
@@ -58,7 +58,7 @@ export const INPOST_SHIPX_ZAPIS_MANIFEST: AdapterManifest = {
   config: [
     ...INPOST_CONFIG,
     { key: 'nadawca', type: 'json', required: false, description: 'obiekt JSON z Organization.settings.nadawca (wstawia host przy tworzeniu adaptera)' },
-    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity bezpłatnej deklaracji wartości dla kartonów według umowy, np. inpost_locker_standard:PLN:100. Puste pole pomija opcjonalną ochronę.' },
+    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity ubezpieczenia w cenie przesyłki według umowy, np. inpost_locker_standard:PLN:100. Karton (profil paczki) usług standardowych dostaje ubezpieczenie do wartości towaru niezależnie od limitu; usługi InPost dla Allegro tylko w tym limicie.' },
     { key: 'zapisWlaczony', type: 'boolean', required: false, description: 'wyłącznik: true = adapter może utworzyć przesyłkę (płatną) i pobrać etykietę; brak = nie może' },
     { key: 'labelType', type: 'string', required: false, description: 'rodzaj etykiety ShipX (np. normal albo A6)', pattern: /^[A-Za-z0-9]{1,10}$/ },
   ],
@@ -250,7 +250,11 @@ class InpostShipxZapisAdapter implements ChannelAdapter, ShipmentPreparer, Shipm
     if ('brak' in r) return { kind: 'TRWALY', reference, message: r.brak.includes('kraj') ? powodKraju('inpost', req.recipient.kraj, { punkt: false, pobranie: false }) ?? `odbiorca za granicą: ${WYJSCIE_ZAGRANICA}` : `brak danych odbiorcy: ${r.brak.join(', ')}` }
     let payload: Record<string, unknown>
     try {
-      const ubezpieczenie = req.parcel.profilPaczkiId && req.waluta === 'PLN' ? darmoweUbezpieczenie(req, this.limityUbezpieczenia, req.parcel.courierCode) : null
+      // decyzja 2026-12-18: profil paczki = ubezpieczenie do wartości towaru (PLN); usługi InPost dla Allegro zostają przy
+      // bezpłatnym limicie z umowy (warunki ochrony Allegro), pobranie i tak dokłada ubezpieczenie ≥ kwoty pobrania
+      const ubezpieczenie = req.parcel.profilPaczkiId && req.waluta === 'PLN'
+        ? (czyAllegroShipx(req.parcel.courierCode) ? darmoweUbezpieczenie(req, this.limityUbezpieczenia, req.parcel.courierCode) : ubezpieczenieDoWartosci(req, this.limityUbezpieczenia, req.parcel.courierCode))
+        : null
       const nadawca = parseNadawca({ nadawca: wartoscPolaJson(this.config['nadawca']) as never })
       payload = buildShipmentPayload(req.parcel, r, {
         sendingMethod: this.sendingMethod,

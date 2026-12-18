@@ -28,10 +28,31 @@ Kompletor przekazuje numer wewnętrzny i numer źródłowy w komentarzu [ShipX](
 W pilotażu Woo nie oferuje DPD. W **Przyciskach paczek** ustaw „Pokaż dla modułu” na „Wszystkie obsługiwane moduły” lub „Base Courier (BL Paczka)” dla kartonów Woo. Przyciski tylko dla ShipX nie pojawią się przy Base Courier.
 
 3. Na ekranie **Konta przewoźników** sprawdź połączenie, rachunek do pobrań BL Paczki i limit pobrania ShipX. Włącz „Nadawanie z Kompletora” dla odpowiednich reguł. Nowe reguły presetu mają je wyłączone. Konto sprzedaży musi pracować w trybie PRACA.
-4. Wpisuj tylko potwierdzone limity bezpłatnej ochrony. Dla Allegro użyj tabeli **Reguły usług Allegro** i podaj dokładne ID lub pełną nazwę metody z zamówienia. Dla ShipX i BL Paczki użyj pola `bezplatneUbezpieczenie` w formacie `usługa:waluta:limit`, z wpisami oddzielonymi przecinkiem. Dla ShipX użyj kodu faktycznej usługi (w pilotażu Allegro np. `inpost_locker_allegro` lub `inpost_courier_allegro`), a dla BL Paczki użyj kodu z tabeli. Dla Packety i WEDO brak potwierdzonego limitu lub przekroczenie go blokuje nadanie. W innych usługach Allegro Kompletor pomija wtedy opcjonalne ubezpieczenie. [Opłaty DHL za granicę](https://help.allegro.com/pl/sell/a/allegro-kurier-dhl-z-wysylka-z-polski-za-granice-informacje-dla-sprzedajacych-E7kb0G1lnf7)
+4. Wpisuj tylko potwierdzone limity bezpłatnej ochrony. Dla Allegro użyj tabeli **Reguły usług Allegro** i podaj dokładne ID lub pełną nazwę metody z zamówienia. Dla ShipX i BL Paczki użyj pola `bezplatneUbezpieczenie` w formacie `usługa:waluta:limit`, z wpisami oddzielonymi przecinkiem. Dla ShipX użyj kodu faktycznej usługi (w pilotażu Allegro np. `inpost_locker_allegro` lub `inpost_courier_allegro`), a dla BL Paczki użyj kodu z tabeli. Dla Packety i WEDO brak potwierdzonego limitu lub przekroczenie go blokuje nadanie. W innych usługach Allegro Kompletor pomija wtedy opcjonalne ubezpieczenie. Zasady ubezpieczenia BL Paczki i ShipX opisuje sekcja „Ubezpieczenie do wartości towaru” niżej. [Opłaty DHL za granicę](https://help.allegro.com/pl/sell/a/allegro-kurier-dhl-z-wysylka-z-polski-za-granice-informacje-dla-sprzedajacych-E7kb0G1lnf7)
 5. Na karcie zamówienia lub po spakowaniu kliknij przycisk kartonu. Sprawdź numer nadania i etykietę. Dla paczkomatu karton 25×25×8 cm mieści się w gabarycie A. Jeśli przewoźnik wymaga płatnej ochrony przy pobraniu, sprawdź koszt przed potwierdzeniem.
 
 [Allegro](https://developer.allegro.pl/tutorials/jak-zarzadzac-przesylkami-przez-wysylam-z-allegro-LRVjK7K21sY) proponuje wartość towarów bez dostawy. Przy pobraniu Kompletor bierze całą należność z dostawą. Waluta musi zgadzać się z usługą. ShipX i BL Paczka obsługują tu pobranie tylko w PLN.
+
+### Ubezpieczenie do wartości towaru (od 2026-12-18)
+
+Decyzja Miłosza: paczka jest ubezpieczana do wartości towaru. Kwotę Kompletor bierze z wartości zamówienia, którą podgląd przesyłki przekazuje do nadania (karton z przycisku paczki, zamówienie bez podziału na paczki i bez braków). Przy pobraniu ubezpieczenie wynosi co najmniej kwotę pobrania.
+
+| Moduł | Co idzie do przewoźnika |
+|---|---|
+| BL Paczka (Base Courier), usługi InPost i paczkomaty | `cover` = wartość towaru, a przy pobraniu co najmniej kwota pobrania. Zasada działa z przyciskiem kartonu i bez niego, z pobraniem i bez pobrania. Kwota może przekroczyć limit z `bezplatneUbezpieczenie`. Ubezpieczenie powyżej limitu może podnieść cenę przesyłki. |
+| BL Paczka, DPD (`dpd`) | `cover` = wartość towaru, najwyżej 1000 zł. Tyle ubezpieczenia DPD daje w cenie przesyłki. Powyżej tej kwoty Kompletor nie dodaje płatnego ubezpieczenia. Przykłady: przy wartości 800 zł `cover` wynosi 800, przy 1500 zł wynosi 1000. |
+| ShipX, usługi standardowe (`inpost_locker_standard`, `inpost_courier_standard` …) | Przy kartonie `insurance` = wartość towaru. Przy pobraniu `insurance` = kwota pobrania albo wyższa wartość towaru. Tak jak wcześniej, pobranie zawsze dostaje ubezpieczenie. |
+| ShipX, usługi InPost dla Allegro (`inpost_*_allegro`) | Bez zmian: ubezpieczenie tylko w limicie z `bezplatneUbezpieczenie`. |
+| Wysyłam z Allegro | Bez zmian: obowiązuje potwierdzony limit z **Reguł usług Allegro** lub `bezplatneUbezpieczenie` i limit z propozycji Allegro. Brak limitu albo przekroczenie limitu przy metodzie, która wymaga ochrony, blokuje nadanie. |
+| DPD bezpośrednio (DPDServices), GLS, Orlen Paczka, Poczta Polska | Kompletor nie wysyła ubezpieczenia. DPD daje w cenie ubezpieczenie do 1000 zł. W Orlen Paczce usługę ubezpieczenia wycofano 4.12.2024. GLS i Poczta Polska nie mają w Kompletorze potwierdzonego pola ubezpieczenia. |
+
+Kompletor nie dodaje ubezpieczenia, gdy:
+- nie zna wartości towaru, a zamówienie nie ma pobrania. Kompletor nie zgaduje wartości. Dotyczy to na przykład zamówienia podzielonego na paczki, z brakami albo nadawanego bez przycisku kartonu i bez pobrania;
+- zamówienie jest w innej walucie niż PLN. Kompletor nie wysyła kwot w EUR ani CZK jako kwot w złotych.
+
+Ustawienia na koncie przewoźnika (**Ustawienia → Wysyłka i druk → Przewoźnicy → Konta przewoźników**):
+- `bezplatneUbezpieczenie` ma format `usługa:PLN:limit`, wpisy oddziel przecinkami, np. `inpost:PLN:100,paczkomaty:PLN:100,dpd:PLN:1000`. Dla DPD wpis `dpd:PLN:…` zmienia górną granicę ubezpieczenia. Bez wpisu granica wynosi 1000 zł. Wyższy limit wpisz tylko wtedy, gdy umowa obejmuje wyższe ubezpieczenie. Dla innych usług BL Paczki limit pokazuje, ile ubezpieczenia jest w cenie przesyłki, ale nie ogranicza ubezpieczenia.
+- `ubezpieczenie` (BL Paczka) działa tylko bez przycisku kartonu. Pozostaw puste, aby ubezpieczać do wartości towaru. Wpisz `pobranie`, aby ubezpieczać na kwotę pobrania, albo liczbę, aby ubezpieczać na stałą kwotę w zł. Wypełnione pole ma pierwszeństwo przed wartością towaru.
 
 ### Podpowiedź „Z historii”
 

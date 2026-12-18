@@ -100,6 +100,19 @@ describe('BL Paczka: jeden przycisk kartonu', () => {
     expect(bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({ CourierSearch: { courier_code: 'inpost', uptake: 42.55, cover: 42.55 } })
   })
 
+  // decyzja Miłosza 2026-12-18 (luka R1): karton bez pobrania dostaje cover = wartość towaru, także ponad darmowy limit
+  it('opłacony karton przez BL dostaje ubezpieczenie do wartości towaru bez pobrania', async () => {
+    const id = await zamowienie('Kurier', null)
+    await db.order.update({ where: { id }, data: { paymentState: 'PAID', currency: 'PLN', totalGross: 1234.5 } })
+    const org = await db.organization.findFirstOrThrow()
+    const basecourier = { bezplatneUbezpieczenie: 'inpost:PLN:100' }
+    await db.organization.update({ where: { id: org.id }, data: { settings: { ...org.settings as object, przewoznicy: { ustawienia: { basecourier } } } } })
+    expect(await kliknij(id)).toMatchObject({ wynik: 'UTWORZONA' })
+    const cs = (bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body as { CourierSearch: Record<string, unknown> }).CourierSearch
+    expect(cs).toMatchObject({ courier_code: 'inpost', cover: 1234.5 })
+    expect(cs).not.toHaveProperty('uptake')
+  })
+
   it('nie pokazuje profilu ukrytego lub przypisanego do ShipX i nie przyjmuje go przez akcję', async () => {
     const id = await zamowienie()
     await zapiszProfilePaczek(db, [{ ...profil, ukryty: true }, { ...profil, id: 'shipx', operator: 'shipx' }], 'u')

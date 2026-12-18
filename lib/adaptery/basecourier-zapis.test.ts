@@ -6,7 +6,8 @@ import { assertBaseCourierZapis, BASE_COURIER_LISTA_STRONY, BASE_COURIER_LISTA_T
 // import statyczny: ładowanie drzewa modułów hosta przesyłek idzie przy zbieraniu pliku, nie w limicie 5 s testu
 // (w ciele testu `await import` tego modułu trwał 1,9 s osobno i ponad 5 s w pełnym przebiegu pod obciążeniem)
 import { TWORZENIE_ZAWIESZONE_MS } from '../wysylka/nadanie'
-import { parseUbezpieczenie, problemUbezpieczeniaPobrania, zawartoscMaReferencje, zawartoscPrzesylki } from '../wysylka/zlecenie'
+import { parseUbezpieczenie, problemUbezpieczeniaPobrania, ubezpieczenieBaseCourier, zawartoscMaReferencje, zawartoscPrzesylki } from '../wysylka/zlecenie'
+import { LIMIT_UBEZPIECZENIA_DPD_PLN, ubezpieczenieDoWartosci } from '../wysylka/ubezpieczenie'
 import { ReadOnlyViolation } from '../zrodla/http'
 import { BASE_COURIER_URL_RE } from '../zrodla/basecourier'
 import { wyliczPrzesylke, ustawieniaPrzesylki } from '../wysylka/przesylka'
@@ -141,14 +142,75 @@ describe('utworzenie przesyłki', () => {
     expect(utworzenie(a)['CourierSearch']).not.toHaveProperty('cover')
   })
 
-  it('pobranie: kwota z zamówienia jako uptake, bez ubezpieczenia domyślnie; rachunek zwrotu z ustawień; bez rachunku = odmowa bez żądania', async () => {
+  // decyzja Miłosza 2026-12-18: ubezpieczenie do wartości towaru, DPD do 1000 zł (luka R1: profil pomijał regułę)
+  describe('ubezpieczenie do wartości towaru (profil paczki)', () => {
+    const dpd = (wartosc?: number, cod = false) => {
+      const wejscie: Partial<ShipmentInput> = { carrier: 'DPD', gabaryt: 'DPD', pickupPoint: null }
+      if (cod) Object.assign(wejscie, { paymentState: 'COD', totalGross: wartosc ?? 0 })
+      return { carrier: 'DPD' as const, parcel: { ...paczka(wejscie, WYMIARY), profilPaczkiId: 'maly' }, recipient: ODBIORCA, ...(wartosc !== undefined ? { wartoscZamowienia: wartosc } : {}), waluta: 'PLN' }
+    }
+
+    it('profil z pobraniem: cover = kwota pobrania, także ponad darmowy limit i bez wpisu limitu', async () => {
+      const a = bcAtrapa()
+      const parcel = { ...paczka({ carrier: 'INPOST_KURIER', gabaryt: 'INPOST_KURIER', pickupPoint: null, paymentState: 'COD', totalGross: 250 }, WYMIARY), profilPaczkiId: 'maly' }
+      await wlaczony(a, { bezplatneUbezpieczenie: 'inpost:PLN:100' }).createShipment({ carrier: 'INPOST_KURIER', parcel, recipient: ODBIORCA, wartoscZamowienia: 250, waluta: 'PLN' }, 'k1')
+      expect(utworzenie(a)['CourierSearch']).toMatchObject({ uptake: 250, cover: 250 })
+      const b = bcAtrapa()
+      await wlaczony(b).createShipment({ carrier: 'INPOST_KURIER', parcel, recipient: ODBIORCA, wartoscZamowienia: 250, waluta: 'PLN' }, 'k2')
+      expect(utworzenie(b)['CourierSearch']).toMatchObject({ uptake: 250, cover: 250 })
+    })
+
+    it('profil bez pobrania: cover = wartość towaru', async () => {
+      const a = bcAtrapa()
+      await wlaczony(a).createShipment({ carrier: 'PACZKOMATY', parcel: { ...paczka(), profilPaczkiId: 'maly' }, recipient: ODBIORCA, wartoscZamowienia: 349.99, waluta: 'PLN' }, 'k3')
+      expect(utworzenie(a)['CourierSearch']).toMatchObject({ cover: 349.99 })
+      expect(utworzenie(a)['CourierSearch']).not.toHaveProperty('uptake')
+    })
+
+    it('DPD: wartość 1500 → cover 1000 (limit w cenie), 800 → 800; z pobraniem 1500 też 1000', async () => {
+      const a = bcAtrapa()
+      await wlaczony(a).createShipment(dpd(1500), 'd1')
+      expect(a.calls[0]!.body['CourierSearch']).toMatchObject({ courier_code: 'dpd', cover: 1000 })
+      await wlaczony(a).createShipment(dpd(800), 'd2')
+      expect(a.calls[1]!.body['CourierSearch']).toMatchObject({ courier_code: 'dpd', cover: 800 })
+      await wlaczony(a).createShipment(dpd(1500, true), 'd3')
+      expect(a.calls[2]!.body['CourierSearch']).toMatchObject({ uptake: 1500, cover: 1000 })
+    })
+
+    it('DPD: wpis dpd:PLN:… w bezplatneUbezpieczenie zmienia górną granicę; płatna reguła „ubezpieczenie” nie działa przy profilu', async () => {
+      const a = bcAtrapa()
+      await wlaczony(a, { bezplatneUbezpieczenie: 'dpd:PLN:500', ubezpieczenie: '5000' }).createShipment(dpd(1500), 'd4')
+      expect(utworzenie(a)['CourierSearch']).toMatchObject({ cover: 500 })
+    })
+
+    it('brak wartości towaru i pobrania: bez cover (bez zgadywania)', async () => {
+      const a = bcAtrapa()
+      await wlaczony(a).createShipment(dpd(), 'd5')
+      expect(utworzenie(a)['CourierSearch']).not.toHaveProperty('cover')
+      const b = bcAtrapa()
+      await wlaczony(b).createShipment({ carrier: 'PACZKOMATY', parcel: { ...paczka(), profilPaczkiId: 'maly' }, recipient: ODBIORCA, waluta: 'PLN' }, 'd6')
+      expect(utworzenie(b)['CourierSearch']).not.toHaveProperty('cover')
+    })
+
+    it('ubezpieczenieDoWartosci: tylko PLN, co najmniej pobranie, DPD do 1000 zł', () => {
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: 1500, waluta: 'PLN' }, undefined, 'dpd')).toBe(LIMIT_UBEZPIECZENIA_DPD_PLN)
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: 800, waluta: 'PLN' }, undefined, 'dpd')).toBe(800)
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: 100, waluta: 'PLN', pobranie: 120 }, undefined, 'inpost')).toBe(120)
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: 3000, waluta: 'PLN' }, 'paczkomaty:PLN:100', 'paczkomaty')).toBe(3000)
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: 100, waluta: 'EUR' }, undefined, 'inpost')).toBeNull()
+      expect(ubezpieczenieDoWartosci({ waluta: 'PLN' }, undefined, 'inpost')).toBeNull()
+      expect(ubezpieczenieDoWartosci({ wartoscZamowienia: Number.NaN, waluta: 'PLN' }, undefined, 'inpost')).toBeNull()
+    })
+  })
+
+  it('pobranie bez profilu: kwota z zamówienia jako uptake i cover = pobranie (decyzja 2026-12-18); rachunek zwrotu z ustawień; bez rachunku = odmowa bez żądania', async () => {
     const a = bcAtrapa()
     const cod = paczka({ paymentState: 'COD', totalGross: 123.45 })
     expect(cod.codAmount).toBe(123.45)
     expect(await wlaczony(a).createShipment({ carrier: 'PACZKOMATY', parcel: cod, recipient: ODBIORCA }, 'ref-c')).toMatchObject({ kind: 'OK' })
     expect(a.calls[0]!.body['CourierSearch']).toMatchObject({ uptake: 123.45, foreign: '0' })
-    // `cover` (ubezpieczenie, może podnieść cenę) tylko, gdy firma je włączy
-    expect(a.calls[0]!.body['CourierSearch']).not.toHaveProperty('cover')
+    // dawniej bez `cover`, dopóki firma go nie włączyła; teraz puste „ubezpieczenie” = do wartości towaru, przy pobraniu ≥ pobrania
+    expect(a.calls[0]!.body['CourierSearch']).toMatchObject({ cover: 123.45 })
     expect((a.calls[0]!.body['Cart'] as { Order: Record<string, unknown> }[])[0]!.Order).toMatchObject({ account: '11111111111111111111111111' })
     const b = bcAtrapa()
     expect(await wlaczony(b, { kontoPobran: undefined }).createShipment({ carrier: 'PACZKOMATY', parcel: cod, recipient: ODBIORCA }, 'r')).toMatchObject({ kind: 'TRWALY', message: expect.stringMatching(/rachunku do zwrotu pobrań/) })
@@ -771,5 +833,14 @@ describe('odmowa: ubezpieczenie o wartości pobrania', () => {
     expect(problemUbezpieczeniaPobrania('basecourier.zapis.v1', null, undefined)).toBeNull()
     expect(problemUbezpieczeniaPobrania('basecourier.zapis.v1', 0, undefined)).toBeNull()
     expect(problemUbezpieczeniaPobrania('dpd.v1', 89.9, undefined)).toBeNull()
+    // podgląd podaje wynik `ubezpieczenieBaseCourier`: przy pobraniu w PLN cover wychodzi sam, więc bez INFO
+    const pobranieBez = ubezpieczenieBaseCourier({ profil: false, waluta: 'PLN', pobranie: 89.9, usluga: 'paczkomaty' }, {})
+    expect(pobranieBez).toBe(89.9)
+    expect(problemUbezpieczeniaPobrania('basecourier.zapis.v1', 89.9, pobranieBez)).toBeNull()
+    expect(ubezpieczenieBaseCourier({ profil: false, waluta: 'PLN', pobranie: 89.9, usluga: 'paczkomaty' }, { ubezpieczenie: '50' })).toBe(50)
+    expect(ubezpieczenieBaseCourier({ profil: true, wartoscZamowienia: 60, waluta: 'PLN', pobranie: null, usluga: 'paczkomaty' }, { ubezpieczenie: '50' })).toBe(60)
+    const eur = ubezpieczenieBaseCourier({ profil: true, wartoscZamowienia: 60, waluta: 'EUR', pobranie: 60, usluga: 'paczkomaty' }, {})
+    expect(eur).toBeNull()
+    expect(problemUbezpieczeniaPobrania('basecourier.zapis.v1', 60, eur)).not.toBeNull()
   })
 })

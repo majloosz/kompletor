@@ -110,7 +110,7 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
     custom_attributes: { sending_method: ustawienia.sendingMethod, ...(paczkomat ? { target_point: parcel.pickupPoint } : {}) },
     ...(parcel.codAmount !== null ? { cod: pln(parcel.codAmount) } : {}),
     ...(parcel.codAmount !== null && !allegro
-      ? { insurance: pln(parcel.codAmount) }
+      ? { insurance: pln(Math.max(parcel.codAmount, ustawienia.ubezpieczenie ?? 0)) }
       : ustawienia.ubezpieczenie ? { insurance: pln(ustawienia.ubezpieczenie) } : {}),
   }
 }
