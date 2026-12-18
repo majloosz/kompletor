@@ -129,6 +129,17 @@ describe('warunki przejść (źródło stanu Kompletor)', () => {
     expect(powodOdmowy(o, 'DO_WYSLANIA', f({ aktywne: 1, wydanieWlasne: true, dokumentWymagany: true, fakturaWystawiona: true }))).toBeNull()
     expect(powodOdmowy(o, 'ODEBRANE', f({ uslugi: 1, wydanieWlasne: true, dokumentWymagany: false }))).toBeNull()
   })
+
+  it('obieg ZK: „Wysłane” dopiero po dokumencie i przekazaniu PDF (każda droga: automat, kurier, ręcznie)', () => {
+    // blokadaWysylkiZk = brak dokumentu UZGODNIONY z zapisanym PDF i (Allegro) potwierdzeniem przekazania
+    const czeka = f({ towarZk: true, wydanieWlasne: true, dokumentWymagany: false, blokadaWysylkiZk: true })
+    expect(powodOdmowy(o, 'DO_WYSLANIA', czeka)).toMatch(/Obieg ZK czeka na dokument sprzedaży i przekazanie PDF/)
+    expect(powodOdmowy({ ...o, status: 'DO_WYSLANIA' }, 'WYSLANE', czeka)).toMatch(/Obieg ZK czeka/)
+    // dokument i PDF gotowe: bramka nie zatrzymuje
+    expect(powodOdmowy(o, 'DO_WYSLANIA', { ...czeka, blokadaWysylkiZk: undefined })).toBeNull()
+    // firma bez obiegu ZK (np. bez programu do faktur): bez zmian, bramki nie ma
+    expect(powodOdmowy(o, 'DO_WYSLANIA', f({ aktywne: 1, wydanieWlasne: true, dokumentWymagany: false }))).toBeNull()
+  })
 })
 
 describe('architektura', () => {

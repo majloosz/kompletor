@@ -32,6 +32,16 @@ describe('sprawy obiegu wysyłki', () => {
     expect(sprawaDokumentu({ ...pdf, allegroDocumentId: 'test', completedAt: now }, 'ALLEGRO', now)).toBeNull()
   })
 
+  it('błąd dokumentu albo przeniesienia PDF zostaje sprawą (Błąd) od razu, bez czekania na próg przebiegu', () => {
+    const swiezy = { ...d, createdAt: now, releaseStartedAt: now, saleStartedAt: now }
+    const powod = 'Sprawdź dokument, WZ, dostęp do PDF i połączenie z operatorem.'
+    expect(sprawaDokumentu({ ...swiezy, deliveryError: powod }, 'WOO', now)?.rodzaj).toBe('sprzedaz')
+    expect(sprawaDokumentu({ ...swiezy, state: 'UZGODNIONY', deliveryError: powod }, 'WOO', now)?.rodzaj).toBe('pdf')
+    expect(sprawaDokumentu({ ...swiezy, state: 'UZGODNIONY', pdfSavedAt: now, deliveryError: 'Allegro odrzuciło dokument (HTTP 422).' }, 'ALLEGRO', now)?.rodzaj).toBe('allegro')
+    // Woo: PDF zapisany i dokument zamknięty = brak sprawy (zamówienie w „Wysłane”)
+    expect(sprawaDokumentu({ ...swiezy, state: 'UZGODNIONY', pdfSavedAt: now, completedAt: now }, 'WOO', now)).toBeNull()
+  })
+
   it('odróżnia zwykłe oczekiwanie na KSeF od błędu wysyłki i oczekiwania na sprawdzenie pliku', () => {
     expect(stanKsefFakturowni('processing', null)).toBe('CZEKA_KSEF')
     expect(stanKsefFakturowni('offline', null)).toBe('CZEKA_KSEF')

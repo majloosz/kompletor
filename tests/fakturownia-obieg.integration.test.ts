@@ -2,6 +2,8 @@ import { ALLEGRO_SECRETS as S } from '@/lib/adaptery/allegro'
 import { writeAccountSecrets } from '@/lib/adaptery/rotacja-sekretow'
 import { setSecret } from '@/lib/sekrety'
 import { moveOrder } from '@/lib/rdzen/przejscia'
+import { sprawaDokumentu } from '@/lib/panel/sprawy-obiegu'
+import { wyslijPoOdbiorze } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { API, AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FakeAllegroZapis, UA } from './allegro-zapis-atrapa'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
@@ -265,6 +267,60 @@ describe('Allegro, od etykiety do potwierdzenia dokumentu', () => {
     expect(await status()).toBe('WYSLANE')
     expect(api.wysylki).toBe(1)
     expect(api.faktury).toHaveLength(1)
+  })
+})
+
+// Decyzja 18.12.2026: „Wysłane” dopiero po poprawnym dokumencie i przeniesieniu PDF; inaczej Błąd (sprawa obiegu
+// w „Wymaga działania”), nie „Wysłane”. Każda droga do „Wysłane” (przebieg, przyjazd kuriera, ręcznie) przechodzi
+// przez bramkę rdzenia `blokadaWysylkiZk`.
+describe('„Wysłane” dopiero po dokumencie i PDF', () => {
+  const sprawa = async (orderId: string, kanal: 'WOO' | 'ALLEGRO') =>
+    sprawaDokumentu(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } }), kanal, now)
+
+  it('sukces dokumentu i PDF: „Wysłane”, bez sprawy', async () => {
+    const { wykonaj, orderId, status } = await przygotuj()
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ pdfSavedAt: expect.any(Date), completedAt: expect.any(Date), deliveryError: null })
+    expect(await sprawa(orderId, 'WOO')).toBeNull()
+  })
+
+  it('błąd dokumentu: Błąd (sprawa sprzedaży), nie „Wysłane”, także ręcznie', async () => {
+    const { api, wykonaj, orderId, status } = await przygotuj()
+    api.bladFaktury = { status: 422, poZapisie: false }
+    expect((await wykonaj()).bledy).toEqual([expect.stringContaining(`dokument ${orderId}`)])
+    expect(await status()).toBe('SPAKOWANE')
+    expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ completedAt: null, pdfSavedAt: null, deliveryError: expect.any(String) })
+    expect(await sprawa(orderId, 'WOO')).toMatchObject({ rodzaj: 'sprzedaz' })
+    await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
+    expect(await wyslijPoOdbiorze(db, orderId, { actorId: 'test', env: { EKRANY_PRACA: '1' }, now })).toMatchObject({ ok: false, powod: expect.stringContaining('Obieg ZK') })
+    expect(await status()).toBe('SPAKOWANE')
+  })
+
+  it('błąd przeniesienia PDF: Błąd (sprawa PDF), nie „Wysłane”; po naprawie „Wysłane” bez drugiej sprzedaży', async () => {
+    const { api, wykonaj, orderId, status } = await przygotuj()
+    api.brakPdf = true
+    expect((await wykonaj()).bledy).toEqual([expect.stringContaining(`dokument ${orderId}`)])
+    expect(await status()).toBe('SPAKOWANE')
+    expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ state: 'UZGODNIONY', pdfSavedAt: null, completedAt: null, deliveryError: expect.any(String) })
+    expect(await sprawa(orderId, 'WOO')).toMatchObject({ rodzaj: 'pdf' })
+    await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
+    api.brakPdf = false
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    expect(await sprawa(orderId, 'WOO')).toBeNull()
+    expect(api.faktury).toHaveLength(1)
+  })
+
+  it('Allegro odrzuca PDF: Błąd (sprawa Allegro), nie „Wysłane”', async () => {
+    const { api, wykonaj, orderId, status } = await przygotuj(true, true)
+    api.ksef = true
+    api.odmowaPdf = true
+    expect((await wykonaj()).bledy).toEqual([expect.stringContaining('Allegro odrzuciło dokument')])
+    expect(await status()).toBe('SPAKOWANE')
+    expect(await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })).toMatchObject({ pdfSavedAt: expect.any(Date), allegroDocumentId: null, completedAt: null })
+    expect(await sprawa(orderId, 'ALLEGRO')).toMatchObject({ rodzaj: 'allegro', powod: 'Allegro odrzuciło dokument sprzedaży.' })
+    await expect(moveOrder(db, orderId, 'DO_WYSLANIA')).rejects.toThrow('Obieg ZK')
   })
 })
 
