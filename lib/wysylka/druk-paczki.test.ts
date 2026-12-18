@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
-import { aktualneZlecenieEtykiety, decyzjaDruku, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, oczekujeNaDruk, statusEtykiety } from './druk-paczki'
+import { aktualneZlecenieEtykiety, decyzjaDruku, drukarkiZapasowe, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, mozliwePonowienieDruku, oczekujeNaDruk, statusEtykiety } from './druk-paczki'
 import { stanDrukuEtykiety } from './stan-druku-etykiety'
 
 // Czysta logika paska „Wydruk etykiety” na stanowisku pakowania (app/(stanowisko)/stanowisko/druk-paczki.tsx).
@@ -105,5 +105,59 @@ describe('decyzjaDruku: decyzja operatora dla przesyłki', () => {
 
   it('bez zlecenia obowiązuje ostatnia decyzja', () => {
     expect(decyzjaDruku(sid, [ev(ETYKIETA_ODLOZONA, minut(-30))], null)).toBe(ETYKIETA_ODLOZONA)
+  })
+})
+
+describe('mozliwePonowienieDruku: ponowny druk tej samej etykiety', () => {
+  type P = Parameters<typeof mozliwePonowienieDruku>[0]
+  const paczka = (druk: Partial<P['druk']> = {}, p: Partial<Omit<P, 'druk'>> = {}): P => ({
+    stan: 'UTWORZONA', etykieta: true, ...p, druk: { id: 'wydruk', status: 'BLAD', decyzja: null, ...druk },
+  })
+
+  it('przy znanym zleceniu najpierw trzeba sprawdzić, czy etykieta już wyszła', () => {
+    for (const status of ['BLAD', 'WYGASLO', 'OK'] as const) {
+      expect(mozliwePonowienieDruku(paczka({ status }), false)).toBe(false)
+      expect(mozliwePonowienieDruku(paczka({ status }), true)).toBe(true)
+    }
+  })
+
+  it('bez żadnego zlecenia można od razu wydrukować istniejącą etykietę', () => {
+    expect(mozliwePonowienieDruku(paczka({ id: null, status: null }), false)).toBe(true)
+  })
+
+  it('zlecenie w toku blokuje ponowienie nawet po sprawdzeniu', () => {
+    expect(mozliwePonowienieDruku(paczka({ status: 'OCZEKUJE' }), true)).toBe(false)
+    expect(mozliwePonowienieDruku(paczka({ status: 'PRZYGOTOWANIE' }), true)).toBe(false)
+  })
+
+  it('potwierdzona etykieta na paczce kończy ponawianie; odłożenie do wyjaśnienia nie', () => {
+    expect(mozliwePonowienieDruku(paczka({ decyzja: ETYKIETA_POTWIERDZONA }), true)).toBe(false)
+    expect(mozliwePonowienieDruku(paczka({ decyzja: ETYKIETA_ODLOZONA }), true)).toBe(true)
+  })
+
+  it('bez pobranej etykiety albo dla nieaktywnej przesyłki nie ma czego ponawiać', () => {
+    expect(mozliwePonowienieDruku(paczka({}, { etykieta: false }), true)).toBe(false)
+    expect(mozliwePonowienieDruku(paczka({}, { stan: 'ANULOWANA' }), true)).toBe(false)
+  })
+})
+
+describe('drukarkiZapasowe: wybór drukarki zapasowej', () => {
+  const st = (id: string, agentDziala: boolean, drukarki: { rola: string; nazwa: string; stan: string }[]) => ({ id, name: `St ${id}`, agentDziala, drukarki })
+
+  it('pomija drukarkę bieżącego zlecenia, niedostępne i stanowiska bez działającego agenta', () => {
+    const lista = [
+      st('a', true, [{ rola: 'etykiety', nazwa: 'Zebra', stan: 'DOSTEPNA' }, { rola: 'etykiety2', nazwa: 'Zebra 2', stan: 'DOSTEPNA' }, { rola: 'a4', nazwa: 'Laser', stan: 'OFFLINE' }]),
+      st('b', true, [{ rola: 'etykiety', nazwa: 'Zebra B', stan: 'DOSTEPNA' }]),
+      st('c', false, [{ rola: 'etykiety', nazwa: 'Zebra C', stan: 'DOSTEPNA' }]),
+    ]
+    expect(drukarkiZapasowe(lista, { stationId: 'a', rola: 'etykiety' })).toEqual([
+      { id: 'a:etykiety2', nazwa: 'St a, Zebra 2' },
+      { id: 'b:etykiety', nazwa: 'St b, Zebra B' },
+    ])
+  })
+
+  it('bez celu zlecenia każda dostępna drukarka jest zapasowa; brak listy = brak zapasowych', () => {
+    expect(drukarkiZapasowe([st('a', true, [{ rola: 'etykiety', nazwa: 'Zebra', stan: 'DOSTEPNA' }])], null)).toHaveLength(1)
+    expect(drukarkiZapasowe(null, null)).toEqual([])
   })
 })

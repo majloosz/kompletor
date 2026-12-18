@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStanowiskaDruku } from '@/app/(panel)/_komponenty/druk'
 import { zapamietaneStanowisko } from '@/app/(panel)/_komponenty/nadanie-przesylki'
-import { oczekujeNaDruk, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
+import { drukarkiZapasowe, mozliwePonowienieDruku, oczekujeNaDruk, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
 import { ponowDrukPaczki, stanDrukuPaczki, zapiszDecyzjeDruku } from './akcje-druku'
 import { kluczOperacji } from './polaczenie'
 
@@ -45,10 +45,8 @@ export function DrukPaczki({ orderId, onRozwiazane, onSiec }: { orderId: string;
   const { druk } = paczka
   const wybrane = zapamietaneStanowisko(stanowiska)
   const oczekuje = oczekujeNaDruk(druk.status)
-  const doPonowienia = paczka.stan === 'UTWORZONA' && paczka.etykieta && !oczekuje && (!druk.id || sprawdzono) && druk.decyzja !== ETYKIETA_POTWIERDZONA
-  const zapasowe = (stanowiska ?? []).flatMap((s) => (s.drukarki ?? [])
-    .filter((d) => s.agentDziala && d.stan === 'DOSTEPNA' && (s.id !== druk.cel?.stationId || d.rola !== druk.cel.rola))
-    .map((d) => ({ id: `${s.id}:${d.rola}`, nazwa: `${s.name}, ${d.nazwa}` })))
+  const doPonowienia = mozliwePonowienieDruku(paczka, sprawdzono)
+  const zapasowe = drukarkiZapasowe(stanowiska, druk.cel)
   const decyzja = (d: 'odloz' | 'potwierdz') => wykonaj(async () => {
     if (!await zapiszDecyzjeDruku(orderId, paczka.id, d)) return 'Nie udało się zapisać decyzji dla tej przesyłki.'
     onRozwiazane?.()

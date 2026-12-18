@@ -114,7 +114,10 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 1. [ ] Odłóż paczkę na bok (nie pakuj następnej na tę samą etykietę).
 2. [ ] Nagłówek pakowania: stan drukarki. Strona „Kompletor Druk (ustawienia)”: stan jednym zdaniem + „Ostatnie zdarzenia”. Kolejka Windows drukarki.
 3. [ ] Na ekranie pakowania, pod spakowaną paczką, pasek **„Wydruk etykiety”** pokazuje stan zlecenia tej przesyłki: brak automatycznego zlecenia / oczekuje / przyjęte przez kolejkę Windows / błąd lub nieznany wynik / wygasło, oraz komputer, drukarkę i czy program druku odpowiada. „Przyjęte przez kolejkę Windows” **nie** znaczy, że etykieta wyszła — sprawdź ją na drukarce. Ten sam stan widać w Panel → Druk → „Ostatnie zlecenia”.
-4. [ ] Gdy **na pewno** nic nie wyszło: **„Drukuj ponownie”** (ta sama etykieta, to samo nadanie) albo **„Pobierz PDF”** i druk ręczny.
+   - [ ] **Wstrzymanie po nadaniu.** Gdy paczka ma przesyłkę, stanowisko nie otwiera następnego zamówienia: nie ma „Następne zamówienie”, a skan następnej karty kończy się komunikatem „Sprawdź etykietę przy zamkniętej paczce…”. Wybierz jedno: **„Sprawdź kolejkę druku”** (odświeża stan), **„Etykieta jest na paczce”** (gdy etykieta jest naklejona), **„Odłóż paczkę do wyjaśnienia”** albo ponowny druk (krok 4). Dopiero potwierdzenie albo odłożenie zwalnia następną paczkę.
+   - [ ] Przy błędzie, wygaśnięciu albo przyjęciu przez Windows ponowienie jest nieaktywne, dopóki nie zaznaczysz „Sprawdziłem wydruk i kolejkę Windows”. Najpierw sprawdź, czy etykieta już wyszła.
+   - [ ] Odłożona paczka zostaje w „Wymaga działania” (problem z drukiem) także po zmianie statusu na „Wysłane”, aż ktoś potwierdzi etykietę albo nowe zlecenie skończy się wynikiem OK.
+4. [ ] Gdy **na pewno** nic nie wyszło: **„Ponów wydruk tej etykiety”** / **„Drukuj zapasowo”** na pasku „Wydruk etykiety” (ta sama etykieta, to samo nadanie) albo **„Pobierz PDF”** i druk ręczny.
 5. [ ] Agent nie działa („brak stanu od N min”): „Uruchom ponownie program” na stronie ustawień → wyloguj/zaloguj Windows → `logi\start.log`.
       „Błędna konfiguracja”/„kodem 2” → `Zainstaluj.cmd /nowy`. „Agent druku już działa” bez stanu → usuń `dane\agent.lock`, `Zainstaluj.cmd`.
       401/403 w logu → w panelu „Nowy token”, potem `Zainstaluj.cmd /nowy`.
