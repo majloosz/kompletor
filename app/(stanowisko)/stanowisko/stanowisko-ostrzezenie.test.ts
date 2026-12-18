@@ -363,13 +363,17 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
     for (let i = 0; i < 5; i++) await act(async () => {})
   }
 
-  /** Serwer z potwierdzonym postępem; `serwer.dziala = false` = odpowiedź 503 (Wi-Fi działa, serwer nie). */
+  /**
+   * Serwer z potwierdzonym postępem; `serwer.dziala = false` = odpowiedź `serwer.blad` (domyślnie 503: Wi-Fi działa,
+   * serwer nie; 401: wygasła sesja). `serwer.spakowane = true` = serwer ma zapisane „Spakowane” i tak odpowiada na odczyt.
+   */
   function serwerPostepu(z: ZamowienieEkranu, przejete: { tekst: string | null } = { tekst: null }) {
-    const serwer = { dziala: true, postep: { wersja: null as string | null, ostatnia: null as string | null, ostatniKlucz: null as string | null, zebrane: {} as Record<string, number>, limity: POSTEP_LIMITY } }
+    const serwer = { dziala: true, blad: 503, spakowane: false, postep: { wersja: null as string | null, ostatnia: null as string | null, ostatniKlucz: null as string | null, zebrane: {} as Record<string, number>, limity: POSTEP_LIMITY } }
     fetchPostep.mockImplementation(async (_url: string, init?: RequestInit) => {
-      if (!serwer.dziala) return new Response(null, { status: 503 })
+      if (!serwer.dziala) return new Response(null, { status: serwer.blad })
       if (!init?.body) return new Response(null, { status: 204 })
       if (przejete.tekst) return Response.json({ typ: 'blokada', tekst: przejete.tekst })
+      if (serwer.spakowane) return Response.json({ typ: 'spakowane', z })
       const p = JSON.parse(String(init.body))
       if (p.typ === 'zapisz') serwer.postep = { wersja: p.id, ostatnia: p.id, ostatniKlucz: Object.keys(p.zebrane).at(-1) ?? null, zebrane: p.zebrane, limity: p.limity }
       return Response.json({ typ: 'otwarte', z, braki: {}, postep: serwer.postep })
@@ -472,5 +476,196 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
     if (wszystko) await act(async () => wszystko.click())
     expect(zapisy()).toHaveLength(0)
     expect(zapiszWynik).not.toHaveBeenCalled()
+  })
+
+  // 1.3, punkt 2: „Wstrzymać skanowanie, zamknięcie i nadanie”. Przy braku połączenia (503, brak odpowiedzi) i przy wygasłej
+  // sesji (401) ekran nie pozwala wybrać gabarytu (zapis „Spakowane”), nie pokazuje przycisków nadania (profile, „Nadaj
+  // ręcznie”), „Następne zamówienie” ani pola skanu i nie nadaje automatycznie. Po „Sprawdź połączenie” praca wraca, ale
+  // niepotwierdzone nadanie nie jest powtarzane samo.
+  describe('wstrzymanie nadania przy braku połączenia i wygasłej sesji', () => {
+    const PRZERWY = [
+      { powod: 'brak połączenia', status: 503, komunikat: 'Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.' },
+      { powod: 'wygasła sesja', status: 401, komunikat: 'Sesja wygasła. Zaloguj się ponownie. Pakowanie i nadawanie wstrzymane.' },
+    ]
+    const stanReczny = (): StanNadania => ({
+      powod: null, nieDotyczy: false, modul: 'InPost ShipX', przesylka: null, moznaPoprawic: false,
+      mozeRozstrzygnac: false, poprzednia: null, podzialAdresu: null,
+      gabaryty: [{ kod: 'INPOST_A', nazwa: 'InPost A' }, { kod: 'profil_mala', nazwa: 'Kartonik' }],
+    }) as unknown as StanNadania
+    const stanAutomatu = (): StanNadania => ({ ...stanReczny(), autoStanowiska: ['stan2'] }) as unknown as StanNadania
+
+    async function przygotuj() {
+      tryb = 'PRACA'
+      window.localStorage.setItem('kompletor-druk-stanowisko', 'stan2')
+      const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+      const serwer = serwerPostepu(z)
+      zapiszWynik.mockImplementation(async () => {
+        serwer.spakowane = true
+        return { ok: true }
+      })
+      utworzPrzesylkeAkcja.mockResolvedValue({ blad: null, info: 'Przesyłka utworzona.' })
+      return serwer
+    }
+    async function przerwij(serwer: ReturnType<typeof serwerPostepu>, status: number) {
+      serwer.dziala = false
+      serwer.blad = status
+      await act(async () => window.dispatchEvent(new Event('online')))
+      await flush()
+    }
+    async function przywroc(serwer: ReturnType<typeof serwerPostepu>) {
+      serwer.dziala = true
+      await act(async () => przycisk('Sprawdź połączenie')!.click())
+      await flush()
+    }
+    const gabarytyPakowania = () => [...document.querySelectorAll<HTMLButtonElement>('.st-gabaryt button')]
+    const nicNieNadano = () => {
+      expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
+      expect(nadajPoSpakowaniuAkcja).not.toHaveBeenCalled()
+    }
+
+    it.each(PRZERWY)('$powod przy wyborze gabarytu: gabaryty i „Pomiń automatyczne nadanie” wyłączone, „Spakowane” się nie zapisuje; po powrocie zapis działa raz', async ({ status, komunikat }) => {
+      const serwer = await przygotuj()
+      stanNadania.mockResolvedValue(stanReczny())
+      await renderuj(['Z', 'D'])
+      await act(async () => przycisk('Spakowano')!.click())
+      expect(gabarytyPakowania().length).toBeGreaterThan(1)
+      expect(gabarytyPakowania().every((b) => b.disabled)).toBe(false)
+
+      await przerwij(serwer, status)
+      expect(kontener.textContent).toContain(komunikat)
+      expect(gabarytyPakowania().length).toBeGreaterThan(1)
+      expect(gabarytyPakowania().every((b) => b.disabled)).toBe(true)
+      expect(document.querySelector<HTMLInputElement>('.st-gabaryt input[type=checkbox]')?.disabled).toBe(true)
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      expect(zapiszWynik).not.toHaveBeenCalled()
+      nicNieNadano()
+
+      // po powrocie okno wraca do potwierdzonych liczników (krok „pozycje”), „Spakowano” znów działa
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain(komunikat)
+      expect(przycisk('Spakowano')?.disabled).toBe(false)
+      await act(async () => przycisk('Spakowano')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      expect(zapiszWynik).toHaveBeenCalledOnce()
+    })
+
+    it.each(PRZERWY)('$powod po „Spakowano”: bez przycisków nadania i „Następne zamówienie”; po powrocie nadanie ręczne działa raz', async ({ status, komunikat }) => {
+      const serwer = await przygotuj()
+      stanNadania.mockResolvedValue(stanReczny())
+      await renderuj(['Z', 'D'])
+      await act(async () => przycisk('Spakowano')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      expect(zapiszWynik).toHaveBeenCalledOnce()
+      expect(przycisk('Kartonik')).toBeDefined()
+      expect(przycisk('Następne zamówienie')).toBeDefined()
+
+      await przerwij(serwer, status)
+      expect(kontener.textContent).toContain(komunikat)
+      expect(przycisk('Kartonik')).toBeUndefined()
+      expect(przycisk('InPost A')).toBeUndefined()
+      expect(przycisk('Nadaj ręcznie')).toBeUndefined()
+      expect(przycisk('Następne zamówienie')).toBeUndefined()
+      expect(przycisk('Sprawdź połączenie')?.disabled).toBe(false)
+      nicNieNadano()
+
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain(komunikat)
+      expect(kontener.textContent).toContain('TEST Z: serwer potwierdził spakowanie.')
+      expect(przycisk('Następne zamówienie')).toBeDefined()
+      expect(przycisk('Kartonik')?.disabled).toBe(false)
+      nicNieNadano()
+      await act(async () => przycisk('Kartonik')!.click())
+      expect(utworzPrzesylkeAkcja).toHaveBeenCalledExactlyOnceWith('Z', 'profil_mala', [], 'stan2', [], undefined, undefined)
+      expect(zapiszWynik).toHaveBeenCalledOnce()
+    })
+
+    it('przerwa między zapisem „Spakowane” a automatycznym nadaniem: automat nie nadaje ani teraz, ani po powrocie (tylko ręcznie)', async () => {
+      const serwer = await przygotuj()
+      stanNadania
+        .mockImplementationOnce(async () => {
+          serwer.dziala = false
+          window.dispatchEvent(new Event('offline'))
+          return stanAutomatu()
+        })
+        .mockResolvedValue(stanAutomatu())
+      await renderuj(['Z', 'D'])
+      await act(async () => przycisk('Spakowano')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      await flush()
+      expect(zapiszWynik).toHaveBeenCalledOnce()
+      expect(kontener.textContent).toContain('Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.')
+      expect(przycisk('Kartonik')).toBeUndefined()
+      expect(przycisk('Następne zamówienie')).toBeUndefined()
+      nicNieNadano()
+
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain('Brak połączenia z serwerem.')
+      expect(przycisk('Kartonik')?.disabled).toBe(false)
+      nicNieNadano()
+    })
+
+    it('przerwa w trakcie automatycznego nadania: po powrocie ekran zostaje przy paczce, każe sprawdzić przesyłkę i nie nadaje drugi raz', async () => {
+      const serwer = await przygotuj()
+      stanNadania.mockResolvedValue(stanAutomatu())
+      nadajPoSpakowaniuAkcja.mockImplementation(async () => {
+        serwer.dziala = false
+        throw new TypeError('Failed to fetch')
+      })
+      await renderuj(['Z', 'D'])
+      await act(async () => przycisk('Spakowano')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      await flush()
+      expect(nadajPoSpakowaniuAkcja).toHaveBeenCalledExactlyOnceWith('Z', 'd-Z', 'stan2')
+      expect(kontener.textContent).toContain('Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.')
+      expect(kontener.textContent).toContain('utracono połączenie. Sprawdź stan przesyłki i wydruku.')
+      expect(przycisk('Kartonik')).toBeUndefined()
+      expect(przycisk('Następne zamówienie')).toBeUndefined()
+      expect(JSON.parse(window.sessionStorage.getItem('kompletor-pakowanie-proba') ?? 'null')).toMatchObject({ drillId: 'd-Z', rodzaj: 'nadanie' })
+
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain('Brak połączenia z serwerem.')
+      expect(kontener.textContent).toContain('Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.')
+      expect(przycisk('Następne zamówienie')).toBeUndefined()
+      expect(nadajPoSpakowaniuAkcja).toHaveBeenCalledOnce()
+      expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
+    })
+
+    it.each(PRZERWY)('$powod na samodzielnym stanowisku: pole skanu i „Otwórz” wyłączone, „Pakuj” z kolejki nic nie otwiera; po powrocie znów aktywne', async ({ status, komunikat }) => {
+      const serwer = serwerPostepu(zamowienie('Z'))
+      // samodzielna strona /stanowisko (bez nakładki): pole skanu i „Następne do spakowania”
+      await act(async () => {
+        root.render(h(Stanowisko, { sesjaStart: [], ustawienia: { powrotDoSkanu: false, powrotPoSekundach: 3, koszykWymagany: false }, kto: 'Osoba testowa', firma: 'Firma testowa', nastepne: [{ id: 'Z', numer: 'TEST Z', tryb: 'CIEN', przewoznik: 'Kurier testowy', pozycji: 2, koszyk: null }] as never }))
+      })
+      await flush()
+      const pole = () => document.querySelector<HTMLInputElement>('#skan')!
+      expect(pole().disabled).toBe(false)
+      expect(przycisk('Otwórz')?.disabled).toBe(false)
+      await przerwij(serwer, status)
+      expect(kontener.textContent).toContain(komunikat)
+      expect(pole().disabled).toBe(true)
+      expect(przycisk('Otwórz')?.disabled).toBe(true)
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-nastepne-poz')!.click())
+      await flush()
+      expect(otworzZListy).not.toHaveBeenCalled()
+      expect(document.querySelector('.st-okno')).toBeNull()
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain(komunikat)
+      expect(pole().disabled).toBe(false)
+      expect(przycisk('Otwórz')?.disabled).toBe(false)
+    })
+
+    it.each(PRZERWY)('$powod przy pozycjach: „Wyczyść”, „Cofnij” i „Nie spakowano” wyłączone', async ({ status }) => {
+      const serwer = await przygotuj()
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      expect(przycisk('Cofnij')?.disabled).toBe(false)
+      await przerwij(serwer, status)
+      for (const t of ['Wyczyść', 'Cofnij', 'Nie spakowano', 'Spakowano']) expect(przycisk(t)?.disabled, t).toBe(true)
+    })
+
+    // Znana luka (plan 1.3, punkt 3; do decyzji Miłosza): „Cofnij” przy braku (zapiszBrak/usunBrak) i „Wyczyść” nie zapamiętują
+    // przerwanej operacji i przy braku odpowiedzi pokazują tylko „Nie udało się cofnąć/wyczyścić.” zamiast trybu „Brak połączenia”,
+    // więc po powrocie sieci ekran nie wskaże braków do sprawdzenia. Do odblokowania po decyzji i zmianie w stanowisko.tsx.
+    it.todo('„Cofnij” przy braku i „Wyczyść” bez odpowiedzi serwera przełączają w tryb „Brak połączenia” i po powrocie wskazują pozycje do sprawdzenia')
   })
 })
