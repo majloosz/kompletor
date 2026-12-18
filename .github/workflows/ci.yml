@@ -3,7 +3,7 @@
 # Minuty runnera w repozytorium prywatnym (także w prywatnej kopii projektu) są limitowane (GitHub Free: ok. 2 000 min
 # runnera Linux 2-core miesięcznie). Dlatego dwa poziomy:
 #   szybki  (typy + testy jednostkowe, ok. 3 min): każdy push do main, każdy PR do main, gałęzie ci/**, ręcznie;
-#   pełny   (db:check, migracje, zwykła integracja bez symulacji grudnia, next build, ok. 13 min):
+#   pełny   (db:check, migracje, zwykła integracja bez symulacji grudnia, next build, 4 równoległe grupy):
 #           PR do main, gałęzie ci/** (tylko gdy potrzebna osobna diagnostyka poza PR), noc (gdy main zmienił się w ostatniej dobie), ręcznie.
 # Inne gałęzie nie uruchamiają CI same: dla commita sprawdzanego w PR nie dokładaj osobnej gałęzi ci/**.
 # Symulacja grudnia (6 scenariuszy: 48, 48q, 49, 48b, 50, 50r) jest osobno: .github/workflows/symulacja.yml,
@@ -57,7 +57,7 @@ jobs:
         run: bash scripts/ci/srodowisko.sh
 
       - name: Instalacja zależności (z prisma generate w postinstall)
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Typy (tsc bez pamięci podręcznej)
         run: bash scripts/ci/zmierz-etap.sh "Typy (typecheck)" npm run typecheck
@@ -104,8 +104,12 @@ jobs:
           if [ $(( teraz - ostatni )) -lt 90000 ]; then echo "swieze=tak" >> "$GITHUB_OUTPUT"; else echo "swieze=nie" >> "$GITHUB_OUTPUT"; fi
           echo "ostatni commit: $(git log -1 --format='%h %ci')"
 
-  pelny:
-    name: Migracje, testy integracyjne, build
+  integracja:
+    name: Integracja ${{ matrix.grupa }}/${{ strategy.job-total }}
+    strategy:
+      fail-fast: false
+      matrix:
+        grupa: [1, 2, 3, 4]
     needs: [zmiany]
     if: >-
       !cancelled() && (
@@ -133,12 +137,14 @@ jobs:
         run: bash scripts/ci/baza.sh
 
       - name: Instalacja zależności (z prisma generate w postinstall)
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Kontrola dryfu schematu (migracje == schema.prisma)
+        if: matrix.grupa == 3
         run: bash scripts/ci/zmierz-etap.sh "Kontrola dryfu schematu (db:check)" npm run db:check
 
       - name: Migracje na czystej bazie
+        if: matrix.grupa == 3
         run: bash scripts/ci/zmierz-etap.sh "Migracje (prisma migrate deploy)" npx prisma migrate deploy
 
       # Symulacja grudnia ma osobny workflow (symulacja.yml); `npm run test:integration` jawnie ją pomija.
@@ -151,10 +157,20 @@ jobs:
             echo 'Potwierdzenia operatora: czytelność kodu, zgodność numerów na paczce, stan w Fakturowni i dokument w Allegro: **niesprawdzone**.'
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration
+          bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration -- --shard=${{ matrix.grupa }}/${{ strategy.job-total }}
+
+      - name: Cache kompilacji Next.js
+        if: matrix.grupa == 3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ runner.arch }}-${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ runner.arch }}-${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tsconfig.json') }}-
 
       # Sprawdzanie typów w `next build` potrzebuje więcej sterty niż domyślny limit Node (jak w Dockerfile).
       - name: Build panelu
+        if: matrix.grupa == 3
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: bash scripts/ci/zmierz-etap.sh "Build panelu (next build)" npm run build
@@ -162,3 +178,14 @@ jobs:
       - name: Log bazy przy błędzie
         if: failure()
         run: docker logs --tail 200 kompletor-pg || true
+
+  # Stała nazwa wymaganego checku niezależnie od liczby grup.
+  pelny:
+    name: Migracje, testy integracyjne, build
+    needs: integracja
+    if: always() && needs.integracja.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wszystkie grupy muszą przejść
+        run: test "${{ needs.integracja.result }}" = success

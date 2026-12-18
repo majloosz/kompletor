@@ -3,6 +3,24 @@
 Dokument dla developerów (nie trafia do Pomocy w panelu). Pliki: `.github/workflows/ci.yml`,
 `.github/workflows/symulacja.yml`, `scripts/ci/srodowisko.sh`, `scripts/ci/baza.sh`, `scripts/ci/zmierz-etap.sh`.
 
+## Równoległe testy i cache
+
+W [przebiegu przed zmianą](https://github.com/majloosz/kompletor/actions/runs/50270217261) integracja zajęła
+39 min 11 s, a build panelu 75 s. Poniższe pomiary z listopada i kalkulacje kosztów są historyczne.
+
+Pełny poziom dzieli pliki przez Vitest `--shard` na cztery grupy. Każda ma własny runner i serwer Postgres.
+W obrębie grupy testy nadal działają kolejno, bo resetują bazę i zmieniają role. Każda grupa migruje bazę
+testową w `tests/global-setup.ts`. Grupa 3 wykonuje też kontrolę dryfu, migrację na czystej bazie i build.
+Wymagany check `pelny` zbiera wyniki wszystkich grup. Awaria jednej grupy nie przerywa pozostałych.
+
+`npm ci --prefer-offline` korzysta z cache npm z `setup-node`. Audyt działa w osobnym jobie CI.
+Build odtwarza `.next/cache` dla tego samego systemu, architektury, wersji Node, pliku blokady i konfiguracji
+Next.js oraz TypeScript. Nowy commit zapisuje własny wpis. W logu kroku „Cache kompilacji Next.js” sprawdź,
+czy przywrócono poprzedni wpis.
+
+Po zmianie porównuj czas od startu pierwszej grupy do końca ostatniej oraz sumę minut wszystkich jobów.
+Równoległość zwiększa koszt przygotowania środowisk. Vitest dzieli według liczby plików, więc czasy grup mogą się różnić.
+
 ## Co sprawdza CI
 
 | Job | Kroki | Czas (pomiar 08.11.2026, runner 2-core) |
