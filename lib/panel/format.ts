@@ -242,6 +242,7 @@ const EVENT_LABEL: Record<string, string> = {
   DOSTAWA_Z_KANALU: 'Sposób dostawy uzupełniony ze sklepu',
   WALUTA_ZMIENIONA: 'Waluta zamówienia zmieniona',
   ZMIANA_W_KANALE_PO_EDYCJI: 'Zmiana w kanale po edycji w Kompletorze',
+  STATUS_OBIEGU_ZK: 'Status obiegu ZK (rezerwacja, dokument)', // z/na/powód w danych zdarzenia (lib/fakturownia/statusy-obiegu.ts)
   PODZIAL: 'Podział zamówienia',
   PODZIAL_NOWA_PACZKA: 'Nowa paczka z podziału',
   DOPLATA_ZAPISANA: 'Dopłata zapisana',

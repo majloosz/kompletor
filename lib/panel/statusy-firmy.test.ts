@@ -102,6 +102,24 @@ describe('statusy firmy: wybór dla zamówienia', () => {
     expect(warunekStatusuFirmy(acme.statusy, 'RDZEN:XYZ')).toEqual({ id: '__brak__' })
   })
 
+  it('wspólny Błąd obejmuje oba etapy w liczniku i filtrze', () => {
+    const defs: StatusFirmyT[] = [...DOMYSLNE_STATUSY, {
+      key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI', sortOrder: 0, color: 'czerwony', active: true, carriers: [],
+    }]
+    const wiersze = [
+      { status: 'DO_REALIZACJI' as const, carrier: null, companyStatus: 'BLAD', n: 2 },
+      { status: 'SPAKOWANE' as const, carrier: null, companyStatus: 'BLAD', n: 3 },
+      { status: 'SPAKOWANE' as const, carrier: null, companyStatus: null, n: 1 },
+      { status: 'WYSLANE' as const, carrier: null, companyStatus: 'BLAD', n: 1 },
+    ]
+    expect(zlozLicznikiStatusow(defs, wiersze).get('BLAD')).toBe(5)
+    for (const o of wiersze) {
+      for (const d of defs) {
+        expect(pasuje(warunekStatusuFirmy(defs, d.key), o)).toBe(wybierzStatusFirmy(defs, o)?.key === d.key)
+      }
+    }
+  })
+
   it('liczniki: suma po statusach firmy = liczba zamówień, każdy wiersz w jednym statusie', () => {
     const w = [
       { status: 'DO_REALIZACJI' as const, carrier: 'DPD' as const, companyStatus: null, n: 3 },

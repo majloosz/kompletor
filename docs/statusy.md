@@ -40,6 +40,18 @@ Na karcie zamówienia **Więcej → Zmień status…** lista pokazuje statusy fi
 zmienia tylko nazwę (dopisek „ten sam etap”), status z innym etapem przenosi zamówienie tą samą drogą co przyciski
 „Co dalej”. Kiedy Kompletor sam przeniesie zamówienie dalej (np. po spakowaniu), status firmy liczy się od nowa.
 
+## Statusy obiegu ZK
+
+W obiegu ZK z Fakturownią (WooCommerce i Allegro) Kompletor ustawia statusy firmy według [workflow](plan-obiegu-zamowien.md#workflow-docelowy-miłosz-18122026).
+
+| Status | Klucz | Etap | Kiedy |
+|---|---|---|---|
+| ZK | `ZK` | Do realizacji | oczekiwanie na RES lub wpłatę |
+| Błąd | `BLAD` | Do realizacji / Spakowane | brak towaru, błąd RES, dokumentu, WZ, PDF lub przekazania do Allegro |
+| Generowanie dokumentu | `GENEROWANIE_DOKUMENTU` | Spakowane | po spakowaniu, nadaniu i pobraniu etykiety aż do zakończenia dokumentu |
+
+Przycisk układu tworzy jedną definicję „Błąd” nad Do realizacji. Zapis układu przenosi przypisania dawnych statusów `BLAD_REZERWACJI` i `BLAD_DOKUMENTU` do wspólnego statusu i usuwa dawne definicje. Przypisanie wprost jest widoczne również w etapie Spakowane, także w licznikach i filtrach. Statusy techniczne błędu i generowania są przypisywane wprost przez worker. Przyczyna błędu pozostaje na karcie i w sprawach. Po poprawnym RES worker kieruje opłacone zamówienie do kuriera, a nieopłacone do ZK. Po dokumencie i PDF przechodzi do Wysłane.
+
 ## Edycja
 
 - **Edytuj** przy statusie otwiera okno z polami i podglądem pigułki. **Gotowe** zamyka okno, a zmiany zapisuje

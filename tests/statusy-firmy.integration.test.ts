@@ -123,6 +123,28 @@ describe('statusy firmy: ekran ustawień', () => {
     expect((await statusyFirmy(a)).statusy.find((d) => d.name === 'Czeka na grawer')).toMatchObject({ key: 'CZEKA_NA_GRAWER', customerName: 'W przygotowaniu', carriers: [] })
   })
 
+  it('łączy dawne statusy błędu w jedną definicję i zachowuje etapy', async () => {
+    await b.orderStatusDef.createMany({ data: [
+      { key: 'BLAD_REZERWACJI', name: 'Błąd rezerwacji', baseStatus: 'DO_REALIZACJI' },
+      { key: 'BLAD_DOKUMENTU', name: 'Błąd dokumentu', baseStatus: 'SPAKOWANE' },
+    ] })
+    const ids = [
+      await zam(b, 'DO_REALIZACJI', 'DPD', { companyStatus: 'BLAD_REZERWACJI' }),
+      await zam(b, 'SPAKOWANE', 'DPD', { companyStatus: 'BLAD_DOKUMENTU' }),
+    ]
+    const u = await ustawieniaStatusow(b)
+    await zapiszStatusyFirmy(b, {
+      grupy: u.grupy.map((g) => ({ key: g.key, ref: '', name: g.name, collapsed: g.collapsed })),
+      statusy: [...wejscie(u.statusy).filter((s) => !['BLAD_REZERWACJI', 'BLAD_DOKUMENTU'].includes(s.key ?? '')),
+        { key: null, name: 'Błąd', customerName: '', color: 'czerwony', group: '', baseStatus: 'DO_REALIZACJI', carriers: [], active: true }],
+    }, 'u-b')
+    expect(await b.orderStatusDef.count({ where: { key: { in: ['BLAD_REZERWACJI', 'BLAD_DOKUMENTU'] } } })).toBe(0)
+    expect(await b.order.findUniqueOrThrow({ where: { id: ids[0]! } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'BLAD' })
+    expect(await b.order.findUniqueOrThrow({ where: { id: ids[1]! } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+    expect((await licznikiPanelu(b)).firmy?.ile.BLAD).toBe(2)
+    expect((await stronaListy(b, filtryZ({ widok: 'wszystkie', sf: 'BLAD' }), { sort: { klucz: 'data', kierunek: 'malejaco' }, pomin: 0, ile: 100 })).razem).toBe(2)
+  })
+
   it('status z zamówieniami: usunięcie = błąd (tylko ukryć); etap bez widocznego statusu = błąd; zły kolor = błąd pola', async () => {
     await zam(a, 'WYSLANE', 'DPD')
     const u = await ustawieniaStatusow(a)

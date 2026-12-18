@@ -67,6 +67,9 @@ export async function zapiszOczekiwanieNaDokument(db: PrismaClient, api: KlientF
       localWarehouseId: teraz.snapshot.lokalnyMagazynId, providerAccountKey, warehouseId: magazynId,
       snapshot: teraz.snapshot, snapshotDigest: teraz.snapshotDigest,
     }] })
+    if (zapis.count) await tx.fakturowniaRezerwacja.updateMany({
+      where: { orderId, stan: 'AKTYWNA' }, data: { lastError: null },
+    })
     return zapis.count === 1
   })
 }

@@ -1,4 +1,5 @@
 import type { Carrier, OrderStatus } from '@prisma/client'
+import { STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU } from '../rdzen/statusy-zk'
 import { DOMYSLNE_STATUSY, STATUS_ZAMOWIENIA, type KolorStatusu } from './statusy'
 
 export interface S {
@@ -26,8 +27,8 @@ const nazwa = (s: string) => s.trim().toLocaleLowerCase('pl')
 export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   const grupy: G[] = []
   const statusy: S[] = []
-  const pozostale = new Set(s)
-  const znajdz = (name: string) => s.find((x) => nazwa(x.name) === nazwa(name))
+  const pozostale = new Set(s.filter((x) => !['BLAD_REZERWACJI', 'BLAD_DOKUMENTU'].includes(x.key)))
+  const znajdz = (name: string) => [...pozostale].find((x) => nazwa(x.name) === nazwa(name))
   function grupa(name: string) {
     let i = grupy.length
     while ([...g, ...grupy].some((x) => x.ref === `preset-${i}`)) i++
@@ -42,7 +43,8 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
 
   function dodaj(baseStatus: OrderStatus, group: string, name = STATUS_ZAMOWIENIA[baseStatus].etykieta, carriers: Carrier[] = [], color?: KolorStatusu) {
     const wzor = DOMYSLNE_STATUSY.find((x) => x.baseStatus === baseStatus)!
-    const wpis = znajdz(name) ?? (name === 'Do realizacji Pozostałe' ? znajdz('Do realizacji') : undefined)
+    const kluczTechniczny = name === 'Błąd' ? STATUS_BLAD : name === 'Generowanie dokumentu' ? STATUS_GENEROWANIE_DOKUMENTU : null
+    const wpis = (kluczTechniczny ? s.find((x) => x.key === kluczTechniczny) : undefined) ?? znajdz(name) ?? (name === 'Do realizacji Pozostałe' ? znajdz('Do realizacji') : undefined)
     if (wpis) pozostale.delete(wpis)
     statusy.push({
       klucz: `uklad-${name}`, key: '', customerName: '', color: color ?? wzor.color, zamowienia: 0,
@@ -58,8 +60,8 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   dodaj('DO_REALIZACJI', realizacja, 'Do realizacji DHL')
   dodaj('DO_REALIZACJI', techniczne, 'ZK')
   dodaj('DO_REALIZACJI', techniczne, 'Utworzono ZK')
+  dodaj('DO_REALIZACJI', techniczne, 'Błąd', [], 'czerwony')
   dodaj('DO_WYSLANIA', magazyn)
-  dodaj('DO_WYSLANIA', techniczne, 'Generowanie dokumentu')
   dodaj('DO_WYJASNIENIA', techniczne)
   dodaj('DO_WYJASNIENIA', techniczne, 'Błąd importu', [], 'czerwony')
   dodaj('DO_WYJASNIENIA', techniczne, 'Błąd etykiety', [], 'czerwony')
@@ -67,5 +69,6 @@ export function ukladStatusow(s: S[], g: G[]): { statusy: S[]; grupy: G[] } {
   for (const { baseStatus } of DOMYSLNE_STATUSY) {
     if (!statusy.some((x) => x.baseStatus === baseStatus)) dodaj(baseStatus, magazyn)
   }
+  dodaj('SPAKOWANE', techniczne, 'Generowanie dokumentu')
   return { statusy: [...statusy, ...pozostale], grupy: [...grupy, ...g.filter((x) => !grupy.includes(x))] }
 }

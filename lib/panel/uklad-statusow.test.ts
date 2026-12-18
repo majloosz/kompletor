@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { brakujaceBazowe, wybierzStatusFirmy } from './statusy'
 import { ukladStatusow } from './uklad-statusow'
+import { zoneKeyFromName } from '../pakowanie/strefy'
+import { STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU } from '../rdzen/statusy-zk'
 
 describe('Układ statusów firmy', () => {
   const { statusy, grupy } = ukladStatusow([], [])
@@ -11,8 +13,30 @@ describe('Układ statusów firmy', () => {
     expect(grupy.map((x) => x.name)).toEqual(['Do realizacji', 'Techniczne', 'Magazyn'])
     expect(ukladStatusow(statusy, grupy)).toEqual({ statusy, grupy })
     expect(statusy.filter((x) => x.group === grupy[1]!.ref).map((x) => x.name)).toEqual([
-      'ZK', 'Utworzono ZK', 'Generowanie dokumentu', 'Do wyjaśnienia', 'Błąd importu', 'Błąd etykiety', 'Wysłane',
+      'ZK', 'Utworzono ZK', 'Błąd', 'Do wyjaśnienia', 'Błąd importu', 'Błąd etykiety', 'Wysłane', 'Generowanie dokumentu',
     ])
+  })
+
+  it('zakłada statusy błędów obiegu ZK z kluczami, których szuka worker Fakturowni', () => {
+    const rezerwacja = statusy.find((x) => x.name === 'Błąd')!
+    const dokument = statusy.find((x) => x.name === 'Generowanie dokumentu')!
+    expect(rezerwacja).toMatchObject({ baseStatus: 'DO_REALIZACJI', color: 'czerwony', carriers: [] })
+    expect(dokument).toMatchObject({ baseStatus: 'SPAKOWANE', carriers: [] })
+    expect(zoneKeyFromName(rezerwacja.name, [])).toBe(STATUS_BLAD)
+    expect(zoneKeyFromName(dokument.name, [])).toBe(STATUS_GENEROWANIE_DOKUMENTU)
+    // „Spakowane” zostaje statusem domyślnym etapu, „Błąd dokumentu” tylko wprost
+    const zKluczami = statusy.map((x, sortOrder) => ({ ...x, sortOrder, key: zoneKeyFromName(x.name, []) }))
+    expect(wybierzStatusFirmy(zKluczami, { status: 'SPAKOWANE', carrier: null })?.name).toBe('Spakowane')
+    expect(wybierzStatusFirmy(zKluczami, { status: 'DO_REALIZACJI', carrier: null })?.name).toBe('Do realizacji Pozostałe')
+  })
+
+  it('zastępuje dawne definicje błędów, także po zmianie ich nazw', () => {
+    const stary = { ...statusy.find((x) => x.name === 'Błąd')!, key: 'BLAD_REZERWACJI', zamowienia: 2 }
+    const staryDokument = { ...stary, key: 'BLAD_DOKUMENTU', name: 'Błąd dokumentu', baseStatus: 'SPAKOWANE' as const }
+    const wynik = ukladStatusow([stary, staryDokument], [])
+    expect(wynik.statusy.filter((x) => x.name === 'Błąd')).toHaveLength(1)
+    expect(wynik.statusy.find((x) => x.name === 'Błąd')?.key).toBe('')
+    expect(wynik.statusy.some((x) => x.key === 'BLAD_REZERWACJI' || x.key === 'BLAD_DOKUMENTU')).toBe(false)
   })
 
   it('rozdziela przewoźników i zostawia ręczne statusy do wyboru', () => {
