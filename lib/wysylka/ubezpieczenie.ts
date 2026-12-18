@@ -17,3 +17,32 @@ export function darmoweUbezpieczenie(
   const limit = limitDarmowegoUbezpieczenia(limity, usluga, waluta)
   return limit !== null && wartoscZamowienia <= limit ? wartoscZamowienia : null
 }
+
+/** DPD ma w cenie przesyłki ubezpieczenie do 1000 zł; powyżej to płatna usługa, której bez wyraźnej konfiguracji nie dokładamy. */
+export const LIMIT_UBEZPIECZENIA_DPD_PLN = 1000
+
+/** Usługa DPD (kod kuriera Base Courier `dpd`, także warianty `dpd_…`). */
+export function czyUslugaDpd(usluga: string | null | undefined): boolean {
+  return usluga === 'dpd' || !!usluga?.startsWith('dpd_')
+}
+
+const dodatnia = (v: number | null | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+
+/**
+ * Ubezpieczenie do wartości towaru (decyzja Miłosza 2026-12-18). Kwota = wartość zamówienia z requestu, przy pobraniu co
+ * najmniej kwota pobrania. Tylko PLN: inna waluta albo brak wartości i pobrania = null (bez ubezpieczenia, bez zgadywania).
+ * DPD: najwyżej darmowy limit z `bezplatneUbezpieczenie` (wpis `dpd:PLN:…`), domyślnie 1000 zł w cenie przesyłki.
+ * Pozostałe usługi: pełna kwota, także powyżej darmowego limitu (limit z `bezplatneUbezpieczenie` mówi tylko, ile jest w cenie).
+ */
+export function ubezpieczenieDoWartosci(
+  { wartoscZamowienia, waluta, pobranie }: { wartoscZamowienia?: number; waluta?: string | null; pobranie?: number | null },
+  limity: unknown,
+  usluga: string | null | undefined,
+): number | null {
+  if (waluta !== 'PLN') return null
+  const kwota = Math.max(dodatnia(wartoscZamowienia), dodatnia(pobranie))
+  if (!(kwota > 0)) return null
+  const zaokraglij = (x: number) => Math.round(x * 100) / 100
+  if (czyUslugaDpd(usluga)) return zaokraglij(Math.min(kwota, limitDarmowegoUbezpieczenia(limity, usluga, 'PLN') ?? LIMIT_UBEZPIECZENIA_DPD_PLN))
+  return zaokraglij(kwota)
+}
