@@ -32,6 +32,8 @@ async function przygotuj(statusyBledu = true) {
   })) form.set(k, v)
   await zapiszDokumentySprzedazy(db, { zrodlo: null, dokumenty: dokumentyZFormularza(form) }, 'test', programyDoWyboru(defaultRegistry().list()),
     { env, now: T0, fakturownia: fakturowniaZFormularza(form)! })
+  // truncateAll zakłada preset firmy z domyślnymi statusami (m.in. SPAKOWANE) — workflow testujemy na dokładnym zestawie.
+  await db.orderStatusDef.deleteMany()
   await db.orderStatusDef.createMany({ data: [
     { key: STATUS_ZK, name: 'ZK', baseStatus: 'DO_REALIZACJI', sortOrder: 10 },
     { key: 'DO_REALIZACJI_INPOST', name: 'Do realizacji InPost', baseStatus: 'DO_REALIZACJI', carriers: ['PACZKOMATY', 'INPOST_KURIER'], sortOrder: 20 },
