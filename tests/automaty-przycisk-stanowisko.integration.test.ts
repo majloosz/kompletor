@@ -5,6 +5,9 @@
 //     operatora wyłączone albo nieznane = dotychczasowe „pierwsze aktywne”.
 // Druk przez `deps.druk` (bez agenta druku), przesyłka wstawiona wprost (bez przewoźnika).
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('server-only', () => ({}))
+
 import { zapiszRegule } from '@/lib/automaty/dane'
 import { kliknijPrzycisk } from '@/lib/automaty/silnik'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
