@@ -3,6 +3,7 @@
 // ekran: przywrocSesje i pasek „Brak połączenia” w app/(stanowisko)/stanowisko/stanowisko.tsx.
 import { describe, expect, it } from 'vitest'
 import {
+  laczniePotwierdzone,
   odtworzIlosci,
   ostatniaPotwierdzona,
   poPowrocieSieci,
@@ -124,5 +125,20 @@ describe('ostatniaPotwierdzona: pasek „Brak połączenia”', () => {
 
   it('pozycja cofnięta do zera pokazuje 0 sztuk', () => {
     expect(ostatniaPotwierdzona(pozycje, { ostatniKlucz: 'b', zebrane: { a: 1 } })).toEqual({ pozycja: pozycje[1], ilosc: 0, pozycji: 1 })
+  })
+})
+
+describe('laczniePotwierdzone: sumy na pasku', () => {
+  it('sumuje potwierdzone sztuki wielu pozycji, uwzględniając cofnięcie do zera', () => {
+    const towary = [{ klucz: 'a', jednostka: 'szt' as const }, { klucz: 'b', jednostka: 'szt' as const }, { klucz: 'c', jednostka: 'szt' as const }]
+    expect(laczniePotwierdzone(towary, { zebrane: { a: 2, b: 3, c: 0 } })).toEqual({ szt: 5, g: 0 })
+  })
+
+  it('sumuje gramy i sztuki osobno, pomija pozycje usunięte z zamówienia', () => {
+    expect(laczniePotwierdzone(pozycje, { zebrane: { a: 2, b: 150, x: 99 } })).toEqual({ szt: 2, g: 150 })
+  })
+
+  it('bez potwierdzonego zapisu sumy wynoszą zero', () => {
+    expect(laczniePotwierdzone(pozycje, undefined)).toEqual({ szt: 0, g: 0 })
   })
 })

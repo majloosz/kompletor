@@ -38,8 +38,15 @@ export function pamietajProbe(proba: ProbaZapisu | null) {
   }
 }
 
+export class WygaslaSesja extends Error {
+  constructor() {
+    super('Sesja wygasła')
+  }
+}
+
 export async function sprawdzPolaczenie() {
   const r = await fetch(URL_POSTEPU, { cache: 'no-store', signal: AbortSignal.timeout(3500) })
+  if (r.status === 401) throw new WygaslaSesja()
   if (r.status !== 204) throw new Error('Brak odpowiedzi stanowiska')
 }
 
@@ -50,6 +57,7 @@ export async function stanZapisu(drillId: string, operacja: OperacjaPostepu): Pr
     body: JSON.stringify({ drillId, ...operacja }),
     signal: AbortSignal.timeout(8000),
   })
+  if (r.status === 401) throw new WygaslaSesja()
   if (!r.ok) throw new Error('Brak potwierdzenia zapisu')
   return r.json()
 }

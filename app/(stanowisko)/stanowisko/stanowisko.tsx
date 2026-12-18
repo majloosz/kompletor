@@ -29,8 +29,8 @@ import { useStanowiskaDruku } from '@/app/(panel)/_komponenty/druk'
 import { etykietaOdbioruPoSpakowaniu, nadajPoSpakowaniuAkcja, stanNadania, type StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { PrzyciskiRegulStanowiska } from './przyciski-regul'
 import { opcjeTekst } from '@/lib/zamowienia/opcje-pozycji'
-import { limityPakowania, odtworzIlosci, ostatniaPotwierdzona, poPowrocieSieci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
-import { kluczOperacji, pamietajProbe, probaZKarty, sprawdzPolaczenie, stanZapisu, type ProbaZapisu, type StanZapisu } from './polaczenie'
+import { laczniePotwierdzone, limityPakowania, odtworzIlosci, ostatniaPotwierdzona, poPowrocieSieci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
+import { kluczOperacji, pamietajProbe, probaZKarty, sprawdzPolaczenie, stanZapisu, WygaslaSesja, type ProbaZapisu, type StanZapisu } from './polaczenie'
 import { DrukPaczki } from './druk-paczki'
 import { tekstDlaPakujacego } from '@/lib/zamowienia/ponowna-wysylka-widok'
 
@@ -153,7 +153,8 @@ export function Stanowisko({
   const [skan, setSkan] = useState('')
   const [zajety, setZajety] = useState(false)
   const [odliczanie, setOdliczanie] = useState<number | null>(null)
-  const [brakPolaczenia, setBrakPolaczenia] = useState(false)
+  const [powodPrzerwy, setPowodPrzerwy] = useState<'polaczenie' | 'sesja' | null>(null)
+  const brakPolaczenia = powodPrzerwy !== null
   const [sprawdzamPolaczenie, setSprawdzamPolaczenie] = useState(false)
   const [doSprawdzenia, setDoSprawdzenia] = useState<string | null>(null)
   const offline = useRef(false)
@@ -163,9 +164,9 @@ export function Stanowisko({
     proba.current = p
     pamietajProbe(p)
   }, [])
-  const przerwane = useCallback(() => {
+  const przerwane = useCallback((blad?: unknown) => {
     offline.current = true
-    setBrakPolaczenia(true)
+    setPowodPrzerwy(blad instanceof WygaslaSesja ? 'sesja' : 'polaczenie')
     setOdliczanie(null)
   }, [])
   const zacznij = (p: ProbaZapisu) => {
@@ -635,10 +636,10 @@ export function Stanowisko({
         if (drillId) przywrocSesje(await stanZapisu(drillId, { typ: 'odczytaj', ...(p?.po ? { po: p.po } : {}) }), drillId, p)
         zapamietaj(null)
         offline.current = false
-        setBrakPolaczenia(false)
+        setPowodPrzerwy(null)
       }
-    } catch {
-      przerwane()
+    } catch (blad) {
+      przerwane(blad)
     } finally {
       sprawdzamPolaczenieTeraz.current = false
       setSprawdzamPolaczenie(false)
@@ -704,8 +705,8 @@ export function Stanowisko({
         przywrocSesje(odczyt, o.drillId, p)
       }
       zapamietaj(null)
-    } catch {
-      przerwane()
+    } catch (blad) {
+      przerwane(blad)
     }
   }
 
@@ -1059,8 +1060,8 @@ export function Stanowisko({
         setOdliczanie(ustawienia.powrotDoSkanu ? ustawienia.powrotPoSekundach : null)
       }
       if (stanPrzesylki?.nieDotyczy) nadajPoSpakowaniu(o.drillId, o.z.id, o.z.numer, stanPrzesylki, null)
-    } catch {
-      przerwane()
+    } catch (blad) {
+      przerwane(blad)
     }
   }
 
@@ -1083,12 +1084,14 @@ export function Stanowisko({
   const spakowanych = sesja.filter((x) => x.stan === 'spakowane').length
   const zKolejki = !wNakladce && sesjaStart.length > 0
   const ostatnia = okno ? ostatniaPotwierdzona(okno.z.pozycje, okno.potwierdzone) : null
+  const sumy = okno ? laczniePotwierdzone(okno.z.pozycje, okno.potwierdzone) : null
   const informacjaSieci = brakPolaczenia || doSprawdzenia ? (
     <div className="st-pasek blad" role="status">
       {brakPolaczenia && (
         <>
-          <p>Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.</p>
+          <p>{powodPrzerwy === 'sesja' ? 'Sesja wygasła. Zaloguj się ponownie.' : 'Brak połączenia z serwerem.'} Pakowanie i nadawanie wstrzymane.</p>
           {ostatnia ? <p>Potwierdzono {ostatnia.pozycja.nazwa} ({ilosc(ostatnia.ilosc, ostatnia.pozycja.jednostka)}). Łącznie potwierdzonych pozycji: {ostatnia.pozycji}.</p> : <p>Brak potwierdzonej pozycji.</p>}
+          {sumy && (sumy.szt > 0 || sumy.g > 0) && <p>Łącznie potwierdzono: {[sumy.szt > 0 ? ilosc(sumy.szt, 'szt') : null, sumy.g > 0 ? `${ilosc(sumy.g, 'g')}.` : null].filter(Boolean).join(' i ')}</p>}
           <button type="button" className="btn small" disabled={sprawdzamPolaczenie} onClick={() => void polacz.current()}>
             {sprawdzamPolaczenie ? 'Sprawdzam połączenie…' : 'Sprawdź połączenie'}
           </button>
