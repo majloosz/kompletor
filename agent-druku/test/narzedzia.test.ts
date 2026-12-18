@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parsujTasklist, sprawdzProces, zalozBlokade } from '../src/blokada.js'
+import { nazwaZLinkuExe, parsujTasklist, sprawdzProces, zalozBlokade } from '../src/blokada.js'
 import { LogPlikowy, czasLokalny } from '../src/log.js'
 import { KOD_BLAD_KONFIGURACJI, powtarzaj, sprawdzPlikKonfiguracji } from '../src/main.js'
 
@@ -103,6 +103,13 @@ describe('blokada jednej kopii agenta', () => {
         await zakonczony
       }
     }
+  })
+
+  it('Linux: nazwa programu z /proc/<pid>/exe, także po podmianie pliku (sufiks „ (deleted)”)', () => {
+    expect(nazwaZLinkuExe('/usr/bin/node')).toBe('node')
+    expect(nazwaZLinkuExe('/usr/bin/node (deleted)')).toBe('node')
+    expect(nazwaZLinkuExe('/opt/moj program/node')).toBe('node')
+    expect(nazwaZLinkuExe('/usr/lib/firefox/firefox')).toBe('firefox')
   })
 
   it('wyjście tasklist: nazwa z CSV albo brak procesu (komunikat w języku systemu)', () => {
