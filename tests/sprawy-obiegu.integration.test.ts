@@ -4,6 +4,7 @@ import { przypnijDoKolejki } from '@/app/(panel)/pakowanie/akcje'
 import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { packingQueue } from '@/lib/pakowanie/dane'
 import { BLAD_KSEF, CZEKA_NA_KSEF } from '@/lib/fakturownia/oczekiwanie-ksef'
+import { FAKTUROWNIA_KEY } from '@/lib/fakturownia/ustawienia'
 import { requirePermission } from '@/lib/panel/kontekst'
 import { ZWYKLE_OCZEKIWANIE_ALLEGRO } from '@/lib/panel/sprawy-obiegu'
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
@@ -144,6 +145,32 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
     expect((await idPasujacych(db, { widok: 'wymaga' }, 10)).razem).toBe(0)
     expect(await db.shipment.count({ where: { orderId: s.orderId, state: 'UTWORZONA' } })).toBe(1)
   })
+
+  // decyzja Miłosza 18.12.2026: brak SKU to zawsze sprawa, także poza obiegiem ZK i bez terminu nadania
+  it('SKU poza obiegiem ZK: niepowiązana pozycja bez terminu Allegro i harmonogramu jest sprawą, po powiązaniu znika', async () => {
+    const orderId = (await ingestOrder(db, order([{ productId: towar, qty: 1 }, { offerExternalId: 'NIEPOWIAZANA-WOO', sku: 'BRAK-SKU-WOO', qty: 1 }]))).orderId!
+    const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { channel: true, channelDispatchDue: true, status: true } })
+    expect(o).toMatchObject({ channel: 'WOO', channelDispatchDue: null })
+    expect(o.status).not.toBe('ANULOWANE')
+    expect(await db.carrierPickup.count({ where: { active: true } })).toBe(0)
+    expect(await db.orderLine.count({ where: { orderId, productId: null } })).toBe(1)
+
+    expect(await sprawyObieguNaZadanie(db).then((m) => m.get(orderId)?.sprawy)).toEqual([expect.objectContaining({
+      rodzaj: 'sku', powod: 'Pozycja nie jest powiązana z produktem magazynowym.', etap: 'Przyjęte zamówienie',
+    })])
+    expect((await idPasujacych(db, { widok: 'wymaga' }, 10)).ids.filter((id) => id === orderId)).toEqual([orderId])
+
+    // istniejące wykluczenia statusów zostają: anulowane i wysłane nie są sprawą SKU
+    for (const status of ['ANULOWANE', 'WYSLANE'] as const) {
+      await db.order.update({ where: { id: orderId }, data: { status } })
+      expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+    }
+    await db.order.update({ where: { id: orderId }, data: { status: o.status } })
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy.map((s) => s.rodzaj)).toEqual(['sku'])
+
+    await db.orderLine.updateMany({ where: { orderId, productId: null }, data: { productId: towar } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+  })
 })
 
 // 1.5: SKU, RES, brak PA/FS, PDF i Allegro przez `sprawyObieguNaZadanie` (dotąd tylko reguły w `lib/panel/sprawy-obiegu.test.ts`).
@@ -151,7 +178,10 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
 // żeby każdy problem wywołać osobno i sprawdzić, że po naprawie znika tylko on.
 describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
   const env = { APP_ENCRYPTION_KEY: 'aa'.repeat(32), CUSTOMER_DATA_KEYS: '1:' + 'b'.repeat(64) }
-  const konto = 'konto-testowe'
+  // klucz konta jak z `kluczKontaFakturowni` (CHECK `FakturowniaRezerwacja_konto_check`: 64 znaki hex)
+  const konto = 'a'.repeat(64)
+  // identyfikator RES z Fakturowni: kanoniczna liczba (CHECK `FakturowniaDokument_kanoniczne_id_check`)
+  const rezId = '501'
   const sprawy = async (id: string) => (await sprawyObieguNaZadanie(db)).get(id)?.sprawy ?? []
   const wWymaga = async (id: string) => (await idPasujacych(db, { widok: 'wymaga' }, 10)).ids.includes(id)
 
@@ -169,7 +199,7 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
   /** SPAKOWANE z potwierdzoną RES i etykietą sprzed `od` — stan, w którym przebieg powinien już założyć dokument. */
   async function spakowanePoNadaniu() {
     const orderId = await zamowienieZk()
-    await rezerwacja(orderId, { stan: 'AKTYWNA', docId: `501-${orderId}` })
+    await rezerwacja(orderId, { stan: 'AKTYWNA', docId: rezId })
     await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
     const s = await db.shipment.create({ data: {
       orderId, packageNo: 1, carrier: 'ALLEGRO', adapterKey: 'allegro.wysylam.zapis.v1', reference: `test-${orderId}`,
@@ -178,7 +208,7 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
     return { orderId, shipmentId: s.id }
   }
   const dokument = (orderId: string, shipmentId: string) => db.fakturowniaDokument.create({ data: {
-    orderId, packageNo: 1, shipmentId, rezId: `501-${orderId}`, providerAccountKey: konto, localWarehouseId: DEFAULT_WAREHOUSE,
+    orderId, packageNo: 1, shipmentId, rezId, providerAccountKey: konto, localWarehouseId: DEFAULT_WAREHOUSE,
     warehouseId: 30115, snapshot: {}, snapshotDigest: 'test',
   } })
 
@@ -197,7 +227,7 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
     expect(await sprawy(orderId)).toEqual([expect.objectContaining({
       rodzaj: 'sku', powod: 'Brak jednoznacznego powiązania SKU dla rezerwacji.', etap: 'Przyjęte zamówienie', od,
     })])
-    await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: { stan: 'AKTYWNA', docId: `501-${orderId}`, lastError: null } })
+    await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: { stan: 'AKTYWNA', docId: rezId, lastError: null } })
     expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
   })
 
@@ -209,7 +239,7 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
     })])
     expect(await wWymaga(orderId)).toBe(true)
     await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: {
-      stan: 'AKTYWNA', docId: `501-${orderId}`, lastError: 'Wstrzymano dokument: kompletność paczki (test).',
+      stan: 'AKTYWNA', docId: rezId, lastError: 'Wstrzymano dokument: kompletność paczki (test).',
     } })
     await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
     expect(await sprawy(orderId)).toEqual([expect.objectContaining({
@@ -239,7 +269,9 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
     await dokument(orderId, shipmentId)
     const zmien = (data: Prisma.FakturowniaDokumentUpdateManyMutationInput) => db.fakturowniaDokument.updateMany({ where: { shipmentId }, data })
 
-    await zmien({ state: 'OCZEKUJE_NA_SPRZEDAZ', releaseStartedAt: od, saleStartedAt: od, deliveryError: 'Fakturownia odrzuciła sprzedaż (test).' })
+    // jak `lib/fakturownia/sprzedaz.ts`: zwolnienie, sprzedaż i WZ trwają w OCZEKUJE_NA_WZ (wzId dopiero przy UZGODNIONY)
+    const oid = `${orderId}/1/1`
+    await zmien({ releaseStartedAt: od, saleStartedAt: od, expectedOid: oid, identityMethod: 'OID', deliveryError: 'Fakturownia odrzuciła sprzedaż (test).' })
     expect(await sprawy(orderId)).toEqual([expect.objectContaining({
       rodzaj: 'sprzedaz', powod: 'Brak potwierdzenia wystawienia PA lub FS.', etap: 'Zwolniona rezerwacja RES', od,
     })])
@@ -254,7 +286,14 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
       rodzaj: 'sprzedaz', powod: 'Sprzedaż istnieje, lecz brakuje potwierdzenia WZ.', etap: 'Dokument sprzedaży w Fakturowni',
     })])
 
-    await zmien({ state: 'UZGODNIONY', deliveryError: CZEKA_NA_KSEF })
+    // UZGODNIONY wymaga sprzedaży, WZ z dowodem i próby faktury (CHECK `FakturowniaDokument_stan_check` i `_dowod_wz_check`)
+    const proba = await db.invoiceAttempt.create({ data: {
+      orderId, packageNo: 1, attemptNo: 1, idExternal: oid, program: FAKTUROWNIA_KEY, state: 'ISSUED', documentOnly: true, wfirmaDocId: '601',
+    } })
+    await zmien({
+      state: 'UZGODNIONY', saleId: '601', wzId: '701', invoiceAttemptId: proba.id,
+      wzConfirmedAt: od, wzOperatorId: 'automat:etykieta', wzVerification: 'POCHODZENIE_DOSTAWCY', deliveryError: CZEKA_NA_KSEF,
+    })
     expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
     await zmien({ deliveryError: BLAD_KSEF })
     expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['ksef'])

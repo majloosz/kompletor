@@ -70,6 +70,8 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
     events: { some: { kind: 'PRZYJETE', createdAt: { gte: zkOd } } },
   } : { id: '__brak__' }
   const aktywnaPrzesylka: Prisma.ShipmentWhereInput = { state: { not: 'ANULOWANA' } }
+  // statusy, w których reguła SKU poniżej (`oczekujeNaRes`) zgłasza niepowiązaną pozycję
+  const statusySku = [...STATUSY_REZERWACJI, 'DO_WYJASNIENIA'] as const
   const [bladDruku, decyzjeDruku] = await Promise.all([
     otwarteBledyDruku(db, now),
     db.orderEvent.findMany({ where: { kind: { in: [ETYKIETA_ODLOZONA, NIE_ZLECONO_ETYKIETY] } }, distinct: ['orderId'], select: { orderId: true } }),
@@ -94,7 +96,9 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
           { events: { some: { kind: ZGLOSZONO_KOREKTE_ETYKIETY } } },
           { status: { not: 'ANULOWANE' }, fakturowniaDokument: { is: { completedAt: null, OR: [{ deliveryError: { not: null } }, { reviewReason: { not: null } }] } } },
           { status: { not: 'ANULOWANE' }, carrierShipments: { some: { ...aktywnaPrzesylka, OR: [{ state: { in: ['BLAD', 'NIEJEDNOZNACZNA', 'TWORZENIE'] } }, { labelFetchedAt: null }, { trackingNumber: null }] } } },
-          { AND: [poProgu, { status: { in: [...STATUSY_REZERWACJI, 'DO_WYJASNIENIA'] } }] },
+          { AND: [poProgu, { status: { in: [...statusySku] } }] },
+          // brak SKU to zawsze sprawa (decyzja Miłosza 18.12.2026): także poza obiegiem ZK, bez terminu Allegro i harmonogramu
+          { status: { in: [...statusySku] }, lines: { some: { productId: null, removed: false } } },
         ],
       },
       select: {
@@ -129,7 +133,7 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
     }
     const przyjecie = o.events.find((e) => e.kind === 'PRZYJETE')
     const wZk = przyjecie && konta.some((k) => k.channel === o.channel && k.channelAccountId === o.channelAccountId)
-    const oczekujeNaRes = (STATUSY_REZERWACJI as readonly string[]).includes(o.status) || o.status === 'DO_WYJASNIENIA'
+    const oczekujeNaRes = (statusySku as readonly string[]).includes(o.status)
     if (oczekujeNaRes && o.lines.some((l) => l.qty > l.qtyRejected)) {
       dodaj({ rodzaj: 'sku', powod: 'Pozycja nie jest powiązana z produktem magazynowym.', etap: 'Przyjęte zamówienie', od: o.createdAt })
     }
