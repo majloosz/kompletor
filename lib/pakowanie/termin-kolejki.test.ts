@@ -1,7 +1,7 @@
 import type { Carrier, OrderStatus } from '@prisma/client'
 import { describe, expect, it } from 'vitest'
 import { dayLabel, lastPickupBy, type PickupScheduleT } from './harmonogram'
-import { najpilniejsze, porownajPilnosc, terminKolejki, type TerminKolejki, type ZamowienieZTerminem } from './kolejka'
+import { najpilniejsze, porownajPilnosc, terminKolejki, znacznikPrzypiecia, type TerminKolejki, type ZamowienieZTerminem } from './kolejka'
 
 const odbior: PickupScheduleT = { carrier: 'ALLEGRO', weekdays: [1, 2, 3, 4, 5], pickupMinute: 14 * 60, promiseUntilMinute: 11 * 60, active: true }
 const date = (d: string) => new Date(d)
@@ -144,5 +144,15 @@ describe('widok „Najpilniejsze” i przypinanie', () => {
       wiersz('inpost-bez-terminu-stare', { carrier: 'PACZKOMATY' }),
     ] }
     expect(ids(najpilniejsze([dpd, inpost]))).toEqual(['inpost-wczesny', 'dpd-pozny', 'inpost-bez-terminu-stare', 'inpost-bez-terminu-nowe'])
+  })
+
+  it('znacznik 📌 tylko przy przypiętym, niespakowanym zamówieniu', () => {
+    const teraz = date('2026-03-30T07:00:00Z')
+    expect(znacznikPrzypiecia(wiersz('przypiete', { pinnedAt: teraz }))?.tekst).toBe('📌')
+    expect(znacznikPrzypiecia(wiersz('przypiete', { pinnedAt: teraz }))?.opis).toContain('Odepnij')
+    expect(znacznikPrzypiecia(wiersz('zwykle'))).toBeNull()
+    expect(znacznikPrzypiecia(wiersz('zwykle', { termin: termin('2026-03-30T08:00:00Z', 'Minął termin nadania Allegro') }))).toBeNull()
+    // przypięcie sprzed czyszczenia przy spakowaniu: spakowane nie dostaje znacznika
+    expect(znacznikPrzypiecia(wiersz('spakowane', { status: 'SPAKOWANE', pinnedAt: teraz }))).toBeNull()
   })
 })

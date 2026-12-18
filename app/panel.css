@@ -145,6 +145,7 @@ p { margin: 0 0 var(--s3); }
 .tbl tr.row-viol td:first-child { box-shadow: inset 3px 0 0 var(--violet-ink); }
 .tbl .ord { font-weight: 700; text-decoration: none; color: var(--ink); }
 .tbl .ord:hover { text-decoration: underline; }
+.tbl .pin { margin-right: 4px; } /* 📌 przy numerze przypiętego zamówienia w kolejce pakowania */
 .tbl .sub { display: block; font-size: 12px; color: var(--ink-2); margin-top: 2px; }
 
 /* ---------- filtry i zakładki ---------- */
