@@ -183,13 +183,14 @@ const krotkiOpis = (opis: string): string => opis.split(/\s*[(;:]/)[0]!.trim() |
  * nowe. Priorytety 10, 20, … w kolejności z formularza. Najpierw pełna walidacja, potem zapis w jednej transakcji z
  * AuditLog. Reguła z ustawieniami (`config`) znika tylko, gdy jej id jest w `usunZKonfiguracja` (potwierdzenie w panelu),
  * a jej `config` trafia do AuditLog `before`, żeby osoba techniczna mogła go odtworzyć.
+ * Opcjonalny zapis odbiorów jest częścią tej samej transakcji (również przy braku zmian reguł).
  */
 export async function zapiszRegulyPrzewoznikow(
   db: PrismaClient,
   registry: AdapterRegistry,
   wiersze: RegulaWejscie[],
   actorId: string,
-  opcje: { usunZKonfiguracja?: readonly string[] } = {},
+  opcje: { usunZKonfiguracja?: readonly string[]; zapiszOdbiory?: (tx: Prisma.TransactionClient) => Promise<void> } = {},
 ): Promise<WynikZapisuRegul> {
   const organizationId = organizationIdOf(db)
   if (wiersze.length > 100) throw new RegulyError('Najwyżej 100 reguł')
@@ -367,7 +368,10 @@ export async function zapiszRegulyPrzewoznikow(
       const b = posortowane[i]!
       return r.id === b.id && r.channel === b.channel && r.pattern === b.pattern && r.carrier === b.carrier && r.shippingModule === b.shippingModule && (r.adapterKey ?? null) === (b.adapterKey ?? null) && configPo(r) === null
     })
-  if (bezZmian) return { reguly: nowe.length, zmienione: false, przeniesione: [] }
+  if (bezZmian) {
+    if (opcje.zapiszOdbiory) await db.$transaction(opcje.zapiszOdbiory)
+    return { reguly: nowe.length, zmienione: false, przeniesione: [] }
+  }
   await db.$transaction(async (tx) => {
     const przeniesioneUstawienia = await zmienUstawieniaKont(tx, organizationId, doKont, { tylkoBrakujace: true })
     if (przeniesioneUstawienia.length)
@@ -404,6 +408,7 @@ export async function zapiszRegulyPrzewoznikow(
         after: nowe.map(({ konto, ...r }) => ({ ...r, adapterKey: r.adapterKey ?? null, ...(konto !== undefined ? { konto: konto || null } : {}) })) as Prisma.InputJsonValue,
       },
     })
+    await opcje.zapiszOdbiory?.(tx)
   })
   return { reguly: nowe.length, zmienione: true, przeniesione }
 }

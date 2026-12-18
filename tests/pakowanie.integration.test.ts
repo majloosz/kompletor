@@ -2,7 +2,7 @@
 // lista wysyłkowa tylko z zamówień własnej firmy, odmowa klienta systemowego, ustawienia z historią zmian.
 // Dane wyłącznie zmyślone (produkty i zamówienia testowe, bez danych osobowych).
 import type { Carrier, OrderStatus, PrismaClient } from '@prisma/client'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyOrgPreset } from '@/lib/organizacje'
 import { PRZYKLADOWE_ODBIORY as ACME_EXAMPLE_PICKUPS } from './pakowanie-fixtures'
 import {
@@ -24,6 +24,9 @@ import { LEGACY_ZONES } from '@/lib/pakowanie/strefy'
 import { ORG_A, ORG_B, testDb, testSystemDb, truncateAll } from './db'
 import { order, seedBase, type TestChannel } from './rdzen-fixtures'
 import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/panel/kontekst', () => ({ requirePermission: async () => ({ db: a, user: { id: 'u-a' } }) }))
 
 const sys = testSystemDb()
 const a = testDb()
@@ -360,6 +363,46 @@ describe('kolejka pakowania na bazie', () => {
     expect(await a.auditLog.count({ where: { entity: 'CarrierPickup', entityId: 'DPD' } })).toBe(1)
     await saveCarrierPickup(a, { carrier: 'OSOBISTY', weekdays: [1, 2, 3, 4, 5], pickupMinute: 16 * 60, promiseUntilMinute: 15 * 60, active: true }, 'u-a')
     expect((await packingQueue(a, { tab: 'na_sucho', zone: 'wszystkie' }, NOW)).groups.map((g) => g.carrier)).toContain('OSOBISTY')
+  })
+
+  it('akcja formularza zwraca zapisane odbiory i id reguł; ponowny zapis reguły nie cofa odbioru', async () => {
+    const { zapiszPrzewoznikow } = await import('@/app/(panel)/ustawienia/przewoznicy/akcje')
+    await a.carrierRule.deleteMany()
+    const form = new FormData()
+    for (const [k, v] of Object.entries({
+      'odbior-DPD-jest': 'tak', 'odbior-DPD-od': '15:30', 'odbior-DPD-wyslemy': '14:15',
+      'regula-id': '', 'regula-kanal': '', 'regula-tryb': 'slowa', 'regula-slowa': 'kurier',
+      'regula-przewoznik': 'DPD', 'regula-modul': '', 'regula-konto': '',
+    })) form.set(k, v)
+    form.append('odbior-DPD-dni', '1')
+    form.append('odbior-DPD-dni', '5')
+    const wynik = await zapiszPrzewoznikow({}, form)
+    const oczekiwany = { weekdays: [1, 5], pickupMinute: 930, promiseUntilMinute: 855, active: false, example: false }
+    expect(wynik).toMatchObject({ ok: true })
+    expect(wynik.odbiory?.find((s) => s.carrier === 'DPD')).toMatchObject(oczekiwany)
+    expect(await a.carrierPickup.findFirst({ where: { carrier: 'DPD' } })).toMatchObject(oczekiwany)
+    expect((await pickupSettings(a)).find((s) => s.carrier === 'DPD')).toMatchObject(oczekiwany)
+    form.set('regula-id', wynik.reguly![0]!.id)
+    form.set('regula-slowa', 'dpd')
+    expect(await zapiszPrzewoznikow(wynik, form)).toMatchObject({ ok: true })
+    expect(await a.carrierRule.count()).toBe(1)
+    expect(await a.auditLog.count({ where: { entity: 'CarrierPickup', entityId: 'DPD' } })).toBe(1)
+    form.set('odbior-DPD-aktywny', 'tak')
+    form.delete('odbior-DPD-dni')
+    expect(await zapiszPrzewoznikow(wynik, form)).toMatchObject({ ok: false, pole: 'odbior-DPD-dni' })
+    expect((await pickupSettings(a)).find((s) => s.carrier === 'DPD')).toMatchObject(oczekiwany)
+    // Awaria zapisu odbioru po zmianie reguły wycofuje również zmianę reguły.
+    form.append('odbior-DPD-dni', '1')
+    form.set('regula-slowa', 'nowa reguła')
+    const regulaPrzed = await a.carrierRule.findFirstOrThrow()
+    const awaria = vi.spyOn(await import('@/lib/pakowanie/dane'), 'saveCarrierPickup').mockRejectedValueOnce(new TypeError('awaria zapisu'))
+    try {
+      expect(await zapiszPrzewoznikow(wynik, form)).toMatchObject({ ok: false, pole: 'odbior-DPD-od' })
+      expect(await a.carrierRule.findFirstOrThrow()).toEqual(regulaPrzed)
+      expect((await pickupSettings(a)).find((s) => s.carrier === 'DPD')).toMatchObject(oczekiwany)
+    } finally {
+      awaria.mockRestore()
+    }
   })
 
   it('wiersz odbioru „Orlen Paczka” tylko u firmy, która go używa (reguła, klucz konta albo zapisany harmonogram)', async () => {

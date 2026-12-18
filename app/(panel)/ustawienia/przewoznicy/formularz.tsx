@@ -2,13 +2,15 @@
 // Ustawienia → Przewoźnicy: jeden formularz z jednym PasekZapisu — odbiory wszystkich przewoźników
 // i reguły przypisania „sposób dostawy → przewoźnik → moduł wysyłki” (dodaj, usuń, w górę/w dół). Reguły jako słowa
 // rozdzielone przecinkami; wzorzec spoza samych słów (z presetu) zostaje jako „wzorzec zaawansowany” bez zmian.
-import { useActionState, useEffect, useRef, useState } from 'react'
+import { startTransition, useActionState, useEffect, useRef, useState } from 'react'
 import { Baner, Karta, PasekZapisu, Potwierdzenie, Przycisk, PrzyciskLink, ToastPoAkcji } from '@/app/ui'
+import { CARRIER_SHORT, formatHm, type PickupScheduleT } from '@/lib/pakowanie/harmonogram'
+import { CARRIER_LABEL } from '@/lib/panel/format'
 import { poleZeWzorca, slowaDoZamiany } from '@/lib/panel/slowa'
 import type { RegulaPanelu } from '@/lib/wysylka/reguly'
 import { zapiszPrzewoznikow, type StanPrzewoznikow } from './akcje'
 
-export interface OdbiorWiersz {
+interface OdbiorWiersz {
   carrier: string
   nazwa: string
   opis: string
@@ -18,6 +20,11 @@ export interface OdbiorWiersz {
   active: boolean
   example: boolean
 }
+
+const doOdbioru = (s: PickupScheduleT): OdbiorWiersz => ({
+  carrier: s.carrier, nazwa: CARRIER_SHORT[s.carrier], opis: CARRIER_LABEL[s.carrier], weekdays: s.weekdays,
+  od: formatHm(s.pickupMinute), wyslemy: formatHm(s.promiseUntilMinute), active: s.active, example: !!s.example,
+})
 
 interface Wiersz {
   klucz: string
@@ -57,7 +64,7 @@ export function FormularzPrzewoznikow({
   moduly,
   kontaModulow = {},
 }: {
-  odbiory: OdbiorWiersz[]
+  odbiory: PickupScheduleT[]
   reguly: RegulaPanelu[]
   kanaly: { wartosc: string; etykieta: string }[]
   przewoznicy: { wartosc: string; etykieta: string }[]
@@ -66,6 +73,11 @@ export function FormularzPrzewoznikow({
   kontaModulow?: Record<string, { wartosc: string; etykieta: string }[]>
 }) {
   const [stan, akcja, trwa] = useActionState<StanPrzewoznikow, FormData>(zapiszPrzewoznikow, {})
+  const [anulowanyBlad, setAnulowanyBlad] = useState<StanPrzewoznikow | null>(null)
+  const zapisaneOdbiory = useRef(odbiory.map(doOdbioru))
+  const [odbiorWiersze, setOdbiorWiersze] = useState(zapisaneOdbiory.current)
+  const zmienOdbior = (carrier: string, patch: Partial<OdbiorWiersz>) =>
+    setOdbiorWiersze((rows) => rows.map((o) => o.carrier === carrier ? { ...o, ...patch } : o))
   const zapisane = useRef<Wiersz[]>(reguly.map(doWiersza))
   const [wiersze, setWiersze] = useState<Wiersz[]>(zapisane.current)
   const formRef = useRef<HTMLFormElement>(null)
@@ -73,7 +85,7 @@ export function FormularzPrzewoznikow({
   const [doUsuniecia, setDoUsuniecia] = useState<number | null>(null)
   const [potwierdzone, setPotwierdzone] = useState<string[]>([])
   const usun = (i: number) => setWiersze((x) => x.filter((_, j) => j !== i))
-  // PasekZapisu słucha zdarzeń formularza: dodanie, usunięcie i przesunięcie wiersza zgłaszamy jak zmianę pola
+  // PasekZapisu odczytuje FormData po przerysowaniu kontrolowanych pól i zmianach listy reguł.
   const pierwszy = useRef(true)
   useEffect(() => {
     if (pierwszy.current) {
@@ -81,17 +93,19 @@ export function FormularzPrzewoznikow({
       return
     }
     formRef.current?.dispatchEvent(new Event('change', { bubbles: true }))
-  }, [wiersze])
+  }, [wiersze, odbiorWiersze])
   useEffect(() => {
-    if (stan.ok && stan.reguly) {
+    if (stan.ok && stan.reguly && stan.odbiory) {
+      zapisaneOdbiory.current = stan.odbiory.map(doOdbioru)
+      setOdbiorWiersze(zapisaneOdbiory.current)
       zapisane.current = stan.reguly.map(doWiersza)
       setWiersze(zapisane.current)
       setPotwierdzone([])
-      // po zapisie nowe reguły mają id: pasek bierze bieżący stan za zapisany (zdarzenie reset po przerysowaniu)
+      // Po zapisie pasek przyjmuje harmonogramy z bazy i reguły z nadanymi id jako stan zapisany.
       requestAnimationFrame(() => formRef.current?.dispatchEvent(new Event('reset')))
     }
   }, [stan])
-  const blad = (pole: string) => (stan.ok === false && stan.pole === pole ? stan.komunikat : undefined)
+  const blad = (pole: string) => (stan.ok === false && stan !== anulowanyBlad && stan.pole === pole ? stan.komunikat : undefined)
   const zmien = (i: number, patch: Partial<Wiersz>) => setWiersze((w) => w.map((x, j) => (j === i ? { ...x, ...patch } : x)))
   const przesun = (i: number, o: number) =>
     setWiersze((w) => {
@@ -111,10 +125,24 @@ export function FormularzPrzewoznikow({
   const aria = (pole: string) => (blad(pole) ? { 'aria-invalid': true as const, 'aria-describedby': `${pole}-blad` } : {})
 
   return (
-    <form ref={formRef} action={akcja} onReset={() => {
+    <form
+      ref={formRef}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (trwa) return
+        // Ręczne wywołanie akcji zachowuje wpisane wartości także po błędzie walidacji.
+        const dane = new FormData(e.currentTarget)
+        startTransition(() => akcja(dane))
+      }}
+      onReset={() => {
+        if (stan.ok === false) setAnulowanyBlad(stan)
+        setOdbiorWiersze(zapisaneOdbiory.current)
         setWiersze(zapisane.current)
         setPotwierdzone([])
-      }} aria-label="Przewoźnicy" className="stack">
+      }}
+      aria-label="Przewoźnicy"
+      className="stack"
+    >
       <ToastPoAkcji stan={stan} bledy={!stan.pole} />
       {/* reguła przeniesiona na inne konto: nadawanie wyłączone, co przeszło i czego brakuje (zostaje do zmiany strony) */}
       {stan.ok && stan.przeniesienie?.length ? (
@@ -151,7 +179,7 @@ export function FormularzPrzewoznikow({
             </tr>
           </thead>
           <tbody>
-            {odbiory.map((o) => (
+            {odbiorWiersze.map((o) => (
               <tr key={o.carrier}>
                 <td data-label="Przewoźnik">
                   <input type="hidden" name={`odbior-${o.carrier}-jest`} value="tak" />
@@ -160,27 +188,28 @@ export function FormularzPrzewoznikow({
                   {o.example && <span className="chip amber">przykładowe godziny</span>}
                 </td>
                 <td data-label="Dni odbioru">
-                  <fieldset className="wk">
+                  <fieldset className="wk" {...aria(`odbior-${o.carrier}-dni`)}>
                     <legend className="sr">Dni odbioru: {o.nazwa}</legend>
                     {DNI.map(([d, l]) => (
                       <label key={d}>
-                        <input type="checkbox" name={`odbior-${o.carrier}-dni`} value={d} defaultChecked={o.weekdays.includes(d)} />
+                        <input type="checkbox" name={`odbior-${o.carrier}-dni`} value={d} checked={o.weekdays.includes(d)} onChange={(e) => zmienOdbior(o.carrier, { weekdays: e.target.checked ? [...o.weekdays, d] : o.weekdays.filter((day) => day !== d) })} />
                         {l}
                       </label>
                     ))}
                   </fieldset>
+                  {pomocBledu(`odbior-${o.carrier}-dni`)}
                 </td>
                 <td data-label="Odbiór">
-                  <input className="input przew-godz" name={`odbior-${o.carrier}-od`} id={`odbior-${o.carrier}-od`} inputMode="numeric" placeholder="13:00" aria-label={`Odbiór: ${o.nazwa}`} defaultValue={o.od} {...aria(`odbior-${o.carrier}-od`)} />
+                  <input className="input przew-godz" name={`odbior-${o.carrier}-od`} id={`odbior-${o.carrier}-od`} inputMode="numeric" placeholder="13:00" aria-label={`Odbiór: ${o.nazwa}`} value={o.od} onChange={(e) => zmienOdbior(o.carrier, { od: e.target.value })} {...aria(`odbior-${o.carrier}-od`)} />
                   {pomocBledu(`odbior-${o.carrier}-od`)}
                 </td>
                 <td data-label="Wyślemy dziś do">
-                  <input className="input przew-godz" name={`odbior-${o.carrier}-wyslemy`} id={`odbior-${o.carrier}-wyslemy`} inputMode="numeric" placeholder="12:00" aria-label={`Wyślemy dziś do: ${o.nazwa}`} defaultValue={o.wyslemy} {...aria(`odbior-${o.carrier}-wyslemy`)} />
+                  <input className="input przew-godz" name={`odbior-${o.carrier}-wyslemy`} id={`odbior-${o.carrier}-wyslemy`} inputMode="numeric" placeholder="12:00" aria-label={`Wyślemy dziś do: ${o.nazwa}`} value={o.wyslemy} onChange={(e) => zmienOdbior(o.carrier, { wyslemy: e.target.value })} {...aria(`odbior-${o.carrier}-wyslemy`)} />
                   {pomocBledu(`odbior-${o.carrier}-wyslemy`)}
                 </td>
                 <td data-label="Odbiera">
                   <label className="toggle">
-                    <input type="checkbox" role="switch" name={`odbior-${o.carrier}-aktywny`} value="tak" defaultChecked={o.active} aria-label={`${o.nazwa} odbiera paczki`} />
+                    <input type="checkbox" role="switch" name={`odbior-${o.carrier}-aktywny`} value="tak" checked={o.active} onChange={(e) => zmienOdbior(o.carrier, { active: e.target.checked })} aria-label={`${o.nazwa} odbiera paczki`} />
                     <span>tak</span>
                   </label>
                 </td>
@@ -302,7 +331,7 @@ export function FormularzPrzewoznikow({
           </Przycisk>
         </p>
       </Karta>
-      <PasekZapisu oczekuje={trwa} />
+      <PasekZapisu oczekuje={trwa} zapisano={stan.ok === true} />
       <Potwierdzenie
         otwarte={doUsuniecia !== null}
         tytul="Usunąć regułę z ustawieniami technicznymi?"
