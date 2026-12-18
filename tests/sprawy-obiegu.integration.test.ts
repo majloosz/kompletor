@@ -1,16 +1,21 @@
+import type { Prisma } from '@prisma/client'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { przypnijDoKolejki } from '@/app/(panel)/pakowanie/akcje'
 import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { packingQueue } from '@/lib/pakowanie/dane'
+import { BLAD_KSEF, CZEKA_NA_KSEF } from '@/lib/fakturownia/oczekiwanie-ksef'
 import { requirePermission } from '@/lib/panel/kontekst'
+import { ZWYKLE_OCZEKIWANIE_ALLEGRO } from '@/lib/panel/sprawy-obiegu'
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { idPasujacych, licznikiPanelu } from '@/lib/panel/zamowienia-lista'
 import { packOrder } from '@/lib/rdzen/rozchod'
+import { DEFAULT_WAREHOUSE } from '@/lib/rdzen/stan'
 import { ingestOrder } from '@/lib/rdzen/zamowienia'
 import { ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA } from '@/lib/wysylka/druk-paczki'
 import { podgladKorekty, zapiszKorekteEtykiety } from '@/lib/wysylka/korekta-etykiety-dane'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 import { testDb, truncateAll } from './db'
+import { skonfigurujObiegFakturowni } from './fakturownia-obieg-atrapa'
 import { ACC, order, product, seedBase } from './rdzen-fixtures'
 
 vi.mock('server-only', () => ({}))
@@ -138,5 +143,139 @@ describe('Wymaga działania i najpilniejsze zamówienia', () => {
     expect(await zapiszKorekteEtykiety(db, s.orderId, s.id, { zakoncz: 'nowa' }, 'test')).toBeNull()
     expect((await idPasujacych(db, { widok: 'wymaga' }, 10)).razem).toBe(0)
     expect(await db.shipment.count({ where: { orderId: s.orderId, state: 'UTWORZONA' } })).toBe(1)
+  })
+})
+
+// 1.5: SKU, RES, brak PA/FS, PDF i Allegro przez `sprawyObieguNaZadanie` (dotąd tylko reguły w `lib/panel/sprawy-obiegu.test.ts`).
+// Obieg ZK włączony jak w `fakturownia-obieg.integration.test.ts`; stany rezerwacji i dokumentu zapisane wprost w bazie,
+// żeby każdy problem wywołać osobno i sprawdzić, że po naprawie znika tylko on.
+describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
+  const env = { APP_ENCRYPTION_KEY: 'aa'.repeat(32), CUSTOMER_DATA_KEYS: '1:' + 'b'.repeat(64) }
+  const konto = 'konto-testowe'
+  const sprawy = async (id: string) => (await sprawyObieguNaZadanie(db)).get(id)?.sprawy ?? []
+  const wWymaga = async (id: string) => (await idPasujacych(db, { widok: 'wymaga' }, 10)).ids.includes(id)
+
+  beforeEach(async () => {
+    await db.warehouse.updateMany({ data: { stockSource: 'KOMPLETOR', wfirmaWarehouseId: null } })
+    await skonfigurujObiegFakturowni(db, env, new Date(od.getTime() - 60_000))
+  })
+
+  async function zamowienieZk(linie: Parameters<typeof order>[0] = [{ productId: towar, qty: 1 }]) {
+    return (await ingestOrder(db, order(linie, { channel: 'ALLEGRO', createdAtChannel: od }))).orderId!
+  }
+  const rezerwacja = (orderId: string, data: { stan: 'TWORZENIE' | 'AKTYWNA' | 'BLAD'; docId?: string; lastError?: string }) =>
+    db.fakturowniaRezerwacja.create({ data: { orderId, numer: `RES-${orderId}`, pozycje: {}, providerAccountKey: konto, createdAt: od, ...data } })
+
+  /** SPAKOWANE z potwierdzoną RES i etykietą sprzed `od` — stan, w którym przebieg powinien już założyć dokument. */
+  async function spakowanePoNadaniu() {
+    const orderId = await zamowienieZk()
+    await rezerwacja(orderId, { stan: 'AKTYWNA', docId: `501-${orderId}` })
+    await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
+    const s = await db.shipment.create({ data: {
+      orderId, packageNo: 1, carrier: 'ALLEGRO', adapterKey: 'allegro.wysylam.zapis.v1', reference: `test-${orderId}`,
+      state: 'UTWORZONA', trackingNumber: `test-${orderId}`, labelFetchedAt: od, createdAt: od,
+    } })
+    return { orderId, shipmentId: s.id }
+  }
+  const dokument = (orderId: string, shipmentId: string) => db.fakturowniaDokument.create({ data: {
+    orderId, packageNo: 1, shipmentId, rezId: `501-${orderId}`, providerAccountKey: konto, localWarehouseId: DEFAULT_WAREHOUSE,
+    warehouseId: 30115, snapshot: {}, snapshotDigest: 'test',
+  } })
+
+  it('SKU: niepowiązana pozycja jest jedną sprawą (bez duplikatu z błędu RES) i znika po powiązaniu', async () => {
+    const orderId = await zamowienieZk([{ productId: towar, qty: 1 }, { offerExternalId: 'NIEPOWIAZANA', sku: 'BRAK-SKU-1', qty: 1 }])
+    expect(await db.orderLine.count({ where: { orderId, productId: null } })).toBe(1)
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'sku', powod: 'Pozycja nie jest powiązana z produktem magazynowym.', etap: 'Przyjęte zamówienie',
+    })])
+    expect(await wWymaga(orderId)).toBe(true)
+    // błąd RES z powodu tego samego SKU nie dubluje sprawy
+    await rezerwacja(orderId, { stan: 'BLAD', lastError: 'Brak towaru o SKU BRAK-SKU-1 w Fakturowni.' })
+    expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['sku'])
+    await db.orderLine.updateMany({ where: { orderId, productId: null }, data: { productId: towar } })
+    // pozycja powiązana, ale RES nadal zgłasza SKU: zostaje sprawa z rezerwacji
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'sku', powod: 'Brak jednoznacznego powiązania SKU dla rezerwacji.', etap: 'Przyjęte zamówienie', od,
+    })])
+    await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: { stan: 'AKTYWNA', docId: `501-${orderId}`, lastError: null } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+  })
+
+  it('RES: brak potwierdzenia i niezgodność są sprawą także po spakowaniu, potwierdzona RES ją usuwa', async () => {
+    const orderId = await zamowienieZk()
+    await rezerwacja(orderId, { stan: 'TWORZENIE' })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'res', powod: 'Brak potwierdzenia pełnej rezerwacji RES.', etap: 'Przyjęte zamówienie', od,
+    })])
+    expect(await wWymaga(orderId)).toBe(true)
+    await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: {
+      stan: 'AKTYWNA', docId: `501-${orderId}`, lastError: 'Wstrzymano dokument: kompletność paczki (test).',
+    } })
+    await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'res', powod: 'Sprawdź zgodność RES z paczką i etykietą.', etap: 'Fakturownia zwróciła numer RES', od,
+    })])
+    await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: { lastError: null } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+  })
+
+  it('brak PA/FS bez rekordu dokumentu: sprawa w SPAKOWANE po etykiecie, znika po założeniu dokumentu', async () => {
+    const { orderId, shipmentId } = await spakowanePoNadaniu()
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'sprzedaz', powod: 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.', etap: 'Etykieta i numer nadania', od,
+    })])
+    expect(await wWymaga(orderId)).toBe(true)
+    // znane zachowanie (1.5, otwarte): ta reguła działa tylko w SPAKOWANE
+    await db.order.update({ where: { id: orderId }, data: { status: 'ZEBRANE' } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+    await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
+    // świeży rekord dokumentu bez błędu to zwykły przebieg, nie sprawa
+    await dokument(orderId, shipmentId)
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+  })
+
+  it('dokument: sprzedaż, WZ, PDF i Allegro po kolei; oczekiwanie na KSeF i weryfikację Allegro nie jest sprawą', async () => {
+    const { orderId, shipmentId } = await spakowanePoNadaniu()
+    await dokument(orderId, shipmentId)
+    const zmien = (data: Prisma.FakturowniaDokumentUpdateManyMutationInput) => db.fakturowniaDokument.updateMany({ where: { shipmentId }, data })
+
+    await zmien({ state: 'OCZEKUJE_NA_SPRZEDAZ', releaseStartedAt: od, saleStartedAt: od, deliveryError: 'Fakturownia odrzuciła sprzedaż (test).' })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'sprzedaz', powod: 'Brak potwierdzenia wystawienia PA lub FS.', etap: 'Zwolniona rezerwacja RES', od,
+    })])
+    expect(await wWymaga(orderId)).toBe(true)
+    // sprawa dokumentu z błędem zostaje po zmianie statusu zamówienia
+    await db.order.update({ where: { id: orderId }, data: { status: 'WYSLANE' } })
+    expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['sprzedaz'])
+    await db.order.update({ where: { id: orderId }, data: { status: 'SPAKOWANE' } })
+
+    await zmien({ wzStartedAt: od })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'sprzedaz', powod: 'Sprzedaż istnieje, lecz brakuje potwierdzenia WZ.', etap: 'Dokument sprzedaży w Fakturowni',
+    })])
+
+    await zmien({ state: 'UZGODNIONY', deliveryError: CZEKA_NA_KSEF })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+    await zmien({ deliveryError: BLAD_KSEF })
+    expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['ksef'])
+
+    await zmien({ deliveryError: 'Fakturownia nie zwróciła PDF (test).' })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'pdf', powod: 'Brakuje PDF dokumentu sprzedaży.', etap: 'PA lub FS i WZ potwierdzone w Fakturowni',
+    })])
+
+    await zmien({ pdfSavedAt: od, allegroStartedAt: od, deliveryError: 'Allegro odrzuciło dokument (test).' })
+    expect(await sprawy(orderId)).toEqual([expect.objectContaining({
+      rodzaj: 'allegro', powod: 'Allegro odrzuciło dokument sprzedaży.', etap: 'PDF zapisany w Kompletorze', od,
+    })])
+    await zmien({ deliveryError: 'Allegro nie odpowiada (test).' })
+    expect((await sprawy(orderId))[0]?.powod).toBe('Allegro nie potwierdziło przyjęcia dokumentu sprzedaży.')
+    await zmien({ deliveryError: ZWYKLE_OCZEKIWANIE_ALLEGRO })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+
+    await zmien({ deliveryError: null, allegroDocumentId: 'allegro-dok-1', completedAt: new Date() })
+    await db.order.update({ where: { id: orderId }, data: { status: 'WYSLANE' } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+    expect(await wWymaga(orderId)).toBe(false)
   })
 })
