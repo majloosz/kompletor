@@ -139,7 +139,10 @@ Do tej chwili nic się nie zmienia: konta „Tylko podgląd” prowadzi BaseLink
   wychodzi. Firma bez wFirmy i bez programu do faktur wysyła i zamyka zamówienia bez faktury, a towar schodzi ze stanu
   przy „Do wysyłki” ([Stan magazynu i dokumenty sprzedaży](dokumenty-sprzedazy.md)).
 - Nie tworzy przesyłek ani etykiet: numer nadania przy „Wysłane” trafia do historii zamówienia, a do sklepu tylko
-  przy włączonym zapisie numerów nadania (jak wyżej). Podgląd
+  przy włączonym zapisie numerów nadania (jak wyżej). **Wyjątek od 2026-12-18 (pilotaż, decyzja Miłosza): tryb nadania
+  bez blokad** (`NADANIE_BEZ_BLOKAD`, domyślnie włączony) pozwala nadać przesyłkę przyciskiem także na koncie „Tylko
+  podgląd” i bez `EKRANY_PRACA`; BaseLinker może wtedy nadać tę samą paczkę drugi raz. Wyłączenie: `NADANIE_BEZ_BLOKAD=0`
+  ([Przesyłki](przesylki.md), „Tryb nadania bez blokad”). Podgląd
   przesyłki na karcie pokazuje „Podgląd nieaktualny”, gdy zamówienie zmieniło się po jego policzeniu.
 - Nie wysyła maili ani powiadomień do klienta.
 - Nie pokazuje danych klienta: zmiana statusu ich nie potrzebuje.

@@ -16,6 +16,9 @@ export default defineConfig(({ mode }) => ({
     exclude: ['node_modules/**', '.next/**', 'agent-druku/**', ...(mode === 'unit' ? ['**/*.integration.test.ts'] : [])],
     globalSetup: mode === 'unit' ? [] : ['./tests/global-setup.ts'],
     fileParallelism: mode === 'unit',
+    // tryb nadania bez blokad (pilotaż 2026-12-18, lib/wysylka/bez-blokad.ts) jest domyślnie włączony na produkcji;
+    // testy domyślnie sprawdzają pełne blokady (ZK, tryb konta), a tryb bez blokad włączają same (vi.stubEnv)
+    env: { NADANIE_BEZ_BLOKAD: '0' },
     // reset bazy w beforeEach zakłada też firmy testowe (ok. 1,5–3 s, pod obciążeniem więcej)
     ...(mode === 'unit' ? {} : { hookTimeout: 60_000, testTimeout: 30_000 }),
   },

@@ -61,11 +61,30 @@ Aby dodać reguły, dopisz `--wykonaj --srodowisko sandbox` dla firmy testowej a
 
 Przycisk widać zawsze, gdy zamówienie ma przesyłkę. Jest nieaktywny, a pod nim stoi powód, gdy:
 
-1. konto sklepu jest w trybie „Tylko podgląd” (przesyłki nadaje wtedy BaseLinker, a druga przesyłka z Kompletora byłaby podwójną, płatną etykietą). Firma przechodząca z BaseLinkera potrzebuje też włączonej pracy na serwerze Kompletora (robi to administrator); do tego czasu powód mówi o serwerze, także przy zamówieniach ręcznych;
+1. konto sklepu jest w trybie „Tylko podgląd” (przesyłki nadaje wtedy BaseLinker, a druga przesyłka z Kompletora byłaby podwójną, płatną etykietą). Firma przechodząca z BaseLinkera potrzebuje też włączonej pracy na serwerze Kompletora (robi to administrator); do tego czasu powód mówi o serwerze, także przy zamówieniach ręcznych. **W trybie nadania bez blokad (pilotaż od 2026-12-18, opis niżej) ten punkt nie obowiązuje;**
 2. moduł przewoźnika w Ustawienia → Wysyłka i druk → Przewoźnicy tylko liczy przesyłkę (wersja „podgląd”), a nie ją tworzy;
 3. nadawanie u przewoźnika jest wyłączone w ustawieniach przewoźnika (`zapisWlaczony`). Włącza je właściciel firmy po teście na koncie testowym przewoźnika;
 4. zamówienie czeka na płatność, jest anulowane, wysłane albo do wyjaśnienia;
 5. firma nie ma reguły dla przewoźnika i modułu wysyłki zamówienia (np. reguła DPD przestawiona na inny moduł po przyjęciu zamówienia): powód każe sprawdzić Ustawienia → Wysyłka i druk → Przewoźnicy.
+
+Przy pełnych blokadach (`NADANIE_BEZ_BLOKAD=0`, opis niżej) przycisk jest też nieaktywny, gdy zamówienie jest w obiegu ZK i czeka na RES w Fakturowni albo nie jest jeszcze spakowane.
+
+### Tryb nadania bez blokad (pilotaż, od 2026-12-18)
+
+**Tryb testowy/pilotażowy na życzenie Miłosza z 2026-12-18, do ponownego wyłączenia później.** Na teście stanowiska druku drukarka działała, ale przycisk gabarytu nie tworzył przesyłki, bo zamówienie było w ZK. Decyzja: operator ma móc przyciskiem wygenerować przesyłkę i etykietę bez blokad obiegu.
+
+Gdy tryb jest włączony (domyślnie tak, bez żadnego ustawienia), nadanie **nie sprawdza**:
+
+- obiegu ZK: „Zamówienie czeka w ZK…”, „Czeka na potwierdzenie pełnej rezerwacji RES w Fakturowni”, „ZK: przed nadaniem spakuj zamówienie”, „Rozpoczęty obieg ZK został wstrzymany…”;
+- trybu konta sprzedaży: „Tylko podgląd” (konto w cieniu), brak `EKRANY_PRACA` na serwerze („praca nie jest jeszcze włączona”), zła wartość `EKRANY_PRACA`, zamówienie bez konta sprzedaży.
+
+Dotyczy każdej drogi przez host przesyłek: przyciski automatycznych akcji (gabaryty) na stanowisku pakowania i na karcie, „Utwórz przesyłkę” na karcie i akcja masowa „Utwórz przesyłki”. Brak rezerwacji, dokumentu sprzedaży i faktury nigdy nie blokował samego nadania; ZK w tym trybie też nie.
+
+Tryb **nie zmienia** niczego poza tym: zamówienie w ZK dostaje przesyłkę i etykietę, a jego status zostaje (bez „Do wysłania”), dokumenty i stany magazynowe idą swoją drogą, zapis statusu do WooCommerce i marketplace bez zmian. Zostają: jedna aktywna przesyłka na paczkę (ponowne kliknięcie po sukcesie pokazuje istniejącą przesyłkę; po błędzie przewoźnika ponowienie idzie tą samą referencją), przełącznik „Nadawanie z Kompletora” przy regule przewoźnika, konto przewoźnika wyłączone, moduł „tylko podgląd”, zamówienie anulowane / nieopłacone / wysłane / odbiór osobisty, błędy danych paczki (punkt, telefon, wymiary) i ostrzeżenia do zaznaczenia.
+
+**Ryzyko:** konto w trybie „Tylko podgląd” zwykle nadaje dziś BaseLinker. W trybie bez blokad przycisk w Kompletorze też nada, więc ta sama paczka może dostać dwie płatne etykiety (jedną z BaseLinkera, jedną z Kompletora). Na kontach w cieniu klikaj nadanie tylko świadomie.
+
+**Wyłączenie (powrót do pełnych blokad):** ustaw `NADANIE_BEZ_BLOKAD=0` w zmiennych środowiska serwera (web **i** worker) i zrestartuj oba procesy. Ponowne włączenie: usuń zmienną albo ustaw `NADANIE_BEZ_BLOKAD=1`. Na stałe: w `lib/wysylka/bez-blokad.ts` zmień `NADANIE_BEZ_BLOKAD_DOMYSLNIE` na `false` (albo usuń plik i jego dwa użycia w `lib/wysylka/nadanie.ts`). Testy (`vitest.config.mts`) domyślnie działają z `NADANIE_BEZ_BLOKAD=0`, a tryb bez blokad sprawdza `tests/nadanie-bez-blokad.integration.test.ts`.
 
 ## Co się dzieje po kliknięciu
 

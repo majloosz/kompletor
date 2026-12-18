@@ -114,6 +114,7 @@ Przy błędach wyłączyć nowe automatyczne nadawanie, pozostawić ręczne przy
 - Zacznij od podglądu importu i trybu „Suchy przebieg” Fakturowni. Suchy przebieg służy do sprawdzenia planu. Próby zapisu RES, sprzedaży i przekazania dokumentu wykonaj osobno w środowisku testowym.
 - Do próby zapisów włącz „Zakładaj i zwalniaj rezerwacje”, „Obieg ZK i automatyczna sprzedaż po nadaniu” oraz tryb „Zapis w Kompletorze i Fakturowni”. Przełącznik obiegu uruchamia też automat dokumentów. Ustaw tryb „Praca” na jednym koncie pilotażowym. Dla Allegro sprawdź adapter z włączonym zapisem i uprawnienia do zapisu zamówień. Base pozostaje poza operacjami obsługiwanymi przez Kompletor na tym koncie.
 - Sprawdź zapisany profil paczki, wagę, wymiary, usługę i pobranie oraz format etykiety i drukarkę. Dla Allegro potwierdź akceptację domeny PDF PA na koncie pilotażowym.
+- **Tryb nadania bez blokad (od 18.12.2026, decyzja Miłosza, do wyłączenia później).** Nadanie przyciskiem (gabaryt na stanowisku, karta, akcja masowa) nie czeka na RES, spakowanie ani tryb konta: krok 3 można wykonać w ZK przed potwierdzeniem RES i przed „Spakowane”. Reszta obiegu bez zmian: zbieranie i spakowanie dalej wymagają RES, dokument powstaje dopiero po potwierdzonym RES i spakowaniu (używa wtedy istniejącej przesyłki), a „Wysłane” dalej pilnuje `blokadaWysylkiZk`. Zamówienie z przesyłką zostaje w ZK do czasu tych kroków. Wyłączenie: `NADANIE_BEZ_BLOKAD=0` w web i worker ([Przesyłki](przesylki.md), „Tryb nadania bez blokad”).
 
 ## Przeniesienie ustawień z Base
 

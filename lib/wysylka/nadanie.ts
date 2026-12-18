@@ -2,7 +2,9 @@
 // etykieta i „Do wysłania”. JEDYNE miejsce poza adapterami, które woła `createShipment` i `getLabel` (strażniki w
 // lib/adaptery/dpd.test.ts i inpost.test.ts).
 //
-// Bramki (każda z powodem dla ekranu, przycisk zostaje widoczny):
+// Bramki (każda z powodem dla ekranu, przycisk zostaje widoczny). UWAGA: w trybie bez blokad (pilotaż, decyzja
+// Miłosza 2026-12-18, lib/wysylka/bez-blokad.ts, domyślnie włączony, wyłącza NADANIE_BEZ_BLOKAD=0) bramka 2 i obieg
+// ZK nie są sprawdzane; idempotencja i bramki 1 i 3 zostają:
 //   1. zamówienie dotyczy przesyłki (nie anulowane, nie odbiór osobisty, ma przewoźnika) i jest w statusie nadania;
 //   2. konto kanału w trybie PRACA na instancji z EKRANY_PRACA=1 (konto w cieniu nadaje BaseLinker: druga przesyłka
 //      z Kompletora byłaby podwójną, płatną etykietą);
@@ -66,6 +68,7 @@ import { problemTelefonu } from './telefon'
 import { profilePaczki } from './profile-paczki-baza'
 import { gabarytProfilu, odczytajProfile, poprawnaRecznaPaczka, profilDlaModulu, recznaDlaModulu, type ProfilPaczki, type RecznaPaczka } from './profil-paczki'
 import { czyWielePaczekShipx, uslugaShipx } from './inpost'
+import { nadanieBezBlokad } from './bez-blokad'
 import { obiekt } from '../pomocniki/json'
 import { CARRIER_LABEL, numerDoPokazaniaPelny } from '../panel/format'
 import { nazwyOsobFirmy } from '../panel/ustawienia-rezerwacji'
@@ -277,12 +280,16 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
     return zRegula(`Moduł „${modul}” tylko liczy przesyłkę, nie nadaje jej. Do nadawania z Kompletora potrzebna jest wersja modułu z tworzeniem przesyłek (Ustawienia → Wysyłka i druk → Przewoźnicy).`)
   if (WYSYLAM_KEY_RE.test(key) && z.channel !== 'ALLEGRO') return zRegula('Wysyłam z Allegro nadaje tylko zamówienia z Allegro: dla tego zamówienia ustaw innego przewoźnika w Ustawienia → Wysyłka i druk → Przewoźnicy.')
   if (!STATUSY_NADANIA.includes(z.status)) return zRegula(z.status === 'NOWE' ? 'Zamówienie czeka na płatność: przesyłkę tworzy się po opłaceniu.' : 'W tym statusie zamówienia przesyłki się nie tworzy.')
-  const tryb = await bramkaTrybu(db, z, deps, 'nadawanie')
-  if (tryb) return zRegula(tryb)
-  const zk = await powodNadaniaZk(db, orderId, z.status)
-  if (zk) return zRegula(zk)
+  // TRYB BEZ BLOKAD (pilotaż, decyzja Miłosza 2026-12-18, lib/wysylka/bez-blokad.ts): bez bramki trybu konta
+  // (CIEN/PRACA, EKRANY_PRACA) i obiegu ZK. Ponowne włączenie: NADANIE_BEZ_BLOKAD=0.
+  if (!nadanieBezBlokad()) {
+    const tryb = await bramkaTrybu(db, z, deps, 'nadawanie')
+    if (tryb) return zRegula(tryb)
+    const zk = await powodNadaniaZk(db, orderId, z.status)
+    if (zk) return zRegula(zk)
+  }
   if (regula.config['zapisWlaczony'] !== true)
-    return zRegula(`Nadawanie przez „${modul}” jest wyłączone w ustawieniach przewoźnika. Włącza je właściciel firmy po teście na koncie testowym przewoźnika.`)
+    return zRegula(`Nadawanie przez „${modul}” jest wyłączone w ustawieniach przewoźnika (Ustawienia → Wysyłka i druk → Przewoźnicy → Konta przewoźników → przełącznik „Nadawanie z Kompletora” przy tej regule). Włącza je właściciel firmy po teście na koncie testowym przewoźnika.`)
   return zRegula(null)
 }
 
@@ -489,7 +496,8 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     // bez zmiany danych odbiorcy (odbiór osobisty, Wysyłam z Allegro, inny moduł): bramka liczyła starego przewoźnika
     const swiezy = await tx.order.findUnique({ where: { id: o.id }, select: { status: true, carrier: true, shippingModule: true, flags: true, deliveryMethod: true, paymentMethod: true, currency: true } })
     if (!swiezy || swiezy.carrier !== b.carrier || sposobWysylki(swiezy) !== sposobWysylki(o) || ((p.parcel.profilPaczkiId || z.recznaPaczka) && swiezy.deliveryMethod !== o.deliveryMethod)) return { zmianaSposobu: true as const }
-    const zk = await powodNadaniaZk(tx, o.id, swiezy.status)
+    // tryb bez blokad (lib/wysylka/bez-blokad.ts, 2026-12-18): ZK nie zatrzymuje rezerwacji przesyłki
+    const zk = nadanieBezBlokad() ? null : await powodNadaniaZk(tx, o.id, swiezy.status)
     if (zk) return { blokadaZk: zk }
     if ((p.parcel.profilPaczkiId || z.recznaPaczka) && (swiezy.paymentMethod !== o.paymentMethod || swiezy.currency !== o.currency)) return { zmianaPlatnosci: true as const }
     let profil: ProfilPaczki | null = z.recznaPaczka ? {
