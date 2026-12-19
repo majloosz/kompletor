@@ -15,6 +15,36 @@ export const CZAS_NA_PRZEBIEG_MS = 4 * 60_000
 export const ZWYKLE_OCZEKIWANIE_ALLEGRO = 'Oczekiwanie na weryfikację PDF przez Allegro.'
 const STARE_OCZEKIWANIE = 'Oczekiwanie na potwierdzenie sprzedaży, WZ lub KSeF w Fakturowni.'
 
+export const POWOD_NIEPOWIAZANEJ_POZYCJI = 'Pozycja nie jest powiązana z produktem magazynowym.'
+
+export type PozycjaBezProduktu = { qty: number; qtyRejected: number; updatedAt: Date }
+export type RezerwacjaSku = Pick<FakturowniaRezerwacja, 'stan' | 'docId' | 'lastError' | 'updatedAt'>
+
+/**
+ * Czy Fakturownia zna SKU niepowiązanych pozycji — tylko z danych zapisanych w Kompletorze, bez pytania Fakturowni.
+ * Jedyny lokalny dowód to RES obiegu ZK potwierdzona dla tego zamówienia: przy jej zakładaniu `pelnePozycjeZk` bierze
+ * pozycje bez produktu po SKU z kanału, a `mapujPozycjeZk` odrzuca każde SKU bez jednoznacznego towaru w Fakturowni.
+ * Warunki: zapis potwierdzenia ZK w `Order.flags.fakturowniaZk` (`dowodDocId`) wskazuje ten sam RES, RES bez błędu
+ * i aktywna (albo zwalniana/zwolniona przy istniejącym dokumencie sprzedaży, który też mapuje SKU w Fakturowni),
+ * a żadna niepowiązana pozycja nie zmieniła się po ostatnim zapisie RES (np. nowe SKU dopisane w kanale później).
+ * RES spoza obiegu ZK pomija pozycje bez produktu, więc nie jest dowodem (nie ma zapisu `fakturowniaZk`).
+ */
+export function skuZnaneWFakturowni(linie: readonly PozycjaBezProduktu[], r: RezerwacjaSku | undefined, dowodDocId: unknown, maDokument: boolean): boolean {
+  if (!r?.docId || r.lastError || dowodDocId !== r.docId) return false
+  if (r.stan !== 'AKTYWNA' && !(maDokument && (r.stan === 'ZWALNIANIE' || r.stan === 'ZWOLNIONA'))) return false
+  return linie.every((l) => l.updatedAt.getTime() <= r.updatedAt.getTime())
+}
+
+/**
+ * Sprawa SKU z niepowiązanej pozycji (decyzja Miłosza 18.12.2026: także poza obiegiem ZK). Decyzja 4b z 19.12.2026:
+ * SKU znane w Fakturowni (`skuZnaneWFakturowni`) to nie problem, więc wtedy sprawy nie ma.
+ */
+export function sprawaSku(linie: readonly PozycjaBezProduktu[], r: RezerwacjaSku | undefined, dowodDocId: unknown, maDokument: boolean, od: Date): SprawaObiegu | null {
+  const aktywne = linie.filter((l) => l.qty > l.qtyRejected)
+  if (!aktywne.length || skuZnaneWFakturowni(aktywne, r, dowodDocId, maDokument)) return null
+  return { rodzaj: 'sku', powod: POWOD_NIEPOWIAZANEJ_POZYCJI, etap: 'Przyjęte zamówienie', od }
+}
+
 export function sprawaRezerwacji(r: Pick<FakturowniaRezerwacja, 'createdAt' | 'stan' | 'docId' | 'lastError'> | undefined, admittedAt: Date, now: Date): SprawaObiegu | null {
   if (r?.stan === 'ZWOLNIONA' || (r?.stan === 'AKTYWNA' && !r.lastError && r.docId)) return null
   const od = r?.createdAt ?? admittedAt

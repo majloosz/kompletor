@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BLAD_KSEF, CZEKA_NA_KSEF, stanKsefFakturowni } from '../fakturownia/oczekiwanie-ksef'
 import { stanDrukuEtykiety } from '../wysylka/stan-druku-etykiety'
 import { POWOD_WSTRZYMANIA_ODLOZONEJ } from '../wysylka/druk-paczki'
-import { CZAS_NA_PRZEBIEG_MS, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, ZWYKLE_OCZEKIWANIE_ALLEGRO, type DrukSprawy, type PrzesylkaSprawy } from './sprawy-obiegu'
+import { CZAS_NA_PRZEBIEG_MS, POWOD_NIEPOWIAZANEJ_POZYCJI, skuZnaneWFakturowni, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, sprawaSku, ZWYKLE_OCZEKIWANIE_ALLEGRO, type DrukSprawy, type PrzesylkaSprawy } from './sprawy-obiegu'
 
 const od = new Date('2026-12-10T09:00:00Z')
 const now = new Date('2026-12-10T09:20:00Z')
@@ -22,6 +22,45 @@ describe('sprawy obiegu wysyłki', () => {
     expect(sprawaRezerwacji(undefined, od, now)?.rodzaj).toBe('res')
     expect(sprawaRezerwacji(undefined, od, od)).toBeNull()
     expect(sprawaRezerwacji({ stan: 'AKTYWNA', docId: 'res', lastError: null, createdAt: od }, od, now)).toBeNull()
+  })
+
+  describe('sprawa SKU z niepowiązanej pozycji (decyzja 4b z 19.12.2026)', () => {
+    const potem = new Date(od.getTime() + 60_000)
+    const linia = { qty: 1, qtyRejected: 0, updatedAt: od }
+    const res = { stan: 'AKTYWNA' as const, docId: '501', lastError: null, updatedAt: od }
+
+    it('SKU nieznane nigdzie: sprawa jest (bez RES, RES bez potwierdzenia, z błędem albo spoza obiegu ZK)', () => {
+      const sprawa = { rodzaj: 'sku', powod: POWOD_NIEPOWIAZANEJ_POZYCJI, etap: 'Przyjęte zamówienie', od }
+      expect(sprawaSku([linia], undefined, undefined, false, od)).toEqual(sprawa)
+      expect(sprawaSku([linia], { ...res, stan: 'TWORZENIE', docId: null }, undefined, false, od)).toEqual(sprawa)
+      expect(sprawaSku([linia], { ...res, stan: 'BLAD', docId: null, lastError: 'SKU X nie ma jednoznacznego towaru' }, undefined, false, od)).toEqual(sprawa)
+      expect(sprawaSku([linia], { ...res, lastError: 'Wstrzymano dokument' }, '501', false, od)).toEqual(sprawa)
+      // RES spoza obiegu ZK (bez zapisu `fakturowniaZk`) pomija pozycje bez produktu: nie jest dowodem
+      expect(sprawaSku([linia], res, undefined, false, od)).toEqual(sprawa)
+      // zapis potwierdzenia innego RES
+      expect(sprawaSku([linia], res, '777', false, od)).toEqual(sprawa)
+    })
+
+    it('SKU znane w Fakturowni (potwierdzona RES obiegu ZK): bez sprawy', () => {
+      expect(skuZnaneWFakturowni([linia], res, '501', false)).toBe(true)
+      expect(sprawaSku([linia], res, '501', false, od)).toBeNull()
+      // po sprzedaży RES jest zwalniana: dokument sprzedaży też mapuje SKU w Fakturowni
+      expect(sprawaSku([linia], { ...res, stan: 'ZWOLNIONA', updatedAt: potem }, '501', true, od)).toBeNull()
+      expect(sprawaSku([linia], { ...res, stan: 'ZWALNIANIE' }, '501', true, od)).toBeNull()
+    })
+
+    it('zwolniona RES bez dokumentu sprzedaży albo pozycja zmieniona po RES: sprawa wraca', () => {
+      expect(sprawaSku([linia], { ...res, stan: 'ZWOLNIONA' }, '501', false, od)?.rodzaj).toBe('sku')
+      // np. nowe SKU dopisane w kanale po potwierdzeniu RES — Fakturownia mogła go nie sprawdzić
+      expect(sprawaSku([linia, { ...linia, updatedAt: potem }], res, '501', false, od)?.rodzaj).toBe('sku')
+    })
+
+    it('pozycja w całości odrzucona albo brak niepowiązanych pozycji: bez sprawy', () => {
+      expect(sprawaSku([{ ...linia, qtyRejected: 1 }], undefined, undefined, false, od)).toBeNull()
+      expect(sprawaSku([], undefined, undefined, false, od)).toBeNull()
+      // odrzucona pozycja zmieniona po RES nie przywraca sprawy, gdy pozostałe są znane
+      expect(sprawaSku([linia, { qty: 1, qtyRejected: 1, updatedAt: potem }], res, '501', false, od)).toBeNull()
+    })
   })
 
   it('pokazuje kolejno brak sprzedaży, brak PDF i odrzucenie w Allegro', () => {

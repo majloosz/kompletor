@@ -3,7 +3,7 @@ import { cache } from 'react'
 import { organizationIdOf } from '../db'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { NIE_ZLECONO_ETYKIETY } from '../druk/klucz-etykiety'
-import { KANALY_OBIEGU_ZK, obiegZkWlaczony } from '../fakturownia/obieg-zk'
+import { dowodZk, KANALY_OBIEGU_ZK, obiegZkWlaczony } from '../fakturownia/obieg-zk'
 import { STATUSY_REZERWACJI } from '../fakturownia/rezerwacje'
 import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from '../fakturownia/ustawienia'
 import { numerListy } from '../karta/opis'
@@ -11,7 +11,7 @@ import { terminKolejki } from '../pakowanie/kolejka'
 import { aktualneZlecenieEtykiety, decyzjaDruku, ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, statusEtykiety } from '../wysylka/druk-paczki'
 import { ZAMKNIETO_KOREKTE_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY } from '../wysylka/korekta-etykiety'
 import { obiekt } from '../pomocniki/json'
-import { CZAS_NA_PRZEBIEG_MS, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, type SprawaObiegu } from './sprawy-obiegu'
+import { CZAS_NA_PRZEBIEG_MS, sprawaDokumentu, sprawaDruku, sprawaPrzesylki, sprawaRezerwacji, sprawaSku, type SprawaObiegu } from './sprawy-obiegu'
 import { daneTerminowNaZadanie } from './termin-wysylki-dane'
 import { STATUSY_PRZED_WYSYLKA } from './termin-wysylki'
 
@@ -104,10 +104,11 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
       select: {
         id: true, externalId: true, channelNumber: true, cardNo: true, channel: true, channelAccountId: true, carrier: true, blOrderId: true, status: true,
         paymentState: true, createdAtChannel: true, createdAt: true, channelDispatchDue: true,
-        lines: { where: { productId: null, removed: false }, select: { qty: true, qtyRejected: true } },
+        flags: true,
+        lines: { where: { productId: null, removed: false }, select: { qty: true, qtyRejected: true, updatedAt: true } },
         carrierShipments: { where: aktywnaPrzesylka, select: przesylka },
         fakturowniaDokument: { select: dokument },
-        fakturowniaRezerwacje: { select: { stan: true, docId: true, lastError: true, createdAt: true }, take: 1 },
+        fakturowniaRezerwacje: { select: { stan: true, docId: true, lastError: true, createdAt: true, updatedAt: true }, take: 1 },
         events: {
           where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
           select: { kind: true, data: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -134,10 +135,9 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
     const przyjecie = o.events.find((e) => e.kind === 'PRZYJETE')
     const wZk = przyjecie && konta.some((k) => k.channel === o.channel && k.channelAccountId === o.channelAccountId)
     const oczekujeNaRes = (statusySku as readonly string[]).includes(o.status)
-    if (oczekujeNaRes && o.lines.some((l) => l.qty > l.qtyRejected)) {
-      dodaj({ rodzaj: 'sku', powod: 'Pozycja nie jest powiązana z produktem magazynowym.', etap: 'Przyjęte zamówienie', od: o.createdAt })
-    }
     const r = o.fakturowniaRezerwacje[0]
+    // decyzja 4b (19.12.2026): SKU znane w Fakturowni (potwierdzona RES obiegu ZK) nie jest sprawą
+    if (oczekujeNaRes) dodaj(sprawaSku(o.lines, r, dowodZk(o)['docId'], !!o.fakturowniaDokument, o.createdAt))
     const zdarzeniaDruku = o.events.filter((e) => e.kind === ETYKIETA_ODLOZONA || e.kind === ETYKIETA_POTWIERDZONA || e.kind === ETYKIETA_WZNOWIONA || e.kind === NIE_ZLECONO_ETYKIETY)
     const jobs = drukPoZamowieniu.get(o.id) ?? []
     // ta sama reguła co `paczkaOdlozona` (bez NIE_ZLECONO_ETYKIETY): odłożona paczka wstrzymuje sprzedaż i numer przesyłki
