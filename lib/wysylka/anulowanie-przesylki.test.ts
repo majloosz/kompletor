@@ -12,7 +12,7 @@ import { odmowaAnulowania, przewoznikAnuluje, RECZNA_KEY } from './nadanie'
 const dzis = new Date('2026-12-19T09:00:00Z')
 const przesylka = { id: 'p1', state: 'UTWORZONA', externalRef: 'ext-1', pickupCarrierKey: null, handedOverAt: null }
 const zamowienie = { status: 'SPAKOWANE', fakturowniaDokument: null }
-const doAnulowania = { adapterKey: ALLEGRO_WYSYLAM_ZAPIS_KEY, state: 'UTWORZONA', externalRef: 'ext-1', extraNo: 0 } as const
+const doAnulowania = { adapterKey: ALLEGRO_WYSYLAM_ZAPIS_KEY, state: 'UTWORZONA', externalRef: 'ext-1', extraNo: 0, handedOverAt: null, pickupCarrierKey: null } as const
 
 describe('przewoźnik anuluje z Kompletora (manifest shipment.cancel)', () => {
   it.each([
@@ -93,10 +93,17 @@ describe('odmowa anulowania po stronie serwera (odmowaAnulowania)', () => {
     expect(odmowaAnulowania(doAnulowania, { status })).toBeNull()
   })
 
-  it('obecna różnica z przyciskiem: przekazanie kurierowi blokuje przycisk, ale nie regułę serwera (decyzja Miłosza)', () => {
-    expect(moznaAnulowacPaczke({ ...przesylka, handedOverAt: dzis }, zamowienie)).toBe(false)
-    // serwer nie zna `handedOverAt` ani `pickupCarrierKey`; usługę Allegro odrzuca dopiero adapter Wysyłam z Allegro
-    expect(odmowaAnulowania(doAnulowania, { status: 'SPAKOWANE' })).toBeNull()
+  it('paczka przekazana kurierowi: odmowa także przed statusem Wysłane i dla dosyłki', () => {
+    expect(odmowaAnulowania({ ...doAnulowania, handedOverAt: dzis })).toMatch(/przekazana kurierowi/)
+    expect(odmowaAnulowania({ ...doAnulowania, handedOverAt: dzis, extraNo: 1 }, { status: 'SPAKOWANE' })).toMatch(/przekazana kurierowi/)
+  })
+
+  it('usługa Allegro: odmowa przed pytaniem przewoźnika', () => {
+    expect(odmowaAnulowania({ ...doAnulowania, pickupCarrierKey: 'ALLEGRO' })).toMatch(/usługi Allegro/)
+  })
+
+  it('paczka przed przekazaniem, usługa InPost: można pytać przewoźnika', () => {
+    expect(odmowaAnulowania({ ...doAnulowania, pickupCarrierKey: 'INPOST' }, { status: 'SPAKOWANE' })).toBeNull()
   })
 })
 

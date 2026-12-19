@@ -343,8 +343,24 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     expect(fake.created).toHaveLength(2)
   })
 
+  it('paczka przekazana kurierowi przed Wysłane: odmowa bez żądania do Allegro', async () => {
+    await regula()
+    fake.carrierForNew = 'INPOST'
+    const id = await zamowienie()
+    expect((await utworz(id)).wynik).toBe('UTWORZONA')
+    const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
+    await db.shipment.update({ where: { id: s.id }, data: { handedOverAt: T0 } })
+    expect((await widokPrzesylki(db, id))?.moznaAnulowac).toBe(false)
+    const przed = fake.requests.length
+    expect(await anulujPrzesylke(db, s.id, { userId: 'u-test', deps: deps() })).toMatchObject({ wynik: 'ODMOWA', komunikat: expect.stringMatching(/przekazana kurierowi/) })
+    expect(fake.requests.length).toBe(przed)
+    expect(fake.cancelCommands.size).toBe(0)
+    expect(await db.shipment.findUniqueOrThrow({ where: { id: s.id } })).toMatchObject({ state: 'UTWORZONA' })
+  })
+
   it('konto przełączone z powrotem na cień — anulowanie odmawia bez żądania do Allegro', async () => {
     await regula()
+    fake.carrierForNew = 'INPOST'
     const id = await zamowienie()
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
@@ -414,7 +430,9 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     expect((await utworz(id)).wynik).toBe('UTWORZONA')
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id } })
     expect((await widokPrzesylki(db, id))?.moznaAnulowac).toBe(false)
-    expect(await anulujPrzesylke(db, s.id, { userId: 'u-test', deps: deps() })).toMatchObject({ wynik: 'BLAD' })
+    const przed = fake.requests.length
+    expect(await anulujPrzesylke(db, s.id, { userId: 'u-test', deps: deps() })).toMatchObject({ wynik: 'ODMOWA', komunikat: expect.stringMatching(/usługi Allegro/) })
+    expect(fake.requests.length).toBe(przed)
     expect(fake.cancelCommands.size).toBe(0)
     expect(await db.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { state: true } })).toEqual({ state: 'UTWORZONA' })
   })

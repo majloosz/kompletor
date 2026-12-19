@@ -21,10 +21,20 @@ export function stanKorektyEtykiety(
   return nowa?.labelFetchedAt && nowa.trackingNumber && nowa.trackingNumber !== stara.trackingNumber ? 'NOWA_GOTOWA' : 'CZEKA_NA_NOWA'
 }
 
+/** Odmowa wynikająca z danych samej przesyłki, wspólna dla przycisku i serwera. */
+export function odmowaAnulowaniaPaczki(
+  s: { state: string; externalRef: string | null; pickupCarrierKey: string | null; handedOverAt: Date | null },
+): string | null {
+  if (s.state !== 'UTWORZONA' || !s.externalRef) return 'Anuluje się tylko utworzoną przesyłkę.'
+  if (s.handedOverAt) return 'Paczka jest już przekazana kurierowi: anulowanie tylko w panelu przewoźnika.'
+  if (s.pickupCarrierKey === 'ALLEGRO') return 'Tej usługi Allegro nie można anulować z Kompletora.'
+  return null
+}
+
 export function moznaAnulowacPaczke(
   s: { id: string; state: string; externalRef: string | null; pickupCarrierKey: string | null; handedOverAt: Date | null },
   o: { status: string; fakturowniaDokument: { shipmentId: string } | null },
 ): boolean {
-  return s.state === 'UTWORZONA' && !!s.externalRef && s.pickupCarrierKey !== 'ALLEGRO' && !s.handedOverAt &&
+  return odmowaAnulowaniaPaczki(s) === null &&
     o.status !== 'WYSLANE' && o.status !== 'ODEBRANE' && o.fakturowniaDokument?.shipmentId !== s.id
 }
