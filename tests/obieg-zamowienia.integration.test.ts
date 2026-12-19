@@ -25,6 +25,7 @@ import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_WZNOWIONA, POWOD_WSTRZYMANIA_OD
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
 import { moveOrder } from '@/lib/rdzen/przejscia'
+import { REGULY_SHIPX_ALLEGRO } from '@/lib/rdzen/przewoznicy'
 import { setSecret } from '@/lib/sekrety'
 import { widokPrzesylki, ZADANIE_NADANIA } from '@/lib/wysylka/nadanie'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
@@ -50,6 +51,9 @@ const WO_ID = '48213'
 const AL_ID = '29a8e3c0-7f1b-11ef-9d6f-0d1c5b7a1e01'
 const SKU = 'BOMBKA-1'
 const KONTO_POBRAN_BC = '1'.repeat(26)
+// Allegro InPost przez ShipX: pełny maskowany e-mail transakcji Allegro (wymóg usług `inpost_*_allegro`) i paczkomat z formularza
+const EMAIL_ALLEGRO_SHIPX = 'test1234+abcdef1234@allegromail.pl'
+const PUNKT_ALLEGRO_SHIPX = 'POZ08M'
 const now = new Date(Date.now() - 10 * 60_000)
 const minutesLater = (min: number) => new Date(now.getTime() + min * 60_000)
 const createdAt = minutesLater(2).toISOString()
@@ -82,7 +86,7 @@ afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
 // 'Częściowa paczka' i 'Moment sprzedaży bez wyniku druku' to tylko nazwy w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż' | 'Allegro PA – awaria drukarki'
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż' | 'Allegro PA – awaria drukarki' | 'Allegro InPost ShipX PA'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
   const order = {
@@ -120,6 +124,8 @@ function odpowiedziWoo(cod: boolean, baseCourier: boolean) {
 
 async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakEtykiety?: boolean; brakKontaPobran?: boolean } = {}) {
   const allegro = scenariusz.startsWith('Allegro')
+  // Allegro InPost przez konto ShipX ze stawkami Allegro (ścieżka pilotażowa); pozostałe przebiegi Allegro idą przez Wysyłam z Allegro
+  const allegroShipx = scenariusz === 'Allegro InPost ShipX PA'
   const faktura = scenariusz === 'Allegro FS'
   const cod = scenariusz === 'Woo COD' || scenariusz === 'Woo Base Courier COD'
   const baseCourier = scenariusz.startsWith('Woo Base Courier ')
@@ -156,8 +162,9 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   const nowImport = minutesLater(3)
   if (allegro) {
     al.base.clock = () => nowImport.getTime()
-    const form = checkoutForm({ id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], paid: 20, invoice: faktura, deliveryMethod: 'Allegro One Box', pickupPoint: { id: 'WAW01A', name: 'Punkt fikcyjny' } })
+    const form = checkoutForm({ id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], paid: 20, invoice: faktura, deliveryMethod: allegroShipx ? 'Allegro Paczkomaty InPost' : 'Allegro One Box', pickupPoint: allegroShipx ? { id: PUNKT_ALLEGRO_SHIPX, name: 'Paczkomat fikcyjny' } : { id: 'WAW01A', name: 'Punkt fikcyjny' } })
     if (!faktura) delete form.invoice
+    if (allegroShipx) (form.buyer as Record<string, unknown>).email = EMAIL_ALLEGRO_SHIPX
     al.base.forms.set(AL_ID, form)
     const proposal = deliveryProposal(AL_ID)
     const input = proposal.suggestedInput as Record<string, unknown>
@@ -169,6 +176,10 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
     const pair = al.base.issuePair([ORDERS_WRITE, 'allegro:api:orders:read', 'allegro:api:shipments:write', 'allegro:api:shipments:read'].join(' '))
     await writeAccountSecrets(db, konto, { [ALLEGRO_SECRETS.access]: pair.access, [ALLEGRO_SECRETS.refresh]: pair.refresh, [ALLEGRO_SECRETS.expiresAt]: new Date(Date.now() + 3600000).toISOString() }, env)
     await db.carrierRule.updateMany({ where: { carrier: 'ALLEGRO' }, data: { adapterKey: 'allegro.wysylam.zapis.v1', config: { zapisWlaczony: true } } })
+    // reguły startowe Allegro InPost → ShipX (priorytet przed regułą Wysyłam z Allegro, która zostaje z zapisem: nadanie ma jej nie użyć)
+    if (allegroShipx) {
+      for (const r of REGULY_SHIPX_ALLEGRO) await db.carrierRule.create({ data: { ...r, config: { baseUrl: INPOST_SANDBOX, organizationId: INPOST_ORG, zapisWlaczony: true } } })
+    }
   } else {
     await db.channelConfig.updateMany({ where: konto, data: { statusMode: 'PRACA', trackingMode: 'PRACA', adapterKey: 'woo.rest.zapis.v1', config: { baseUrl: WOO, pickupPointMetaKey: '_punkt', zapisWlaczony: true } } })
     for (const k of ['WOO_CONSUMER_KEY', 'WOO_CONSUMER_SECRET', 'WOO_WRITE_KEY', 'WOO_WRITE_SECRET']) await setSecret(db, k, `test-${k}`, env, konto)
@@ -185,7 +196,7 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
     if (cod && !baseCourier) await db.carrierRule.create({ data: { ...shipxRegula, priority: 5, pattern: 'kurier inpost', carrier: 'INPOST_KURIER' } })
     else if (!baseCourier) await db.carrierRule.updateMany({ where: { carrier: 'PACZKOMATY' }, data: shipxRegula })
   }
-  await zapiszProfilePaczek(db, [{ id: 'test', nazwa: 'Karton próbny', operator: allegro ? 'allegro' : baseCourier ? 'basecourier' : 'shipx', lengthCm: 30, widthCm: 20, heightCm: 8, weightG: 500 }], userId)
+  await zapiszProfilePaczek(db, [{ id: 'test', nazwa: 'Karton próbny', operator: allegroShipx ? 'shipx' : allegro ? 'allegro' : baseCourier ? 'basecourier' : 'shipx', lengthCm: 30, widthCm: 20, heightCm: 8, weightG: 500 }], userId)
   const productId = await product(db, SKU, 10)
   await offer(db, allegro ? 'ALLEGRO' : 'WOO_SD', '10', productId)
   const acc = (await loadChannelAccounts(db)).find(k => k.channel === konto.channel && k.channelAccountId === konto.channelAccountId)!
@@ -193,7 +204,9 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   expect(await poll()).toMatchObject({ nowe: 1, doPonowienia: 0, bledyTrwale: 0 })
   expect(await poll()).toMatchObject({ nowe: 0, doPonowienia: 0, bledyTrwale: 0 })
   const order = await db.order.findFirstOrThrow({ where: { ...konto, externalId } })
-  if (allegro) expect(order).toMatchObject({ status: 'DO_REALIZACJI', carrier: 'ALLEGRO', shippingModule: 'WYSYLAM_Z_ALLEGRO' })
+  if (allegro) expect(order).toMatchObject(allegroShipx
+    ? { status: 'DO_REALIZACJI', carrier: 'PACZKOMATY', shippingModule: 'INPOST_SHIPX' }
+    : { status: 'DO_REALIZACJI', carrier: 'ALLEGRO', shippingModule: 'WYSYLAM_Z_ALLEGRO' })
   const orderId = order.id
   await zapiszZKanalu(db, orderId, { registry, secrets, actorId: 'system:test', fetch: transport.fetch, now: () => nowImport })
   expect(await db.orderCustomer.count({ where: { orderId } })).toBe(1)
@@ -1020,6 +1033,132 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
     await expectInvariants(db)
     zapiszWynikProby('Allegro PA – awaria drukarki', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Plan 1.1 (luka nr 1): Allegro InPost przez konto ShipX ze stawkami Allegro (ścieżka pilotażowa; Allegro DPD idzie przez
+  // Wysyłam z Allegro, Woo przez Base Courier). Jedno zamówienie od importu przez ZK, RES, stanowisko, nadanie ShipX z drukiem
+  // przy pierwszym kliknięciu, PA, WZ i PDF do „Wysłane”. Numer przesyłki trafia do Allegro (carrierId INPOST) dopiero po
+  // zamkniętym dokumencie. Bez zapytań do Wysyłam z Allegro i Base Courier, bez duplikatów po ponownych etapach.
+  it('Allegro InPost ShipX PA: nadanie ShipX ze stanowiska, druk po pierwszym kliknięciu, PA, WZ, PDF, „Wysłane”, numer do Allegro po dokumencie', async () => {
+    const identyfikatory: Record<string, string | null> = { externalId: AL_ID }
+    onTestFailed(() => zapiszWynikProby('Allegro InPost ShipX PA', 'błąd', identyfikatory))
+    const obieg = await uruchom('Allegro InPost ShipX PA')
+    const { orderId, status, wykonaj, paczka, fk, al, shipx, bc } = obieg
+    identyfikatory.orderId = orderId
+    // numer nadania do Allegro w trybie pracy (jak w „Allegro PA – awaria drukarki”)
+    await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: { trackingMode: 'PRACA' } })
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    identyfikatory.pakowanieId = await spakuj(obieg)
+
+    // liczniki zapytań: ShipX (nadanie, etykieta), Wysyłam z Allegro (żadnych), numery w zamówieniu Allegro
+    const nadaniaShipx = () => shipx.calls.filter(c => c.method === 'POST' && c.path === `/v1/organizations/${INPOST_ORG}/shipments`).length
+    const pobraniaEtykiety = () => shipx.calls.filter(c => c.method === 'GET' && /^\/v1\/shipments\/[^/]+\/label$/.test(c.path)).length
+    const zapytaniaWysylamZAllegro = () => al.requests.filter(r => r.includes(' /shipment-management/'))
+    const odczytyNumerow = () => al.requests.filter(r => r === `GET /order/checkout-forms/${AL_ID}/shipments`).length
+    const dopisaneNumery = () => al.requests.filter(r => r === `POST /order/checkout-forms/${AL_ID}/shipments`).length
+
+    // nadanie ShipX ze stanowiska: przesyłka z numerem, etykieta pobrana, zlecenie druku przy pierwszym kliknięciu
+    const druk = await przygotujDruk()
+    const nadanie = await nadaj(orderId, druk.id)
+    expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    const printId = nadanie.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', carrier: 'PACZKOMATY', adapterKey: 'inpost.shipx.zapis.v1', trackingNumber: expect.any(String), externalRef: expect.any(String), labelFormat: 'PDF', labelFetchedAt: expect.any(Date), labelError: null })
+    // usługa ShipX ze stawkami Allegro, maskowany e-mail transakcji i paczkomat z formularza Allegro, bez pobrania
+    expect(shipx.shipments).toMatchObject([{ id: Number(przesylka.externalRef), body: { service: 'inpost_locker_allegro', receiver: { email: EMAIL_ALLEGRO_SHIPX }, custom_attributes: { target_point: PUNKT_ALLEGRO_SHIPX } } }])
+    expect(shipx.shipments[0]!.body).not.toHaveProperty('cod')
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    // kolejne kliknięcia: ta sama przesyłka i to samo zlecenie, bez drugiego nadania i pobrania etykiety
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: { id: printId } })
+    expect((await nadaj(orderId, druk.id)).druk?.id).toBe(printId)
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    // ani Wysyłam z Allegro, ani Base Courier
+    expect(zapytaniaWysylamZAllegro()).toEqual([])
+    expect(al.created).toEqual([])
+    expect(bc.calls).toEqual([])
+    expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: printId }] })
+    expect(await druk.plik(printId)).toBe('%PDF-1.4 etykieta fikcyjna')
+    expect((await druk.raport(printId, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+
+    // numer do Allegro czeka na dokument: przebieg zapisów kanału odkłada go bez pytania Allegro
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 3) * 60_000) })
+    const zapisyNumeru = () => db.channelWrite.findMany({ where: { orderId, kind: 'NADANIE' }, select: { key: true, state: true, lastError: true, result: true } })
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(odczytyNumerow()).toBe(0)
+    expect(dopisaneNumery()).toBe(0)
+
+    // sprzedaż w pierwszym przebiegu po nadaniu: PA i WZ (atrapa gubi odpowiedź po zapisaniu linku do PA), numer dalej czeka
+    expect((await wykonaj()).bledy.length).toBeGreaterThan(0)
+    expect(await status()).toBe('SPAKOWANE')
+    expect(fk.faktury).toMatchObject([{ kind: 'receipt' }])
+    expect(fk.linki).toHaveLength(1)
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(odczytyNumerow()).toBe(0)
+    expect(dopisaneNumery()).toBe(0)
+
+    // ponowienie przekazania linku: dokument zamknięty, PDF w Kompletorze, „Wysłane”
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId, allegroDocumentId: dokument.allegroDocumentId })
+    expect(dokument).toMatchObject({ orderId, shipmentId: przesylka.id, rezId: resId, saleId: String(fk.faktury[0]?.id), wzId: String(fk.dokumenty[0]?.id), allegroDocumentId: 'pa', pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'system:test', secrets, fetch: async () => { throw new Error('PDF ma być zapisany w Kompletorze') } })
+    expect(Buffer.from(pdf.bytes).toString()).toMatch(/^%PDF-/)
+    expect(fk.faktury).toMatchObject([{ number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id, paid: '20.00' }])
+    expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '2' }] }])
+    expect(fk.linki).toEqual([{ id: 'pa', url: `${FAKTUROWNIA}/invoice/testowy.pdf` }])
+    expect(fk.dokumentyAllegro).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -2 }])
+
+    // po „Wysłane” numer ShipX trafia do zamówienia Allegro raz, jako przesyłka InPost (Allegro nie dopisuje go samo)
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(false)
+    await zapisy()
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'WYSLANE', lastError: null, result: expect.stringMatching(/^sh-/) }])
+    expect(al.orderShipments.get(AL_ID)).toEqual([{ id: expect.any(String), waybill: przesylka.trackingNumber, carrierId: 'INPOST' }])
+    expect(odczytyNumerow()).toBe(1)
+    expect(dopisaneNumery()).toBe(1)
+
+    // bez duplikatów po kolejnych przebiegach: jedno nadanie ShipX, jedno pobranie etykiety, jeden dokument, RES zwolniony raz
+    expect((await wykonaj()).bledy).toEqual([])
+    await zapisy()
+    expect(await status()).toBe('WYSLANE')
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(shipx.shipments.map(s => String(s.id))).toEqual([przesylka.externalRef])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    expect(zapytaniaWysylamZAllegro()).toEqual([])
+    expect(al.created).toEqual([])
+    expect(bc.calls).toEqual([])
+    expect(dopisaneNumery()).toBe(1)
+    expect(await zapisyNumeru()).toHaveLength(1)
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+    expect(fk.faktury).toHaveLength(1)
+    expect(fk.linki).toHaveLength(1)
+    expect(fk.wysylki).toBe(1)
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    expect(await obieg.wydane()).toEqual(rozchody)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
+    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+    await expectInvariants(db)
+    zapiszWynikProby('Allegro InPost ShipX PA', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {
