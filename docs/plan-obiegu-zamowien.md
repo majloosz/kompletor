@@ -171,6 +171,51 @@ Stan w kodzie (19.12.2026, weryfikacja bez zmiany działania). Żaden moduł nie
 ### Etap 3. Rozszerzenia i oferty
 
 - [ ] **3.1. Rozszerzenia.** Porównać istniejące adaptery Kompletora z [zasadami rozszerzeń OpenLinkera](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/docs/plugin-author-guide.md). Opisać obsługiwane operacje, wymagane pola, błędy i sposób sprawdzenia wyniku. Zacząć od możliwości wymiany etykiety z 2.2. Wspólny test dla obu przewoźników ma potwierdzić, że panel pokazuje tylko dostępne działania. Zachować aktualny sposób uruchamiania aplikacji.
+
+Stan w kodzie (19.12.2026, weryfikacja bez zmiany działania). Opis dotyczy trzech modułów nadawania pilotażu. Pozycja zostaje otwarta: brak porównania z zasadami OpenLinkera i brak odbioru na kontach.
+
+**Skąd biorą się możliwości.** Jednym źródłem dla serwera jest manifest modułu: lista `capabilities` (zamknięta lista `CAPABILITIES` w `lib/adaptery/kontrakt.ts`) i strażniki `has*` (np. `hasShipmentCanceller`), które sprawdzają deklarację i metodę adaptera. Dodatkowe pola manifestu: `trackReportsDelivered`, `pickupPerShipment`, `pickupCarriers`, `shipmentMaxCreateMs`. Decyzje panelu są rozproszone:
+- „Anuluj przesyłkę” na karcie i stanowisku: `moznaAnulowacPaczke` (dane przesyłki i zamówienia, `korekta-etykiety.ts`) razem z `przewoznikAnuluje` (manifest, `nadanie.ts`).
+- „Anuluj przesyłki” na liście przesyłek: `anulowalna` w `app/(panel)/przesylki/page.tsx`, czyli stan UTWORZONA i `przewoznikAnuluje`.
+- Komunikaty po etykiecie (podział, zmiana pozycji, kwota na etykiecie po podziale): `przewoznicyAnulujaZKompletora` w `lib/rdzen/brakuje.ts`, ta sama reguła co `przewoznikAnuluje`, osobno zapisana (leniwe ładowanie rejestru).
+- „Zmień gabaryt przesyłki”: `kontraktKorektyEtykiety`, po przedrostku klucza modułu, nie po zdolności z manifestu. `anuluje: false` dla ShipX jest zapisane na stałe.
+- „Zamów kuriera”: warunek w `regulyKuriera` (`lib/wysylka/zamowienie-kuriera.ts`): `shipment.pickup`, pole konta `zamawianieKuriera` i `pickupCarriers`.
+- „Sprawdź u przewoźnika”: pokazywany przy przesyłce niejednoznacznej albo zawieszonej, bez względu na `reference.find`. O wyniku decyduje dopiero serwer (`hasReferenceFinder`).
+
+Nie ma jednej funkcji „możliwości przewoźnika” dla panelu. Zgodność warstw pilnuje test macierzy (niżej).
+
+| Operacja | Base Courier (`basecourier.zapis.v1`) | InPost ShipX (`inpost.shipx.zapis.v1`) | Wysyłam z Allegro (`allegro.wysylam.zapis.v1`) |
+|---|---|---|---|
+| Tworzenie przesyłki i etykieta (`shipment.create`, `getLabel`) | tak | tak | tak |
+| Anulowanie (`shipment.cancel`) | tak | nie | tak, bez usług przewoźnika `ALLEGRO` |
+| Zgłoszenie gabarytu (`kontraktKorektyEtykiety`) | nie | tak, bez anulowania | tak, z anulowaniem |
+| Odszukanie po referencji, „Sprawdź u przewoźnika” (`reference.find`) | nie | tak | tak |
+| „Rozstrzygnij ręcznie” (`confirmManual`) | tak, numer zamówienia albo listu | tak | tak |
+| Zamówienie kuriera z Kompletora (`shipment.pickup`) | nie, podjazd zamawiany razem z przesyłką (pole `zamawiajPodjazd`) | nie | tak, po przesyłkach, tylko przy regule kuriera Allegro (`pickupCarriers`) |
+| Śledzenie do doręczenia (`shipment.track`, `trackReportsDelivered`) | tak | tak | tak |
+
+Wymagane pola i konta (manifest, w skrócie):
+- **Base Courier.** Sekrety `BASE_COURIER_LOGIN` i `BASE_COURIER_API_KEY`. Pole `baseUrl` i wyłącznik `zapisWlaczony`. Rachunek `kontoPobran` dla pobrania (bez niego przesyłka z pobraniem nie powstaje). Dane nadawcy wstawia host z ustawień firmy.
+- **InPost ShipX.** Sekret `INPOST_TOKEN`. Pola `baseUrl`, `organizationId` i wyłącznik `zapisWlaczony`. Opcjonalnie `labelType` i `sendingMethod`.
+- **Wysyłam z Allegro.** Konto Allegro z autoryzacją OAuth (sekrety `ALLEGRO_*`) i wyłącznik `zapisWlaczony`. `kontoPobran` dla usług krajowych z pobraniem, które wymagają IBAN. Zamawianie kuriera wymaga pola `zamawianieKuriera`, a `przewoznikOdbioru` wybiera przewoźników Allegro w odbiorze.
+
+Typowe błędy i sprawdzenie wyniku:
+- **Wyłącznik.** Bez `zapisWlaczony` każdy moduł odmawia tworzenia przesyłki (a Base Courier i Wysyłam z Allegro także anulowania) trwałym błędem („zapis wyłączony” albo komunikat Wysyłam z Allegro).
+- **Base Courier.** Anulowanie to `cancelOrder.json`. OK oznacza `success: true` w odpowiedzi, bez osobnego odczytu stanu. Odmowa (np. paczka już nadana) to błąd trwały z komunikatem Base Courier, sieć i 5xx są przejściowe (ponowienie jest bezpieczne). Niejasne utworzenie rozstrzyga się tylko ręcznie: moduł nie ma `reference.find`, a „Rozstrzygnij ręcznie” sprawdza referencję w polu „Zawartość przesyłki”.
+- **InPost ShipX.** Anulowanie z Kompletora kończy się odmową „Ten przewoźnik nie anuluje przesyłek z Kompletora: anuluj ją w jego panelu.” Anulowanie w panelu ShipX nie zmienia stanu przesyłki w Kompletorze (2.2). Niejasne utworzenie rozstrzyga odszukanie po referencji.
+- **Wysyłam z Allegro.** OK z anulowania dopiero po potwierdzeniu `anulowana` w Allegro. Usługa z przewoźnikiem `ALLEGRO` daje odmowę przed wywołaniem adaptera, a w adapterze błąd trwały. HTTP 403 oznacza brak zakresu autoryzacji, 429 i 5xx są przejściowe. Odmowa i brak potwierdzenia zostawiają przesyłkę UTWORZONA.
+- Każde anulowanie przechodzi przez `anulujPrzesylke`: `odmowaAnulowania`, dokument Fakturowni, `bramkaTrybu`, potem `hasShipmentCanceller`. Wynik widać na karcie zamówienia i w historii (`PRZESYLKA_ANULOWANA`).
+
+Test bez bazy i bez sieci: `lib/wysylka/mozliwosci-przewoznikow.test.ts`. Macierz modułów (anulowanie, zgłoszenie gabarytu, odszukanie po referencji, zamawianie kuriera) sprawdzana w trzech warstwach: manifest, metody adaptera (strażniki serwera) i reguły panelu (`moznaAnulowacPaczke` z `przewoznikAnuluje`, `przewoznicyAnulujaZKompletora`, `kontraktKorektyEtykiety`, `anuluje` w podglądzie korekty). Osobny przypadek: Wysyłam z Allegro z usługą `ALLEGRO` ma zgłoszenie gabarytu, ale bez anulowania. Pojedyncze warunki zostają w `anulowanie-przesylki.test.ts` i `korekta-etykiety.test.ts`.
+
+Otwarte, do decyzji Miłosza (działania nie zmieniono):
+- **Lista przesyłek liczy więcej do anulowania niż serwer anuluje.** `anulowalna` nie korzysta z `moznaAnulowacPaczke`. Licznik akcji „Anuluj przesyłki” obejmuje też przesyłki usługi `ALLEGRO`, przekazane kurierowi, z dokumentem Fakturowni i wysłane. Serwer odmawia każdej z nich osobno, z powodem w wyniku akcji, więc nic nie idzie do przewoźnika. Propozycja: liczyć `anulowalna` regułą `odmowaAnulowaniaPaczki` (wymaga dodatkowych pól w zapytaniu listy).
+- **„Sprawdź u przewoźnika” przy Base Courier.** Przycisk jest widoczny, ale zawsze kończy się komunikatem „Ten przewoźnik nie pozwala odszukać przesyłki po referencji…”. Wyjściem jest „Rozstrzygnij ręcznie”. Propozycja: przy module bez `reference.find` ukryć przycisk albo od razu kierować do rozstrzygnięcia ręcznego.
+- **Jedna funkcja możliwości.** Propozycja: czysta funkcja z manifestu (anulowanie, zgłoszenie gabarytu, odszukanie, kurier) używana przez kartę, listę, komunikaty i podgląd korekty, z `shipment.cancel` zamiast przedrostka klucza w `kontraktKorektyEtykiety`. Zachowanie identyczne, test macierzy bez zmian.
+- **Porównanie z zasadami rozszerzeń OpenLinkera** (link wyżej) nie jest zrobione. Wymaga osobnego przeglądu dokumentu.
+- Luki wymiany etykiety (ShipX bez wymiany, Base Courier bez zgłoszenia gabarytu) opisuje 2.2.
+
+**Odbiór.** Na każdym z trzech kont: przesyłka testowa, pobranie etykiety, anulowanie (Base Courier, Wysyłam z Allegro) albo odmowa anulowania (ShipX, usługa `ALLEGRO`) i zgłoszenie gabarytu. Panel nie może pokazać działania, którego moduł nie wykona.
 - [ ] **3.2. Oferty Allegro.** Rozszerzyć „Przygotuj oferty” o zapis kategorii i parametrów, podgląd zmian, [wynik każdej pozycji w partii](https://github.com/openlinker-project/openlinker/blob/b909147a5861b7f7d2f4cef2f3d9e9fdf03bb3bc/apps/web/src/features/listings/components/bulk/bulk-batch-progress-table.tsx) i publikację zaznaczonych ofert po zatwierdzeniu. Następnie dodać edycję już wystawionych ofert z podglądem różnic. Sprawdzić partię z poprawnym produktem, brakiem parametru i utratą odpowiedzi. Wznowienie nie może opublikować duplikatu ani zmienić ofert na innym koncie.
 
 ### Kolejność uruchamiania i wycofanie
