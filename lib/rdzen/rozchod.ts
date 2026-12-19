@@ -15,7 +15,7 @@ import { zamknijAlertySciezki } from './sciezka-alerty'
 import { blokadaPakowaniaFakturaBl, brakiJakoWydanePoFakturzeBlInTx, fakturaZBl, kontoWPodgladzie, odmowaPakowaniaFakturaBl, oznaczPominietaFaktureBl, PRZED_SPAKOWANIEM, zglosDwieFaktury, zglosFaktureBlPoSpakowaniu, zglosFaktureBlWKolejce, zglosTowarPoFakturzeBl } from './faktura-bl'
 import { chwilaAutomatuWz, programFaktur } from '../dokumenty/ustawienia'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_KEY } from '../fakturownia/ustawienia'
-import { oznaczPaczkeCzesciowaZkTx, POWOD_PACZKI_CZESCIOWEJ_ZK, stanObieguZk } from '../fakturownia/obieg-zk'
+import { stanObieguZk } from '../fakturownia/obieg-zk'
 import { zwolnijKoszykPoStatusie } from '../koszyki/zwolnienie'
 import { blokadaFakturyWaluta, FAKTURA_OBCA_WALUTA, FAKTURA_WALUTA_PONOWIONA, walutaCzekaNaPonowienie } from './waluta'
 import { type Ctx, dosylkiPoAnulowaniuGlownego, zablokujDosylki } from './zamowienia'
@@ -189,13 +189,9 @@ export async function packOrderInTx(tx: Tx, orderId: string, ctx: Ctx = {}): Pro
   await zwolnijKoszykPoStatusie(tx, orderId, 'SPAKOWANE') // spakowane z karty też wychodzi z koszyka
   await zamknijAlertySciezki(tx, orderId, 'SPAKOWANE', now) // każda droga spakowania zamyka alert o pakowaniu
   await tx.orderEvent.create({ data: { orderId, kind: 'SPAKOWANE', actorId: ctx.actorId ?? 'panel', data: { braki: open.length, tor: open.length ? target : null, ...(bezWysylki ? { bezWysylki: true } : {}), ...(ponowna ? { ponownaWysylka: true } : {}) } } })
-  // paczka częściowa w obiegu ZK (decyzja Miłosza 19.12.2026): bez blokady, bez dokumentu, zwrotu i korekty z automatu,
-  // zamówienie do „Błąd” z przyczyną; dokument, rozliczenie i dosyłkę robi biuro ręcznie
-  const czesciowaZk = zk?.stan === 'CZESCIOWA' && open.length > 0
-  if (czesciowaZk) await oznaczPaczkeCzesciowaZkTx(tx, orderId, open.length, ctx.actorId ?? 'panel')
   if (open.length) {
     const co = target === 'COD_REDUCED' ? 'pomniejsz kwotę pobrania o brakujące pozycje' : 'zwróć pieniądze za brakujące pozycje (lista „Do zwrotu”)'
-    await alert(tx, 'BRAK_PRZY_PAKOWANIU', orderId, `Paczka wyszła bez ${open.length} poz.: ${co}${invoiced ? '; faktura była wcześniej: zrób korektę ręcznie' : ''}${czesciowaZk ? `. ${POWOD_PACZKI_CZESCIOWEJ_ZK}` : ''}`, `brak-przy-pakowaniu:${orderId}:${o.packageNo}`)
+    await alert(tx, 'BRAK_PRZY_PAKOWANIU', orderId, `Paczka wyszła bez ${open.length} poz.: ${co}${invoiced ? '; faktura była wcześniej: zrób korektę ręcznie' : ''}`, `brak-przy-pakowaniu:${orderId}:${o.packageNo}`)
   }
   return { status: 'SPAKOWANE' as OrderStatus, refund: target === 'REFUND_PENDING' ? open.length : 0, codReduced: target === 'COD_REDUCED' ? open.length : 0 }
 }

@@ -3,7 +3,8 @@ import { cache } from 'react'
 import { organizationIdOf } from '../db'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { NIE_ZLECONO_ETYKIETY } from '../druk/klucz-etykiety'
-import { dowodZk, KANALY_OBIEGU_ZK, obiegZkWlaczony, PACZKA_CZESCIOWA_ZK, POWOD_PACZKI_CZESCIOWEJ_ZK } from '../fakturownia/obieg-zk'
+import { BRAK_TOWARU_ZK, dowodZk, KANALY_OBIEGU_ZK, obiegZkWlaczony, POWOD_BRAKU_TOWARU_ZK } from '../fakturownia/obieg-zk'
+import { STATUS_BLAD } from '../rdzen/statusy'
 import { STATUSY_REZERWACJI } from '../fakturownia/rezerwacje'
 import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from '../fakturownia/ustawienia'
 import { numerListy } from '../karta/opis'
@@ -102,7 +103,7 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
         ],
       },
       select: {
-        id: true, externalId: true, channelNumber: true, cardNo: true, channel: true, channelAccountId: true, carrier: true, blOrderId: true, status: true,
+        id: true, externalId: true, channelNumber: true, cardNo: true, channel: true, channelAccountId: true, carrier: true, blOrderId: true, status: true, companyStatus: true,
         paymentState: true, createdAtChannel: true, createdAt: true, channelDispatchDue: true,
         flags: true,
         lines: { where: { productId: null, removed: false }, select: { qty: true, qtyRejected: true, updatedAt: true } },
@@ -110,7 +111,7 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
         fakturowniaDokument: { select: dokument },
         fakturowniaRezerwacje: { select: { stan: true, docId: true, lastError: true, createdAt: true, updatedAt: true }, take: 1 },
         events: {
-          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY, PACZKA_CZESCIOWA_ZK] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
+          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY, BRAK_TOWARU_ZK] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
           select: { kind: true, data: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         },
       },
@@ -146,11 +147,11 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
     if (wZk && oczekujeNaRes && !o.fakturowniaDokument) {
       const problem = sprawaRezerwacji(r, przyjecie.createdAt, now)
       if (problem?.rodzaj !== 'sku' || !sprawy.some((s) => s.rodzaj === 'sku')) dodaj(problem)
-      // paczka częściowa (decyzja 19.12.2026): dokument tylko ręcznie, sprawa z przyczyną od spakowania (zamiast „brakuje PA lub FS”);
+      // brak towaru po RES (decyzja 19.12.2026, 17:00): „Błąd” do korekty ilości przez biuro, przyczyna w „Wymaga działania”
+      const brakTowaru = o.status !== 'SPAKOWANE' && o.companyStatus === STATUS_BLAD ? o.events.find((e) => e.kind === BRAK_TOWARU_ZK) : undefined
+      if (brakTowaru) dodaj({ rodzaj: 'res', powod: POWOD_BRAKU_TOWARU_ZK, etap: 'Brak towaru przy kompletacji', od: brakTowaru.createdAt })
       // odłożona paczka: brak PA/FS to skutek decyzji, powód pokazuje sprawa druku niżej
-      const czesciowa = o.status === 'SPAKOWANE' ? o.events.find((e) => e.kind === PACZKA_CZESCIOWA_ZK) : undefined
-      if (czesciowa) dodaj({ rodzaj: 'sprzedaz', powod: POWOD_PACZKI_CZESCIOWEJ_ZK, etap: 'Paczka częściowa spakowana', od: czesciowa.createdAt })
-      else if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && !odlozona(gotowa.id) && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
+      if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && !odlozona(gotowa.id) && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
         dodaj({ rodzaj: 'sprzedaz', powod: 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.', etap: 'Etykieta i numer nadania', od: gotowa.labelFetchedAt })
       }
     }

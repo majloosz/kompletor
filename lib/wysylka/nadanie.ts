@@ -58,7 +58,7 @@ import { paczkaDodatkowej, STATUSY_DODATKOWEJ, walidujDodatkowa } from './dodatk
 import { BladPrzesylki, powodNieDotyczy, przesylkaDoNadania } from './podglad'
 import { propozycjaPodjazduFirmy } from './podjazd'
 import { linkSledzeniaPanelu } from './link-sledzenia'
-import { moznaAnulowacPaczke, PROFIL_NADANIA } from './korekta-etykiety'
+import { moznaAnulowacPaczke, odmowaAnulowaniaPaczki, PROFIL_NADANIA } from './korekta-etykiety'
 import { poUtworzeniuEtykiety } from './po-etykiecie'
 import { zglosNumerNadania } from './zdarzenia'
 import { odciskReferencji } from './zlecenie-orlenpaczka'
@@ -1434,16 +1434,18 @@ export const MSG_ANULOWANIE_WSTRZYMANE = 'Konto firmy jest zawieszone: anulowani
 
 /**
  * Odmowa „Anuluj przesyłkę” przed pytaniem przewoźnika (czysta reguła z `anulujPrzesylke`, bez bazy): paczka ręczna,
- * przesyłka nieutworzona albo bez identyfikatora u przewoźnika, a dla głównej przesyłki (`extraNo` 0) zamówienie już
- * wysłane lub odebrane. `ord` pominięte = tylko sprawdzenie samej przesyłki (zamówienie host czyta dopiero potem).
+ * przesyłka nieutworzona, bez identyfikatora u przewoźnika, przekazana kurierowi lub usługa Allegro, a dla głównej
+ * przesyłki (`extraNo` 0) zamówienie już wysłane lub odebrane.
+ * `ord` pominięte = tylko sprawdzenie samej przesyłki (zamówienie host czyta dopiero potem).
  * Powiązanie z dokumentem Fakturowni sprawdza host osobno. null = można iść dalej.
  */
 export function odmowaAnulowania(
-  s: Pick<Shipment, 'adapterKey' | 'state' | 'externalRef' | 'extraNo'>,
+  s: Pick<Shipment, 'adapterKey' | 'state' | 'externalRef' | 'extraNo' | 'handedOverAt' | 'pickupCarrierKey'>,
   ord?: { status: OrderStatus } | null,
 ): string | null {
   if (s.adapterKey === RECZNA_KEY) return 'Paczka nadana poza Kompletorem: anulujesz ją u przewoźnika, a numer wycofasz na karcie zamówienia („Wycofaj numer”).'
-  if (s.state !== 'UTWORZONA' || !s.externalRef) return 'Anuluje się tylko utworzoną przesyłkę.'
+  const odmowa = odmowaAnulowaniaPaczki(s)
+  if (odmowa) return odmowa
   if (s.extraNo === 0 && ord && (ord.status === 'WYSLANE' || ord.status === 'ODEBRANE')) return 'Paczka jest już wysłana: anulowanie tylko w panelu przewoźnika.'
   return null
 }

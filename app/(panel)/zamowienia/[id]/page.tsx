@@ -48,7 +48,7 @@ import { stanSprawdzenia } from '@/lib/karta/towar-uzupelniony'
 import { ZLECENIE_WAZNE_MS } from '@/lib/rdzen/towar-uzupelniony'
 import { zrodloStanu } from '@/lib/rdzen/zrodlo-stanu'
 import { stanFakturowni } from '@/lib/fakturownia/zrodlo-stanu'
-import { POWOD_PACZKI_CZESCIOWEJ_ZK, stanObieguZk } from '@/lib/fakturownia/obieg-zk'
+import { POWOD_BRAKU_TOWARU_ZK, stanObieguZk } from '@/lib/fakturownia/obieg-zk'
 
 export const metadata = { title: 'Zamówienie' }
 
@@ -150,11 +150,10 @@ export default async function Zamowienie({ params, searchParams }: Props) {
           </Baner>
         )}
         {d.cien && <Baner ton="info">{d.cien}</Baner>}
-        {zk?.stan === 'OCZEKUJE' && <Baner ton="uwaga" tytul="ZK · oczekuje na RES">{zk.powod}</Baner>}
+        {zk?.stan === 'OCZEKUJE' && <Baner ton="uwaga" tytul={zk.powod === POWOD_BRAKU_TOWARU_ZK ? 'ZK · brak towaru, czeka na korektę ilości' : 'ZK · oczekuje na RES'}>{zk.powod}</Baner>}
         {zk?.stan === 'POTWIERDZONA' && (rezerwacjaFakturowni?.lastError
           ? <Baner ton="uwaga" tytul="ZK · sprawdź przesyłkę">{rezerwacjaFakturowni.lastError}</Baner>
           : <Baner ton="info" tytul="ZK · RES potwierdzona">Fakturownia potwierdziła rezerwację całego towaru.</Baner>)}
-        {zk?.stan === 'CZESCIOWA' && <Baner ton="uwaga" tytul="ZK · paczka częściowa">{POWOD_PACZKI_CZESCIOWEJ_ZK}</Baner>}
         {zk?.stan === 'ANULOWANA' && zk.powod && <Baner ton="uwaga" tytul="ZK · anulowane">{zk.powod}</Baner>}
         {etapFakturowni?.deliveryError === CZEKA_NA_KSEF ? (
           <Baner ton="info" tytul="Oczekiwanie na KSeF">{CZEKA_NA_KSEF}</Baner>

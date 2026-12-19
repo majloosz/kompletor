@@ -23,7 +23,7 @@ import { zapisKorektFakturowni } from '../zwroty/dane-korekty-fakturowni'
 import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
 import { BladFakturowni, KlientFakturowni } from './klient'
-import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony, stanObieguZk } from './obieg-zk'
+import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
 import { CZEKA_NA_KSEF } from './oczekiwanie-ksef'
 import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
 import { STATUS_BLAD, STATUS_ZK } from '../rdzen/statusy'
@@ -40,7 +40,7 @@ export interface WynikPrzebiegu {
   /** zamówienia z ZK po potwierdzonym RES przeniesione do realizacji u przewoźnika (statusy-obiegu.ts) */
   doRealizacji?: number
   /** `wstrzymane`: paczki odłożone do wyjaśnienia (sprzedaż albo finalizacja czeka na „Wznów paczkę”) */
-  dokumenty?: { wystawione: number; blokada?: string; odzyskane?: number; oczekujace?: number; wstrzymane?: number; czesciowe?: number }
+  dokumenty?: { wystawione: number; blokada?: string; odzyskane?: number; oczekujace?: number; wstrzymane?: number }
   korekty?: Awaited<ReturnType<typeof przebiegKorektFakturowni>>
   bledy: string[]
 }
@@ -218,11 +218,6 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
           wynik.bledy.push(`dokument ${orderId}: nie udało się potwierdzić gotowości paczki`)
           continue
         }
-      }
-      // paczka częściowa (decyzja 19.12.2026): dokument tylko ręcznie, „Błąd” i przyczyna są już od spakowania
-      if ((await stanObieguZk(db, orderId))?.stan === 'CZESCIOWA') {
-        wynik.dokumenty.czesciowe = (wynik.dokumenty.czesciowe ?? 0) + 1
-        continue
       }
       // odłożona paczka to decyzja osoby, nie błąd: bez „Błąd” i bez lastError; powód pokazuje sprawa druku
       if (await zamowienieOdlozone(db, orderId)) {

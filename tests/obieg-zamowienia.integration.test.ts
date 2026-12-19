@@ -15,20 +15,22 @@ import { pollAccount } from '@/lib/cien/odczyt-zamowien'
 import { zapiszZKanalu } from '@/lib/klienci/zapis'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
-import { PACZKA_CZESCIOWA_ZK, POWOD_PACZKI_CZESCIOWEJ_ZK, stanObieguZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/obieg-zk'
+import { BRAK_TOWARU_ZK, POWOD_BRAKU_TOWARU_ZK, stanObieguZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/obieg-zk'
 import { NADANIE_CZEKA_NA_DOKUMENT, przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { nadanieCzekaNaDokument } from '@/lib/fakturownia/statusy-obiegu'
 import { requirePermission } from '@/lib/panel/kontekst'
+import { wybierzStatusFirmy } from '@/lib/panel/statusy'
 import { drukujKarty } from '@/lib/stanowisko/karty'
 import { oznaczWygasle, WAZNOSC_MS } from '@/lib/druk/zlecenia'
 import { stanDrukuEtykiety } from '@/lib/wysylka/stan-druku-etykiety'
 import { drukPaczki, ETYKIETA_ODLOZONA, ETYKIETA_WZNOWIONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
 import { sprawyObieguNaZadanie } from '@/lib/panel/sprawy-obiegu-dane'
 import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
-import { moveOrder } from '@/lib/rdzen/przejscia'
+import { cancelPicking, moveOrder } from '@/lib/rdzen/przejscia'
+import { changeLineQty } from '@/lib/rdzen/edycja'
 import { REGULY_SHIPX_ALLEGRO } from '@/lib/rdzen/przewoznicy'
 import { setSecret } from '@/lib/sekrety'
-import { bramkaDodatkowej, utworzDodatkowa, widokPrzesylki, ZADANIE_NADANIA, type DepsNadania, type ZlecenieDodatkowej } from '@/lib/wysylka/nadanie'
+import { widokPrzesylki, ZADANIE_NADANIA } from '@/lib/wysylka/nadanie'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 import { checkoutForm } from './allegro-atrapa'
 import { BC_ETYKIETA, BC_KEY, BC_LOGIN, BC_SANDBOX, bcAtrapa } from './basecourier-atrapa'
@@ -55,6 +57,10 @@ const KONTO_POBRAN_BC = '1'.repeat(26)
 // Allegro InPost przez ShipX: pełny maskowany e-mail transakcji Allegro (wymóg usług `inpost_*_allegro`) i paczkomat z formularza
 const EMAIL_ALLEGRO_SHIPX = 'test1234+abcdef1234@allegromail.pl'
 const PUNKT_ALLEGRO_SHIPX = 'POZ08M'
+// Allegro za pobraniem przez ShipX: płatna dostawa w formularzu, więc pobranie = totalToPay (towar 20 zł + dostawa)
+const DOSTAWA_ALLEGRO_COD = 8.99
+const POBRANIE_ALLEGRO_COD = 28.99
+const KARTA_DOSTAWY = { id: 201, name: 'Opłata za dostawę kurierską', service: true, package: false, tax: 23 }
 const now = new Date(Date.now() - 10 * 60_000)
 const minutesLater = (min: number) => new Date(now.getTime() + min * 60_000)
 const createdAt = minutesLater(2).toISOString()
@@ -87,8 +93,10 @@ afterAll(() => db.$disconnect())
 
 // 'Woo PA' i 'Woo COD' nadają przez ShipX, 'Woo Base Courier PA' i 'Woo Base Courier COD' przez Base Courier (docelowy przepływ Woo, luka 1.1).
 // 'Woo Base Courier Kurier' to Kurier InPost pod adres przez Base Courier (usługa `inpost`, bez punktu odbioru, luka 1.1 nr 4).
+// 'Allegro InPost ShipX PA' i 'Allegro InPost ShipX COD' nadają Allegro InPost przez konto ShipX (reguły `REGULY_SHIPX_ALLEGRO`);
+// COD to „Paczkomaty InPost pobranie” z płatną dostawą (pobranie = totalToPay z dostawą).
 // 'Częściowa paczka' i 'Moment sprzedaży bez wyniku druku' to tylko nazwy w raporcie prób: przebieg przygotowuje `uruchom('Woo Base Courier PA')`.
-type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż' | 'Allegro PA – awaria drukarki' | 'Allegro InPost ShipX PA' | 'Woo Base Courier COD – brak konta pobrań' | 'Woo Base Courier PA – błąd walidacji nadania' | 'Anulowanie Allegro PA' | 'Woo Base Courier Kurier'
+type Scenariusz = 'Woo PA' | 'Woo Base Courier PA' | 'Woo Base Courier COD' | 'Allegro FS' | 'Allegro PA' | 'Allegro PA – opóźniona etykieta' | 'Woo COD' | 'Anulowanie' | 'Częściowa paczka' | 'Woo Base Courier PA – utrata odpowiedzi nadania' | 'Moment sprzedaży bez wyniku druku' | 'Odłożona paczka wstrzymuje sprzedaż' | 'Allegro PA – awaria drukarki' | 'Allegro InPost ShipX PA' | 'Woo Base Courier COD – brak konta pobrań' | 'Woo Base Courier PA – błąd walidacji nadania' | 'Anulowanie Allegro PA' | 'Anulowanie Woo PA po spakowaniu' | 'Woo Base Courier Kurier' | 'Allegro InPost ShipX COD'
 
 function odpowiedziWoo(cod: boolean, baseCourier: boolean, kurier = false) {
   const order = {
@@ -128,7 +136,9 @@ function odpowiedziWoo(cod: boolean, baseCourier: boolean, kurier = false) {
 async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakEtykiety?: boolean; brakKontaPobran?: boolean } = {}) {
   const allegro = scenariusz.startsWith('Allegro')
   // Allegro InPost przez konto ShipX ze stawkami Allegro (ścieżka pilotażowa); pozostałe przebiegi Allegro idą przez Wysyłam z Allegro
-  const allegroShipx = scenariusz === 'Allegro InPost ShipX PA'
+  const allegroShipx = scenariusz === 'Allegro InPost ShipX PA' || scenariusz === 'Allegro InPost ShipX COD'
+  // Allegro za pobraniem (`CASH_ON_DELIVERY`, bez wpłaty) z płatną dostawą: pobranie ShipX i karta dostawy w Fakturowni
+  const allegroCod = scenariusz === 'Allegro InPost ShipX COD'
   const faktura = scenariusz === 'Allegro FS'
   const cod = scenariusz === 'Woo COD' || scenariusz === 'Woo Base Courier COD'
   const baseCourier = scenariusz.startsWith('Woo Base Courier ')
@@ -141,6 +151,7 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   const bc = bcAtrapa()
   const fk = new AtrapaSprzedazy()
   fk.towary = opcje.brakSku ? [] : [kartaTowaru]
+  if (allegroCod) fk.towary.push(KARTA_DOSTAWY)
   fk.ksef = true
   fk.weryfikacjaPdf = 'ACCEPTED'
   const transport = {
@@ -166,8 +177,14 @@ async function uruchom(scenariusz: Scenariusz, opcje: { brakSku?: boolean; brakE
   const nowImport = minutesLater(3)
   if (allegro) {
     al.base.clock = () => nowImport.getTime()
-    const form = checkoutForm({ id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], paid: 20, invoice: faktura, deliveryMethod: allegroShipx ? 'Allegro Paczkomaty InPost' : 'Allegro One Box', pickupPoint: allegroShipx ? { id: PUNKT_ALLEGRO_SHIPX, name: 'Paczkomat fikcyjny' } : { id: 'WAW01A', name: 'Punkt fikcyjny' } })
+    const form = checkoutForm({
+      id: AL_ID, updatedAt: createdAt, lines: [{ id: '7', offerId: '10', qty: 2, price: 10 }], invoice: faktura,
+      ...(allegroCod ? { paymentType: 'CASH_ON_DELIVERY', paid: null, total: POBRANIE_ALLEGRO_COD } : { paid: 20 }),
+      deliveryMethod: allegroCod ? 'Allegro Paczkomaty InPost pobranie' : allegroShipx ? 'Allegro Paczkomaty InPost' : 'Allegro One Box',
+      pickupPoint: allegroShipx ? { id: PUNKT_ALLEGRO_SHIPX, name: 'Paczkomat fikcyjny' } : { id: 'WAW01A', name: 'Punkt fikcyjny' },
+    })
     if (!faktura) delete form.invoice
+    if (allegroCod) (form.delivery as Record<string, unknown>).cost = { amount: DOSTAWA_ALLEGRO_COD.toFixed(2), currency: 'PLN' }
     if (allegroShipx) (form.buyer as Record<string, unknown>).email = EMAIL_ALLEGRO_SHIPX
     al.base.forms.set(AL_ID, form)
     const proposal = deliveryProposal(AL_ID)
@@ -836,11 +853,11 @@ describe('Pełny obieg zamówienia ZK', () => {
   }, 60_000)
 
   // Brak cofnięty przed spakowaniem (luka 1.1): obieg ZK z RES w Fakturowni wystawia WZ i PA tylko dla całej paczki
-  // zgodnej z RES (`pozycjePelnejPaczki` w etapie dokumentu). Brak zgłoszony na stanowisku daje paczkę częściową
-  // (`stanObieguZk` = CZESCIOWA, decyzja Miłosza 19.12.2026), ale do „Spakowano” nic nie powstaje: bez przesyłki, druku
-  // i dokumentu, RES bez zmian. „Jednak jest” cofa brak, a cała paczka przechodzi nadanie Base Courier, druk, sprzedaż
-  // i PDF bez duplikatów. Spakowanie z brakiem: test „paczka częściowa w obiegu ZK” niżej.
-  it('brak cofnięty przed spakowaniem (Base Courier): brak 1 z 2 szt. bez przesyłki, druku i dokumentu; po „Jednak jest” jedna przesyłka, jeden dokument i jedno zlecenie druku', async () => {
+  // zgodnej z RES (`pozycjePelnejPaczki` w etapie dokumentu). Brak zgłoszony na stanowisku wstrzymuje „Spakowano”
+  // (decyzja Miłosza 19.12.2026, 17:00: bez paczki częściowej, `POWOD_BRAKU_TOWARU_ZK`): bez przesyłki, druku i dokumentu,
+  // RES bez zmian. „Jednak jest” cofa brak, a cała paczka przechodzi nadanie Base Courier, druk, sprzedaż i PDF bez
+  // duplikatów. Status „Błąd” i korekta ilości przez biuro: test „brak towaru w obiegu ZK” niżej.
+  it('brak cofnięty przed spakowaniem (Base Courier): brak 1 z 2 szt. wstrzymuje „Spakowano” bez przesyłki, druku i dokumentu; po „Jednak jest” jedna przesyłka, jeden dokument i jedno zlecenie druku', async () => {
     const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
     onTestFailed(() => zapiszWynikProby('Częściowa paczka', 'błąd', identyfikatory))
     const obieg = await uruchom('Woo Base Courier PA')
@@ -859,8 +876,9 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'OPEN', qtyBase: 1 }])
     expect(await db.pendingMovement.count({ where: { orderId, type: 'STOCK_MISSING' } })).toBe(1)
 
-    // paczka częściowa bez blokady, ale przed „Spakowano” nic nie powstaje (okno otwarte, status bez zmian)
-    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
+    // „Spakowano” z resztą: odmowa w obiegu ZK z przyczyną braku, nic nie zapisane (okno otwarte, status bez zmian)
+    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'OCZEKUJE', powod: POWOD_BRAKU_TOWARU_ZK })
+    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: false, komunikat: expect.stringContaining('Brak towaru przy kompletacji') })
     expect(await status()).toBe('ZBIERANIE')
     expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ outcome: null })
     expect(await db.shipment.count({ where: { orderId } })).toBe(0)
@@ -878,6 +896,7 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.shortage.count({ where: { orderId, state: { in: ['OPEN', 'SHIP_LATER'] } } })).toBe(0)
     expect(await db.pendingMovement.findMany({ where: { orderId, type: 'STOCK_MISSING' }, select: { state: true } })).toEqual([{ state: 'CANCELLED' }])
     expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 2, pendingDelta: 0 })
+    expect(await db.alert.count({ where: { ref: orderId, kind: BRAK_TOWARU_ZK, closedAt: null } })).toBe(0)
     expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 2 } })).toMatchObject({ ok: true, wynik: { wynik: 'SPAKOWANE' } })
     expect(await status()).toBe('SPAKOWANE')
     expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ orderId, outcome: 'SPAKOWANE', lines: [{ p: obieg.productId, q: 2, zebrane: 2 }] })
@@ -925,11 +944,13 @@ describe('Pełny obieg zamówienia ZK', () => {
     zapiszWynikProby('Częściowa paczka', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
-  // Paczka częściowa w obiegu ZK (decyzja Miłosza 19.12.2026): bez blokady, bez automatycznego zwrotu i bez korekty.
-  // Brak 1 z 2 szt. nie blokuje „Spakowano” ani nadania z guzika; zamówienie idzie do „Błąd” z przyczyną widoczną
-  // w „Wymaga działania”; PA/FS, WZ i zwolnienie RES nie powstają z automatu (biuro ręcznie), numer przesyłki nie idzie
-  // do sklepu; kilka dni później „Dodaj przesyłkę” (dosyłka) daje drugą etykietę bez blokad z pierwszej paczki.
-  it('paczka częściowa w obiegu ZK (Base Courier): spakowanie i nadanie bez blokady, „Błąd” z przyczyną, bez dokumentu i zwrotu, druga etykieta na dosyłkę', async () => {
+  // Brak towaru w obiegu ZK (decyzja Miłosza 19.12.2026, 17:00, zastępuje poranną paczkę częściową): brak → status „Błąd”,
+  // biuro poprawia ilości na te, które są na stanie, magazyn wysyła poprawione zamówienie zwykłym tokiem. Bez wysyłki
+  // częściowej przed korektą i bez ręcznego domykania. Brak 1 z 2 szt. daje „Błąd” z przyczyną w historii, alercie,
+  // „Wymaga działania” i banerze (`stanObieguZk`), a „Spakowano”, nadanie z guzika, dokument i lista „Do zwrotu” czekają.
+  // Korekta ilości istniejącym mechanizmem biura („Przerwij zbieranie” i zmiana ilości pozycji, `changeLineQty`) zamyka
+  // brak. Dalszy tok (RES na poprawioną ilość, pakowanie, nadanie, dokument, „Wysłane”): `it.todo` niżej, luka w planie 1.1.
+  it('brak towaru w obiegu ZK (Base Courier): „Błąd” z przyczyną, „Spakowano” częściowe odrzucone, bez przesyłki, druku i dokumentu; korekta ilości przez biuro zamyka brak', async () => {
     const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
     onTestFailed(() => zapiszWynikProby('Częściowa paczka', 'błąd', identyfikatory))
     await db.orderStatusDef.createMany({ data: [
@@ -938,95 +959,76 @@ describe('Pełny obieg zamówienia ZK', () => {
       { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
     ] })
     const obieg = await uruchom('Woo Base Courier PA')
-    const { orderId, status, wykonaj, fk, bc, woo } = obieg
+    const { orderId, status, wykonaj, fk, bc } = obieg
     identyfikatory.orderId = orderId
     const resId = await potwierdzRezerwacje(obieg)
     identyfikatory.resId = resId
     const { dane, klucz } = await otworzNaStanowisku(obieg)
     identyfikatory.pakowanieId = dane.drillId
+    const przed = (await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { companyStatus: true } })).companyStatus
 
-    // „Na półce nie było” 1 z 2 szt., potem „Spakowano” z 1 szt.: bez odmowy
+    // „Na półce nie było” 1 z 2 szt.: zamówienie od razu do „Błąd” z przyczyną, ponowione zgłoszenie nic nie dubluje
     const brak = await zapiszBrak(dane.drillId, klucz, 1)
-    expect(brak).toMatchObject({ ok: true, wynik: { ilosc: 1 } })
-    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
-    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: true, wynik: { wynik: 'SPAKOWANE' } })
-    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
-    expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ orderId, outcome: 'SPAKOWANE' })
-    // przyczyna w historii, w alercie i w zmianie statusu; brak na liście do ręcznego rozliczenia (bez zwrotu z automatu)
-    expect(await db.orderEvent.findMany({ where: { orderId, kind: PACZKA_CZESCIOWA_ZK }, select: { data: true } })).toEqual([{ data: { braki: 1, powod: POWOD_PACZKI_CZESCIOWEJ_ZK } }])
-    expect(await db.orderEvent.findFirst({ where: { orderId, kind: ZDARZENIE_STATUSU_ZK, data: { path: ['na'], equals: 'BLAD' } }, select: { data: true } })).toMatchObject({ data: { etap: 'SPAKOWANE', na: 'BLAD', powod: expect.stringContaining('Paczka częściowa') } })
-    expect((await db.alert.findFirstOrThrow({ where: { ref: orderId, kind: 'BRAK_PRZY_PAKOWANIU' } })).message).toContain(POWOD_PACZKI_CZESCIOWEJ_ZK)
-    expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'REFUND_PENDING', qtyBase: 1 }])
-    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
+    expect(brak).toMatchObject({ ok: true, wynik: { ilosc: 1, doZebrania: [{ klucz, ilosc: 1 }] } })
+    if (!brak.ok) throw new Error(brak.komunikat)
+    expect(await zapiszBrak(dane.drillId, klucz, 1)).toMatchObject({ ok: true, wynik: { fixId: brak.wynik.fixId, ilosc: 1 } })
+    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'OCZEKUJE', powod: POWOD_BRAKU_TOWARU_ZK })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'ZBIERANIE', companyStatus: 'BLAD' })
+    expect(await db.orderEvent.findMany({ where: { orderId, kind: BRAK_TOWARU_ZK }, select: { data: true } })).toEqual([{ data: { powod: POWOD_BRAKU_TOWARU_ZK } }])
+    expect(await db.orderEvent.findMany({ where: { orderId, kind: ZDARZENIE_STATUSU_ZK, data: { path: ['na'], equals: 'BLAD' } }, select: { data: true } }))
+      .toEqual([{ data: { etap: 'ZBIERANIE', z: przed, na: 'BLAD', powod: POWOD_BRAKU_TOWARU_ZK.slice(0, 300) } }])
+    expect(await db.alert.findMany({ where: { ref: orderId, kind: BRAK_TOWARU_ZK }, select: { message: true } })).toEqual([{ message: POWOD_BRAKU_TOWARU_ZK }])
+    const sprawy = (await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []
+    expect(sprawy).toContainEqual(expect.objectContaining({ rodzaj: 'res', powod: POWOD_BRAKU_TOWARU_ZK }))
 
-    // nadanie przyciskiem: przesyłka Base Courier z etykietą, status bez zmian (dalej „Błąd”)
+    // „Spakowano” z 1 szt. (paczka częściowa): odmowa z przyczyną, nic nie zapisane, brak bez listy „Do zwrotu”
+    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: false, komunikat: expect.stringContaining('Brak towaru przy kompletacji') })
+    expect(await status()).toBe('ZBIERANIE')
+    expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ outcome: null })
+    expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'OPEN', qtyBase: 1 }])
+
+    // nadanie z guzika odmawia z tą samą przyczyną: bez przesyłki, etykiety, druku i zapytań do Base Courier
     const druk = await przygotujDruk()
-    const pierwsze = await nadaj(orderId, druk.id)
-    expect(pierwsze).toMatchObject({ blad: null })
-    const przesylka = await obieg.paczka()
-    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber })
-    expect(przesylka).toMatchObject({ state: 'UTWORZONA', extraNo: 0, adapterKey: 'basecourier.zapis.v1', trackingNumber: expect.any(String), labelFetchedAt: expect.any(Date) })
-    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: expect.stringContaining('Brak towaru przy kompletacji') })
+    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+    expect(await zleceniaDruku(orderId)).toEqual([])
+    expect(bc.calls).toEqual([])
 
-    // przebieg Fakturowni: bez PA/FS, WZ i zwolnienia RES, bez błędu w przebiegu i bez nadpisania przyczyny
-    expect(await wykonaj()).toMatchObject({ bledy: [], dokumenty: { wystawione: 0, oczekujace: 0, czesciowe: 1 } })
+    // przebieg Fakturowni: bez PA/FS, WZ i zwolnienia RES, „Błąd” zostaje (czeka na biuro)
     expect(await wykonaj()).toMatchObject({ bledy: [] })
     expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
     expect(fk.faktury).toHaveLength(0)
     expect(fk.dokumenty).toMatchObject([{ id: Number(resId), kind: 'res' }])
-    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json'])
-    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([])
-    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA', lastError: null })
-    expect(await obieg.wydane()).toEqual([])
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 1 })
-    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
-
-    // „Wymaga działania”: przyczyna paczki częściowej zamiast ogólnego „brakuje PA lub FS”
-    const sprawy = (await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []
-    expect(sprawy).toContainEqual(expect.objectContaining({ rodzaj: 'sprzedaz', powod: POWOD_PACZKI_CZESCIOWEJ_ZK }))
-    expect(sprawy.some(s => s.powod === 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.')).toBe(false)
-
-    // numer przesyłki i „completed” nie idą do Woo z automatu (zamówienie obsługuje biuro)
-    let minuty = 0
-    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 10) * 60_000) })
-    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
-    await zapisy()
-    await zapisy()
-    expect(woo.notatki.filter(n => n.note.includes(przesylka.trackingNumber!))).toEqual([])
-    expect(woo.zmianyStatusu).not.toContain('completed')
-    // „Do wysłania”/„Wysłane” (karta, „Przyjechał kurier”) dalej czeka na dokument: inaczej numer poszedłby do sklepu z automatu
-    await expect(moveOrder(db, orderId, 'DO_WYSLANIA', { actorId: `user:${userId}` })).rejects.toThrow(/dokument sprzedaży/)
-
-    // kilka dni później: dosyłka brakującej części drugą etykietą („Dodaj przesyłkę”), bez blokad z pierwszej paczki i „Błąd”
-    const org = await sys.organization.findUniqueOrThrow({ where: { id: ORG_A }, select: { settings: true } })
-    const ustawienia = (org.settings as { wysylkaAutomaty?: object } | null) ?? {}
-    await sys.organization.update({ where: { id: ORG_A }, data: { settings: { ...ustawienia, wysylkaAutomaty: { ...ustawienia.wysylkaAutomaty, dodatkowaPrzesylka: true } } as object } })
-    const envBc = { ...env, BASE_COURIER_LOGIN: BC_LOGIN, BASE_COURIER_API_KEY: BC_KEY }
-    const depsDosylki: DepsNadania = { registry, fetch: obieg.transport.fetch, env: envBc, secrets: { env: envBc, envFallback: true }, now: () => new Date(Date.now() + 3 * 86_400_000) }
-    const bramka = (await bramkaDodatkowej(db, orderId, depsDosylki))!
-    expect(bramka).toMatchObject({ powod: null, nastepnyNumer: 1, doSprawdzenia: null })
-    const zlecenie: ZlecenieDodatkowej = { orderId, numer: bramka.nastepnyNumer, regulaId: bramka.moduly[0]!.regulaId, rodzaj: 'DOSYLKA', powod: 'dosyłka brakującej bombki (paczka częściowa)', gabaryt: gabarytyDla('PACZKOMATY')[0]!, koszt: '', potwierdzam: true, userId }
-    let dosylka = await utworzDodatkowa(db, zlecenie, depsDosylki)
-    if (dosylka.wynik === 'ODMOWA' && dosylka.doPotwierdzenia?.length) dosylka = await utworzDodatkowa(db, { ...zlecenie, potwierdzoneOstrzezenia: dosylka.doPotwierdzenia.map(p => p.kod) }, depsDosylki)
-    expect(dosylka).toMatchObject({ wynik: 'UTWORZONA', istniala: false })
-    const przesylki = await db.shipment.findMany({ where: { orderId }, orderBy: { extraNo: 'asc' }, select: { id: true, extraNo: true, state: true, trackingNumber: true, extraKind: true } })
-    expect(przesylki).toEqual([
-      { id: przesylka.id, extraNo: 0, state: 'UTWORZONA', trackingNumber: przesylka.trackingNumber, extraKind: null },
-      { id: expect.any(String), extraNo: 1, state: 'UTWORZONA', trackingNumber: expect.any(String), extraKind: 'DOSYLKA' },
-    ])
-    expect(przesylki[1]!.trackingNumber).not.toBe(przesylka.trackingNumber)
-    expect(bc.ile('createOrderV2.json')).toBe(2)
-    identyfikatory.dosylkaId = przesylki[1]!.id
-
-    // po dosyłce: dalej bez dokumentu, zwrotu i zwolnienia RES; status bez zmian
-    expect(await wykonaj()).toMatchObject({ bledy: [] })
-    expect(fk.faktury).toHaveLength(0)
     expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([])
     expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
-    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+    expect(await obieg.wydane()).toEqual([])
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'ZBIERANIE', companyStatus: 'BLAD' })
+
+    // biuro poprawia ilość na dostępną istniejącym mechanizmem: „Przerwij zbieranie”, potem ilość pozycji 2 → 1;
+    // zmniejszenie zamyka najpierw brak (CANCELLED), rezerwacja 1 szt. zostaje
+    await cancelPicking(db, orderId, { actorId: `user:${userId}` })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'BLAD' })
+    const linia = await db.orderLine.findFirstOrThrow({ where: { orderId, removed: false }, select: { id: true } })
+    expect(await changeLineQty(db, orderId, linia.id, 1, { actorId: `user:${userId}` })).toEqual({ reserved: 0, short: 0 })
+    expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'CANCELLED', qtyBase: 1 }])
+    expect(await db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { qtyBase: true } })).toEqual([{ qtyBase: 1 }])
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 1 })
+
+    // RES w Fakturowni jest dalej na 2 szt.: do jego korekty pakowanie i nadanie czekają, „Błąd” zostaje, bez przesyłki
+    expect(await stanObieguZk(db, orderId)).toMatchObject({ stan: 'OCZEKUJE', powod: expect.stringMatching(/różnią się od potwierdzonego RES/) })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'BLAD' })
+    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+    expect(bc.calls).toEqual([])
     await expectInvariants(db)
     zapiszWynikProby('Częściowa paczka', 'zaliczony', identyfikatory)
   }, 60_000)
+
+  // Luka (plan 1.1, decyzja 19.12.2026, 17:00): po korekcie ilości przez biuro RES w Fakturowni zostaje na pierwotną ilość
+  // (`zarezerwuj` przy AKTYWNA zwraca JUZ_JEST, `stanObieguZk` → „różnią się od potwierdzonego RES”). Do dopisania, gdy
+  // powstanie korekta RES: po zmianie 2 → 1 szt. RES na 1 szt., „Błąd” schodzi (`przejdzDoRealizacji`), skan i
+  // „Spakowano” 1 szt., nadanie Base Courier guzikiem z drukiem, „Generowanie dokumentu”, PA i WZ na 1 szt., PDF
+  // w Kompletorze, zwolnienie RES przed dokumentem końcowym, „Wysłane”, numer i „completed” do Woo raz, bez duplikatów.
+  it.todo('brak towaru w obiegu ZK: po korekcie ilości na 1 szt. pełny obieg Base Courier do „Wysłane” z PA/WZ na 1 szt. i zwolnieniem RES przed dokumentem (czeka na korektę RES po zmianie ilości)')
 
   // Plan 1.2 (moment sprzedaży, decyzja Miłosza z 18.12.2026): PA/FS po spakowaniu całej paczki, nadaniu i pobraniu etykiety
   // z numerem, nie po fizycznym wydruku. Agent Windows potwierdza tylko przyjęcie zlecenia, więc wynik druku (brak, BLAD,
@@ -1452,6 +1454,157 @@ describe('Pełny obieg zamówienia ZK', () => {
     zapiszWynikProby('Allegro InPost ShipX PA', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
+  // Plan 1.1 (luka nr 1, pobranie): Allegro „Paczkomaty InPost pobranie” (`CASH_ON_DELIVERY`, bez wpłaty, płatna dostawa) przez
+  // konto ShipX ze stawkami Allegro. Ten sam obieg co „Allegro InPost ShipX PA”, ale nadanie z pobraniem: kwota = totalToPay
+  // z dostawą, w PLN, po sprawdzeniu, że paczkomat przyjmuje pobranie. Pierwsze kliknięcie od razu tworzy przesyłkę i
+  // zleca druk: przy profilu paczki ShipX i usłudze paczkomatowej `pobranie_punkt` ma poziom INFO
+  // (lib/wysylka/podglad.ts), więc nadanie przyjmuje go bez pytania (lib/wysylka/nadanie.ts). Paczkomat sprawdza
+  // adapter (`GET /v1/points/{punkt}`, `payment_available`) przed utworzeniem przesyłki (lib/adaptery/inpost-zapis.ts).
+  // Tryb NADANIE_BEZ_BLOKAD nie ma tu wpływu: vitest.config.mts ustawia go na 0. PA nieopłacony (paid 0.00,
+  // „Opłata za pobraniem”, bez daty wpłaty), z pozycją dostawy. Numer do Allegro raz po zamkniętym dokumencie, RES zwolniony
+  // raz, bez zapytań do Wysyłam z Allegro i Base Courier, bez duplikatów.
+  it('Allegro InPost ShipX COD: nadanie ShipX z pobraniem ze stanowiska, druk przy nadaniu, nieopłacony PA, WZ, PDF, „Wysłane”, numer do Allegro po dokumencie', async () => {
+    const scenariusz = 'Allegro InPost ShipX COD'
+    const identyfikatory: Record<string, string | null> = { externalId: AL_ID }
+    onTestFailed(() => zapiszWynikProby(scenariusz, 'błąd', identyfikatory))
+    const obieg = await uruchom(scenariusz)
+    const { orderId, status, wykonaj, paczka, fk, al, shipx, bc } = obieg
+    identyfikatory.orderId = orderId
+    const pobranie = POBRANIE_ALLEGRO_COD
+    // import: pobranie bez wpłaty, kwota z dostawą
+    const zamowienie = await db.order.findUniqueOrThrow({ where: { id: orderId } })
+    expect(zamowienie).toMatchObject({ paymentState: 'COD', currency: 'PLN', deliveryMethod: 'Allegro Paczkomaty InPost pobranie' })
+    expect(Number(zamowienie.totalGross)).toBe(pobranie)
+    expect(Number(zamowienie.shippingCostGross)).toBe(DOSTAWA_ALLEGRO_COD)
+    await db.channelConfig.updateMany({ where: ACC.ALLEGRO, data: { trackingMode: 'PRACA' } })
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    identyfikatory.pakowanieId = await spakuj(obieg)
+
+    const nadaniaShipx = () => shipx.calls.filter(c => c.method === 'POST' && c.path === `/v1/organizations/${INPOST_ORG}/shipments`).length
+    const pobraniaEtykiety = () => shipx.calls.filter(c => c.method === 'GET' && /^\/v1\/shipments\/[^/]+\/label$/.test(c.path)).length
+    const sprawdzeniaPunktu = () => shipx.calls.filter(c => c.method === 'GET' && c.path === `/v1/points/${PUNKT_ALLEGRO_SHIPX}`).length
+    const zapytaniaWysylamZAllegro = () => al.requests.filter(r => r.includes(' /shipment-management/'))
+    const odczytyNumerow = () => al.requests.filter(r => r === `GET /order/checkout-forms/${AL_ID}/shipments`).length
+    const dopisaneNumery = () => al.requests.filter(r => r === `POST /order/checkout-forms/${AL_ID}/shipments`).length
+
+    // jedno kliknięcie bez potwierdzeń: `pobranie_punkt` to przy profilu ShipX informacja (punkt sprawdza nadanie), nie
+    // ostrzeżenie do potwierdzenia. Przesyłka ShipX z pobraniem, etykieta pobrana i zlecenie druku przy tym kliknięciu
+    const druk = await przygotujDruk()
+    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+    expect(sprawdzeniaPunktu()).toBe(0)
+    const nadanie = await utworzPrzesylkeAkcja(orderId, 'profil_test', [], druk.id)
+    expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    expect(nadanie.doPotwierdzenia ?? []).toEqual([])
+    const printId = nadanie.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', carrier: 'PACZKOMATY', adapterKey: 'inpost.shipx.zapis.v1', trackingNumber: expect.any(String), externalRef: expect.any(String), labelFormat: 'PDF', labelFetchedAt: expect.any(Date), labelError: null })
+    expect(Number(przesylka.codAmount)).toBe(pobranie)
+    // usługa ShipX ze stawkami Allegro, maskowany e-mail, paczkomat z formularza i pobranie = totalToPay z dostawą w PLN
+    expect(shipx.shipments).toMatchObject([{ id: Number(przesylka.externalRef), body: { service: 'inpost_locker_allegro', receiver: { email: EMAIL_ALLEGRO_SHIPX }, custom_attributes: { target_point: PUNKT_ALLEGRO_SHIPX }, cod: { amount: pobranie, currency: 'PLN' } } }])
+    // paczkomat sprawdzony (`payment_available`) raz, przed utworzeniem przesyłki z pobraniem
+    expect(sprawdzeniaPunktu()).toBe(1)
+    const kolejnoscShipx = shipx.calls.map(c => `${c.method} ${c.path}`)
+    expect(kolejnoscShipx.indexOf(`GET /v1/points/${PUNKT_ALLEGRO_SHIPX}`)).toBeLessThan(kolejnoscShipx.indexOf(`POST /v1/organizations/${INPOST_ORG}/shipments`))
+    expect(kolejnoscShipx.indexOf(`GET /v1/points/${PUNKT_ALLEGRO_SHIPX}`)).toBeGreaterThanOrEqual(0)
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    // kolejne kliknięcia: ta sama przesyłka i to samo zlecenie, bez drugiego nadania, sprawdzenia punktu i pobrania etykiety
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: { id: printId } })
+    expect((await nadaj(orderId, druk.id)).druk?.id).toBe(printId)
+    expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    expect(sprawdzeniaPunktu()).toBe(1)
+    expect(zapytaniaWysylamZAllegro()).toEqual([])
+    expect(al.created).toEqual([])
+    expect(bc.calls).toEqual([])
+    expect(await druk.kolejka()).toMatchObject({ zlecenia: [{ id: printId }] })
+    expect(await druk.plik(printId)).toBe('%PDF-1.4 etykieta fikcyjna')
+    expect((await druk.raport(printId, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+
+    // numer do Allegro czeka na dokument
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 3) * 60_000) })
+    const zapisyNumeru = () => db.channelWrite.findMany({ where: { orderId, kind: 'NADANIE' }, select: { key: true, state: true, lastError: true, result: true } })
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(odczytyNumerow()).toBe(0)
+    expect(dopisaneNumery()).toBe(0)
+
+    // sprzedaż: PA i WZ (atrapa gubi odpowiedź po zapisaniu linku do PA), numer dalej czeka
+    expect((await wykonaj()).bledy.length).toBeGreaterThan(0)
+    expect(await status()).toBe('SPAKOWANE')
+    expect(fk.faktury).toMatchObject([{ kind: 'receipt' }])
+    expect(fk.linki).toHaveLength(1)
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'OCZEKUJE', lastError: NADANIE_CZEKA_NA_DOKUMENT, result: null }])
+    expect(dopisaneNumery()).toBe(0)
+
+    // ponowienie przekazania linku: dokument zamknięty, PDF w Kompletorze, „Wysłane”
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId, allegroDocumentId: dokument.allegroDocumentId })
+    expect(dokument).toMatchObject({ orderId, shipmentId: przesylka.id, rezId: resId, saleId: String(fk.faktury[0]?.id), wzId: String(fk.dokumenty[0]?.id), allegroDocumentId: 'pa', pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'system:test', secrets, fetch: async () => { throw new Error('PDF ma być zapisany w Kompletorze') } })
+    expect(Buffer.from(pdf.bytes).toString()).toMatch(/^%PDF-/)
+    // PA za pobraniem: bez wpłaty i daty wpłaty, płatność „Opłata za pobraniem”, towar i dostawa w kwocie pobrania
+    expect(fk.faktury).toMatchObject([{
+      number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id, paid: '0.00', status: 'issued',
+      payment_type: 'Opłata za pobraniem', payment_to_kind: 'off', price_gross: pobranie.toFixed(2),
+      positions: [{ product_id: 101, quantity: '2' }, { product_id: KARTA_DOSTAWY.id, quantity: '1', total_price_gross: DOSTAWA_ALLEGRO_COD.toFixed(2) }],
+    }])
+    expect(fk.faktury[0]).not.toHaveProperty('paid_date')
+    expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '2' }] }])
+    expect(fk.linki).toEqual([{ id: 'pa', url: `${FAKTUROWNIA}/invoice/testowy.pdf` }])
+    expect(fk.dokumentyAllegro).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -2 }])
+
+    // po „Wysłane” numer ShipX trafia do zamówienia Allegro raz, jako przesyłka InPost
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(false)
+    await zapisy()
+    await zapisy()
+    expect(await zapisyNumeru()).toEqual([{ key: przesylka.trackingNumber, state: 'WYSLANE', lastError: null, result: expect.stringMatching(/^sh-/) }])
+    expect(al.orderShipments.get(AL_ID)).toEqual([{ id: expect.any(String), waybill: przesylka.trackingNumber, carrierId: 'INPOST' }])
+    expect(odczytyNumerow()).toBe(1)
+    expect(dopisaneNumery()).toBe(1)
+
+    // bez duplikatów po kolejnych przebiegach
+    expect((await wykonaj()).bledy).toEqual([])
+    await zapisy()
+    expect(await status()).toBe('WYSLANE')
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(shipx.shipments.map(s => String(s.id))).toEqual([przesylka.externalRef])
+    expect(nadaniaShipx()).toBe(1)
+    expect(pobraniaEtykiety()).toBe(1)
+    expect(zapytaniaWysylamZAllegro()).toEqual([])
+    expect(al.created).toEqual([])
+    expect(bc.calls).toEqual([])
+    expect(dopisaneNumery()).toBe(1)
+    expect(await zapisyNumeru()).toHaveLength(1)
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+    expect(fk.faktury).toHaveLength(1)
+    expect(fk.linki).toHaveLength(1)
+    expect(fk.wysylki).toBe(1)
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+    expect(await obieg.wydane()).toEqual(rozchody)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
+    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+    await expectInvariants(db)
+    zapiszWynikProby(scenariusz, 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
   it('anulowanie z Woo przed nadaniem zwalnia ten sam RES i lokalną rezerwację', async () => {
     const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
     onTestFailed(() => zapiszWynikProby('Anulowanie', 'błąd', identyfikatory))
@@ -1477,6 +1630,80 @@ describe('Pełny obieg zamówienia ZK', () => {
     await expectInvariants(db)
     zapiszWynikProby('Anulowanie', 'zaliczony', identyfikatory)
   })
+
+  it('anulowanie Woo PA po spakowaniu, przed nadaniem zwalnia RES bez sprzedaży, druku i zapisu wysyłki', async () => {
+    const scenariusz = 'Anulowanie Woo PA po spakowaniu'
+    const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
+    onTestFailed(() => zapiszWynikProby(scenariusz, 'błąd', identyfikatory))
+    await db.orderStatusDef.createMany({ data: [
+      { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' },
+      { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+      { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+    ] })
+    const obieg = await uruchom('Woo PA')
+    const { orderId, productId, fk, woo, shipx, bc, al, poll, wykonaj } = obieg
+    identyfikatory.orderId = orderId
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+      status: 'DO_REALIZACJI', companyStatus: 'ZK', paymentState: 'PAID',
+    })
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({
+      status: 'DO_REALIZACJI', companyStatus: 'DO_REALIZACJI',
+    })
+    identyfikatory.pakowanieId = await spakuj(obieg)
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
+    expect(await stockOf(db, productId)).toMatchObject({ physical: 10, reserved: 2 })
+    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+    expect(await zleceniaDruku(orderId)).toEqual([])
+
+    // Anulowanie odczytane z Woo przy następnej rewizji zamówienia, już po „Spakowano”.
+    woo.order.status = 'cancelled'
+    woo.order.date_modified_gmt = minutesLater(4).toISOString()
+    expect(await poll(minutesLater(5))).toMatchObject({ zmiany: 1, nowe: 0, doPonowienia: 0, bledyTrwale: 0 })
+    expect(await obieg.status()).toBe('ANULOWANE')
+    const defs = await db.orderStatusDef.findMany()
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 10) * 60_000) })
+
+    // Te same asercje po zwolnieniu RES i po ponownym przebiegu obu zadań workera.
+    for (const ponowienie of [false, true]) {
+      if (ponowienie) {
+        expect(await poll(minutesLater(6))).toMatchObject({ zmiany: 0, nowe: 0, doPonowienia: 0, bledyTrwale: 0 })
+      }
+      const wynik = await wykonaj()
+      expect(wynik.bledy).toEqual([])
+      expect(wynik.zwolnienia).toEqual(ponowienie ? {} : { ZWOLNIONA: 1 })
+      const zapis = await zapisy()
+      expect(zapis).toMatchObject({ nadania: 0, bledy: 0, ponowienia: 0, niejednoznaczne: 0 })
+      if (ponowienie) expect(zapis).toMatchObject({ statusy: 0, wyslane: 0, pominiete: 0 })
+      const anulowane = await db.order.findUniqueOrThrow({ where: { id: orderId } })
+      expect(anulowane).toMatchObject({ status: 'ANULOWANE', cancelReason: 'CANCELLED', pendingAction: null })
+      expect(wybierzStatusFirmy(defs, anulowane)?.key).toBe('ANULOWANE')
+      expect(await db.orderEvent.count({ where: { orderId, kind: 'ANULOWANE' } })).toBe(1)
+      expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA', lastError: null })
+      expect(await stockOf(db, productId)).toMatchObject({ physical: 10, reserved: 0 })
+      expect(await obieg.wydane()).toEqual([])
+      expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+      expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json'])
+      expect(fk.zadania.filter(x => /\.pdf(?:\?|$)/.test(x.sciezka))).toEqual([])
+      expect(fk.dokumenty).toEqual([])
+      expect(fk.faktury).toEqual([])
+      expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+      expect(await db.invoiceAttempt.count({ where: { orderId } })).toBe(0)
+      expect(await db.shipment.count({ where: { orderId } })).toBe(0)
+      expect(await zleceniaDruku(orderId)).toEqual([])
+      expect(shipx.calls).toEqual([])
+      expect(bc.calls).toEqual([])
+      expect(al.created).toEqual([])
+      expect(await db.channelWrite.count({ where: { orderId, OR: [{ kind: 'NADANIE' }, { channelStatus: 'completed' }] } })).toBe(0)
+      expect(woo.notatki).toEqual([])
+      expect(woo.zmianyStatusu).toEqual([])
+      expect(woo.order.status).toBe('cancelled')
+      await expectInvariants(db)
+    }
+    zapiszWynikProby(scenariusz, 'zaliczony', identyfikatory)
+  }, 60_000)
 
   it.each([
     { etap: 'przed pakowaniem', pakowanie: false },
