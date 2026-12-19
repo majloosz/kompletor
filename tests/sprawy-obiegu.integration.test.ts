@@ -237,7 +237,11 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
   // decyzja 4b (19.12.2026): SKU znane w Fakturowni to nie problem. Lokalny dowód: RES obiegu ZK potwierdzona
   // z zapisem `fakturowniaZk` (zakładana po SKU z kanału także dla pozycji bez produktu Kompletora).
   it('SKU znane w Fakturowni: niepowiązana pozycja z potwierdzoną RES obiegu ZK nie jest sprawą', async () => {
+    // przyjęcie przez ZK (`przyjecieZk`): bez statusu firmy ZK pozycja bez produktu daje DO_WYJASNIENIA
+    // („niezmapowana oferta”), a takie zamówienie nie dostaje RES z zapisem `fakturowniaZk`
+    await db.orderStatusDef.create({ data: { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' } })
     const orderId = await zamowienieZk([{ productId: towar, qty: 1 }, { offerExternalId: 'TYLKO-FAKTUROWNIA', sku: 'SKU-FAKTUROWNI', qty: 1 }])
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, companyStatus: true } })).toEqual({ status: 'DO_REALIZACJI', companyStatus: 'ZK' })
     expect(await db.orderLine.count({ where: { orderId, productId: null } })).toBe(1)
     // RES bez zapisu potwierdzenia ZK nie dowodzi, że Fakturownia zna SKU pozycji z kanału
     await rezerwacja(orderId, { stan: 'AKTYWNA', docId: rezId })
