@@ -48,6 +48,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 - Bramka PR w CI, osobna symulacja grudnia, pomiar czasów etapów (2026-12-09, `b367152`); stabilniejsze testy SMTP i zegara bazy (2026-12-08, `d028bdc`, `f534a3d`, `526f5e3`).
 - Checklista odbioru stanowiska i aktualny przepływ nadawania (2026-12-17, `c51731d`, `d4589e8`, PR #17): stany w pilotażu nadal obsługuje BaseLinker.
 - Naprawa padających testów integracyjnych w CI (2026-12-17, `25d9b43`, `2691c98`, PR #18).
+- **Test UI wstrzymania nadawania na stanowisku** (2026-12-19, bez zmiany działania): `stanowisko-ostrzezenie.test.ts` sprawdza zachowanie stanowiska przy braku połączenia i przy wygasłej sesji. Gabaryty, „Spakowane”, przyciski nadania, „Następne zamówienie”, pole skanu, „Wyczyść”, „Cofnij” i „Nie spakowano” są zablokowane, a automatyczne nadanie nie rusza. Po powrocie połączenia nadanie przerwane w trakcie nie jest powtarzane samo, a ręczne wychodzi raz. Znana luka „Cofnij” przy braku i „Wyczyść” zostaje jako `it.todo` do decyzji Miłosza. Lokalnie 68 testów przeszło, 1 todo. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.3.
 
 ## 2026.12.13
 
