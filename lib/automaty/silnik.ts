@@ -22,6 +22,7 @@ import { type FaktyWarunkow, spelniaWszystkie } from './warunki'
 import { type KontekstWykonania, lancuchZAktora, wykonajKroki, ZDARZENIE_AUTOMATU, type WynikKroku } from './wykonanie'
 import { wynikPowtorki } from './powtorka'
 import type { DepsNadania } from '@/lib/wysylka/nadanie'
+import { AUTOMATYCZNE_NADANIE_WLACZONE } from '@/lib/wysylka/nadanie-automatyczne'
 import { BEZ_STANU_Z_PUNKTU_CIECIA } from '@/lib/kanaly/zamkniete-przy-przejsciu'
 
 type Db = PrismaClient
@@ -316,7 +317,7 @@ export async function wykonajDlaZdarzenia(db: Db, z: ZdarzenieZamowienia, reguly
       }
       const runId = await zajmij(db, r, z, 'W_TOKU')
       if (!runId) continue
-      const kroki = await wykonajKroki(db, z.orderId, r.actions, { regulaId: r.id, regulaNazwa: r.name, lancuch: z.lancuch, okazja: z.okazja, statusy, env: ctx.env ?? process.env, now, deps: ctx.deps, cicho: z.zdarzenie !== 'PRZYCISK', stanowiskoOperatora: z.zdarzenie === 'PRZYCISK' ? ctx.stanowiskoOperatora ?? null : null })
+      const kroki = await wykonajKroki(db, z.orderId, r.actions, { regulaId: r.id, regulaNazwa: r.name, lancuch: z.lancuch, okazja: z.okazja, statusy, env: ctx.env ?? process.env, now, deps: ctx.deps, cicho: z.zdarzenie !== 'PRZYCISK', zPrzycisku: z.zdarzenie === 'PRZYCISK', stanowiskoOperatora: z.zdarzenie === 'PRZYCISK' ? ctx.stanowiskoOperatora ?? null : null })
       const result = kroki.every((k) => k.wynik === 'WYKONANY') ? 'WYKONANA' : kroki.some((k) => k.wynik === 'WYKONANY') ? 'CZESCIOWO' : kroki.some((k) => k.wynik === 'BLAD') ? 'BLAD' : 'POMINIETA'
       await db.automationRun.update({ where: { id: runId }, data: { result, steps: kroki as unknown as Prisma.InputJsonArray } })
       out.wykonane.push({ regulaId: r.id, kroki })
@@ -617,6 +618,8 @@ export async function podgladNaSucho(db: Db, r: RegulaT, ctx: CtxSilnika = {}): 
             ok = praca.get(orderId)!
           }
         }
+      } else if (a.typ === 'utworzPrzesylke' && !AUTOMATYCZNE_NADANIE_WLACZONE && r.event !== 'PRZYCISK') {
+        ok = false // nadanie tylko z guzika: reguła ze zdarzenia albo czasowa nie tworzy przesyłki
       } else if (a.typ === 'utworzPrzesylke') {
         const { bramkaNadania } = await import('@/lib/wysylka/nadanie')
         ok = !(await bramkaNadania(db, orderId, { ...(ctx.deps ?? {}), env: ctx.env ?? process.env }))?.powod

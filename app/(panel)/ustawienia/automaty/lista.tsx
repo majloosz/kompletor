@@ -9,6 +9,7 @@ import type { EkranAutomatow, RegulaEkranu } from '@/lib/automaty/dane'
 import { KROKI, MIEJSCA_PRZYCISKU, PRZEWOZNICY_WARUNKU, SZABLONY_MAILI, WARUNKI, ZDARZENIA, type TypKroku, type TypWarunku, type Zdarzenie } from '@/lib/automaty/schemat'
 import type { BladReguly } from '@/lib/automaty/schemat'
 import { CARRIER_LABEL } from '@/lib/panel/format'
+import { AUTOMATYCZNE_NADANIE_WLACZONE } from '@/lib/wysylka/nadanie-automatyczne'
 import { duplikujAkcja, grupaAkcja, kolejnoscAkcja, kolejnoscGrupAkcja, planWbudowanyAkcja, maileZwrotowAkcja, mailDosylkiAkcja, podgladAkcja, przelaczAkcja, usunAkcja, usunGrupeAkcja, zapiszReguleAkcja, type WynikAkcji } from './akcje'
 
 /** widok zwarty (jedna linia na regułę, jak lista w BaseLinkerze); wybór zapamiętany w przeglądarce. */
@@ -616,6 +617,9 @@ function OknoReguly({ ekran, regula, groupId: g0, onZamknij, onZapisano }: { ekr
                     ? 'Dla zwykłych błędów faktury mail do biura wysyła już Kompletor. Ten krok wysyła go tylko przy chwilowym limicie programu do faktur (błąd „LIMIT:”), przy innych błędach zostanie pominięty.'
                     : 'Te same maile wysyła też wbudowany plan maili Kompletora. Ten sam mail wychodzi do klienta raz, bez względu na to, czy pierwszy zaplanowała go reguła, czy plan.'}
                 </small>
+              )}
+              {k.typ === 'utworzPrzesylke' && event !== 'PRZYCISK' && !AUTOMATYCZNE_NADANIE_WLACZONE && (
+                <small className="aut-pomoc">Automatyczne nadanie jest wyłączone: ten krok utworzy przesyłkę tylko w regule „Przycisk”. Ze zdarzenia albo po czasie zostanie pominięty.</small>
               )}
               {k.typ === 'utworzPrzesylke' && (
                 <label className="aut-pole">

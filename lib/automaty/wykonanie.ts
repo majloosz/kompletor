@@ -10,7 +10,8 @@
 //    plan maili (lib/akcje/silnik.ts), żeby klient nie dostał dwóch;
 //  - „utwórz przesyłkę”: `utworzPrzesylke` (lib/wysylka/nadanie.ts) z bramką `bramkaNadania` (zapisWlaczony konta
 //    przewoźnika, tryb pracy, obieg ZK) i `executeWrite`; w trybie bez blokad (pilotaż 2026-12-18,
-//    lib/wysylka/bez-blokad.ts, NADANIE_BEZ_BLOKAD=0 wyłącza) bez trybu pracy i obiegu ZK;
+//    lib/wysylka/bez-blokad.ts, NADANIE_BEZ_BLOKAD=0 wyłącza) bez trybu pracy i obiegu ZK. Tylko z przycisku reguły:
+//    ze zdarzenia i reguły czasowej krok jest pomijany (nadanie tylko z guzika, lib/wysylka/nadanie-automatyczne.ts);
 //  - „wydrukuj etykietę”: zlecenie druku jak z panelu (lib/druk/panel.ts `zlecZPanelu`, typ etykieta);
 //  - „wystaw fakturę”: kolejka faktur rdzenia (ponowienie nieudanej `ponowFaktureRecznie`; nową wystawia rdzeń po
 //    spakowaniu, gdy firma ma włączone wystawianie), „anuluj fakturę”: nieudaną anuluje już rdzeń (`failInvoice`);
@@ -37,6 +38,7 @@ import { planWbudowanyFirmy } from '@/lib/akcje/silnik'
 import { ostatniaFakturaDoMaila } from '@/lib/dokumenty/faktury-do-maila'
 import { KROKI, type Krok, SZABLONY_MAILI } from './schemat'
 import { kluczAutomatycznejEtykiety } from '@/lib/druk/klucz-etykiety'
+import { AUTOMATYCZNE_NADANIE_WLACZONE, POWOD_NADANIE_TYLKO_Z_GUZIKA } from '@/lib/wysylka/nadanie-automatyczne'
 
 type Db = PrismaClient
 type Env = Record<string, string | undefined>
@@ -72,6 +74,11 @@ export interface KontekstWykonania {
    * tam (jak zwykłe nadanie ze stanowiska), przed stanowiskiem z reguły i „pierwszym aktywnym”.
    */
   stanowiskoOperatora?: string | null
+  /**
+   * wykonanie z kliknięcia przycisku reguły przez operatora. Bez tego (zdarzenie, reguła czasowa) krok „Utwórz
+   * przesyłkę” jest pomijany: nadanie tylko z guzika (lib/wysylka/nadanie-automatyczne.ts).
+   */
+  zPrzycisku?: boolean
 }
 
 /** Autor zmian reguły: `automat:<głębokość>:<id reguły>` — silnik z niego czyta długość łańcucha (bezpiecznik pętli). */
@@ -261,6 +268,8 @@ async function wyslijEmail(db: Db, orderId: string, a: Extract<Krok, { typ: 'wys
 
 async function utworzPrzesylkeKrok(db: Db, orderId: string, a: Extract<Krok, { typ: 'utworzPrzesylke' }>, k: KontekstWykonania): Promise<WynikKroku> {
   const krok = 'utworzPrzesylke' as const
+  // nadanie tylko z guzika: reguła ze zdarzenia albo czasowa nie tworzy przesyłki, także zapisana przed tą decyzją
+  if (!AUTOMATYCZNE_NADANIE_WLACZONE && !k.zPrzycisku) return pominiety(db, orderId, k, krok, POWOD_NADANIE_TYLKO_Z_GUZIKA)
   const { bramkaNadania, utworzPrzesylke } = await import('@/lib/wysylka/nadanie')
   const deps = { ...(k.deps ?? {}), env: k.env }
   const b = await bramkaNadania(db, orderId, deps)
