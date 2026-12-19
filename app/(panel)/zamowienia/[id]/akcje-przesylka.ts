@@ -14,7 +14,7 @@ import { requirePermission } from '@/lib/panel/kontekst'
 import { RODZAJE_DODATKOWEJ } from '@/lib/wysylka/dodatkowa'
 import { powodBlokadyEtykiety } from '@/lib/wysylka/etykiety-zbiorcze'
 import { powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
-import { anulujPrzesylke, bramkaDodatkowej, CZEKANIE_NA_NADANIE_MS, KOMUNIKAT_NADANIA_W_TLE, utworzDodatkowa, bramkaNadania, moznaPoprawicAdres, pobierzEtykiete, przesylkaZamowienia, rozstrzygnijRecznie, sprawdzPrzesylke, utworzPrzesylke, widokPrzesylki, type RozstrzygniecieReczne, type WidokPrzesylki } from '@/lib/wysylka/nadanie'
+import { anulujPrzesylke, bramkaDodatkowej, CZEKANIE_NA_NADANIE_MS, KOMUNIKAT_NADANIA_W_TLE, komunikatNiejasnegoNadania, utworzDodatkowa, bramkaNadania, moznaPoprawicAdres, pobierzEtykiete, przesylkaZamowienia, rozstrzygnijRecznie, sprawdzPrzesylke, utworzPrzesylke, widokPrzesylki, type RozstrzygniecieReczne, type WidokPrzesylki } from '@/lib/wysylka/nadanie'
 import { stanowiskaNadaniaPoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
 import { ostrzezeniaDoPotwierdzenia, przeliczPodgladPoPoprawceOdbiorcy } from '@/lib/wysylka/podglad'
 import { podpowiedzGabarytu } from '@/lib/wysylka/podpowiedz-gabarytu'
@@ -160,7 +160,7 @@ function informacjaNadania(w: Awaited<ReturnType<typeof utworzPrzesylke>>): Wyni
   if (w.wynik === 'ODMOWA') return { blad: w.powod, info: null, ...(w.doPotwierdzenia ? { doPotwierdzenia: w.doPotwierdzenia } : {}) }
   if (w.wynik === 'BLAD') return { blad: `Przewoźnik nie utworzył przesyłki: ${w.powod}`, info: null }
   if (w.wynik === 'W_TOKU') return { blad: null, info: w.wTle ? KOMUNIKAT_NADANIA_W_TLE : 'Przesyłka właśnie powstaje: odśwież za chwilę.' }
-  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: kliknij „Sprawdź u przewoźnika”.', info: null }
+  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: komunikatNiejasnegoNadania(w.przesylka), info: null }
   const info = w.istniala ? 'Przesyłka już była utworzona: nic nie wysłano drugi raz.' : `Przesyłka utworzona${w.przesylka.trackingNumber ? `, numer ${w.przesylka.trackingNumber}` : ''}.`
   return { blad: null, info: w.info ? `${info} ${w.info}` : info }
 }
@@ -483,7 +483,7 @@ export async function dodajPrzesylkeAkcja(
   if (w.wynik === 'ODMOWA') return { blad: w.powod, info: null, ...(w.doPotwierdzenia ? { doPotwierdzenia: w.doPotwierdzenia } : {}) }
   if (w.wynik === 'BLAD') return { blad: `Przewoźnik nie utworzył przesyłki: ${w.powod} Kliknij „Utwórz” ponownie w tym samym oknie (nie powstanie druga paczka).`, info: null }
   if (w.wynik === 'W_TOKU') return { blad: null, info: 'Przesyłka właśnie powstaje: odśwież za chwilę.' }
-  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie dodawaj jej drugi raz: kliknij „Sprawdź u przewoźnika” w tym oknie.', info: null }
+  if (w.wynik === 'NIEJEDNOZNACZNA') return { blad: komunikatNiejasnegoNadania(w.przesylka), info: null }
   let info = w.istniala ? 'Ta przesyłka już była utworzona: nic nie wysłano drugi raz.' : `Dodatkowa przesyłka utworzona${w.przesylka.trackingNumber ? `, numer ${w.przesylka.trackingNumber}` : ''}. Status zamówienia i numer w sklepie bez zmian.`
   if (w.info) info += ` ${w.info}`
   // stan i plik z bazy po utworzeniu (etykieta zapisuje się po odpowiedzi przewoźnika); status zamówienia nie blokuje

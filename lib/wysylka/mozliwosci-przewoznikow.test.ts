@@ -3,6 +3,7 @@
 // (strażniki z kontraktu, z których korzysta serwer) i czyste reguły, z których panel bierze przyciski
 // („Anuluj przesyłkę”, „Zmień gabaryt przesyłki”, „Sprawdź u przewoźnika”, „Zamów kuriera”). Pojedyncze warunki
 // anulowania i korekty sprawdzają `anulowanie-przesylki.test.ts` i `korekta-etykiety.test.ts`; tu tylko zgodność warstw.
+import type { PrismaClient } from '@prisma/client'
 import { describe, expect, it } from 'vitest'
 import { API, AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, UA } from '@/tests/allegro-zapis-atrapa'
 import { BC_KEY, BC_LOGIN, BC_SANDBOX } from '@/tests/basecourier-atrapa'
@@ -17,7 +18,8 @@ import { przewoznicyAnulujaZKompletora } from '../rdzen/brakuje'
 import type { FetchLike } from '../zrodla/http'
 import { kontraktKorektyEtykiety, moznaAnulowacPaczke } from './korekta-etykiety'
 import { anulowalnaNaLiscie } from './lista'
-import { odmowaAnulowania, pokazSprawdzUPrzewoznika, progZawieszenia, przewoznikAnuluje, przewoznikOdszukuje } from './nadanie'
+import { etykietaPrzesylkiPoId } from './etykieta-przewoznika'
+import { komunikatAlertuNadania, komunikatNiejasnegoNadania, odmowaAnulowania, pokazSprawdzUPrzewoznika, progZawieszenia, przewoznikAnuluje, przewoznikOdszukuje } from './nadanie'
 
 interface Mozliwosci {
   anulowanie: boolean
@@ -151,5 +153,31 @@ describe('panel pokazuje tylko dostępne działania', () => {
   it('Base Courier: anulowanie bez zgłoszenia gabarytu', () => {
     expect(moznaAnulowacPaczke(gotowa, zamowienie) && przewoznikAnuluje(BASE_COURIER_ZAPIS_KEY)).toBe(true)
     expect(kontraktKorektyEtykiety(BASE_COURIER_ZAPIS_KEY)).toBeNull()
+  })
+})
+
+describe('komunikaty po niejednoznacznym nadaniu', () => {
+  it.each([0, 1])('moduł z odszukaniem po referencji, extraNo=%s: dotychczasowe komunikaty', async (extraNo) => {
+    const s = { adapterKey: INPOST_SHIPX_ZAPIS_KEY, reference: 'ref-123', extraNo, state: 'NIEJEDNOZNACZNA' }
+    expect(komunikatNiejasnegoNadania(s)).toBe(extraNo === 0
+      ? 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: kliknij „Sprawdź u przewoźnika”.'
+      : 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie dodawaj jej drugi raz: kliknij „Sprawdź u przewoźnika” w tym oknie.')
+    const gdzie = extraNo === 0 ? 'na karcie zamówienia' : 'w oknie „Dodaj przesyłkę” na karcie zamówienia'
+    const jaka = extraNo === 0 ? 'przesyłka' : 'dodatkowa przesyłka nr 1'
+    expect(komunikatAlertuNadania(s)).toBe(`Nie wiadomo, czy ${jaka} powstała u przewoźnika (${s.adapterKey}). Sprawdź w panelu przewoźnika po referencji ref-123, potem kliknij „Sprawdź u przewoźnika” albo „Rozstrzygnij ręcznie” ${gdzie}. Nie twórz przesyłki drugi raz.`)
+    const db = { shipment: { findUnique: async () => s } } as unknown as PrismaClient
+    await expect(etykietaPrzesylkiPoId(db, 's1')).rejects.toMatchObject({ message: 'Nie wiadomo, czy przesyłka powstała: najpierw „Sprawdź u przewoźnika” na karcie zamówienia.' })
+  })
+
+  it.each([0, 1])('Base Courier, extraNo=%s: panel przewoźnika i rozstrzygnięcie ręczne', async (extraNo) => {
+    const s = { adapterKey: BASE_COURIER_ZAPIS_KEY, reference: 'ref-123', extraNo, state: 'NIEJEDNOZNACZNA' }
+    expect(komunikatNiejasnegoNadania(s)).toBe(extraNo === 0
+      ? 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: sprawdź ją w panelu przewoźnika po referencji ref-123 i użyj „Rozstrzygnij ręcznie”.'
+      : 'Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie dodawaj jej drugi raz: sprawdź ją w panelu przewoźnika po referencji ref-123 i użyj „Rozstrzygnij ręcznie” w tym oknie.')
+    const gdzie = extraNo === 0 ? 'na karcie zamówienia' : 'w oknie „Dodaj przesyłkę” na karcie zamówienia'
+    const jaka = extraNo === 0 ? 'przesyłka' : 'dodatkowa przesyłka nr 1'
+    expect(komunikatAlertuNadania(s)).toBe(`Nie wiadomo, czy ${jaka} powstała u przewoźnika (${s.adapterKey}). Sprawdź w panelu przewoźnika po referencji ref-123, potem kliknij „Rozstrzygnij ręcznie” ${gdzie}. Nie twórz przesyłki drugi raz.`)
+    const db = { shipment: { findUnique: async () => s } } as unknown as PrismaClient
+    await expect(etykietaPrzesylkiPoId(db, 's1')).rejects.toMatchObject({ message: `Nie wiadomo, czy przesyłka powstała: sprawdź ją w panelu przewoźnika po referencji ref-123 i użyj „Rozstrzygnij ręcznie” ${gdzie}.` })
   })
 })
