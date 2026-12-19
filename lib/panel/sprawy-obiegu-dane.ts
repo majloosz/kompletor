@@ -3,7 +3,7 @@ import { cache } from 'react'
 import { organizationIdOf } from '../db'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { NIE_ZLECONO_ETYKIETY } from '../druk/klucz-etykiety'
-import { dowodZk, KANALY_OBIEGU_ZK, obiegZkWlaczony } from '../fakturownia/obieg-zk'
+import { dowodZk, KANALY_OBIEGU_ZK, obiegZkWlaczony, PACZKA_CZESCIOWA_ZK, POWOD_PACZKI_CZESCIOWEJ_ZK } from '../fakturownia/obieg-zk'
 import { STATUSY_REZERWACJI } from '../fakturownia/rezerwacje'
 import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from '../fakturownia/ustawienia'
 import { numerListy } from '../karta/opis'
@@ -110,7 +110,7 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
         fakturowniaDokument: { select: dokument },
         fakturowniaRezerwacje: { select: { stan: true, docId: true, lastError: true, createdAt: true, updatedAt: true }, take: 1 },
         events: {
-          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
+          where: { OR: [{ kind: { in: [ETYKIETA_ODLOZONA, ETYKIETA_POTWIERDZONA, ETYKIETA_WZNOWIONA, NIE_ZLECONO_ETYKIETY, ZGLOSZONO_KOREKTE_ETYKIETY, ZAMKNIETO_KOREKTE_ETYKIETY, PACZKA_CZESCIOWA_ZK] } }, ...(zkOd ? [{ kind: 'PRZYJETE', createdAt: { gte: zkOd } }] : [])] },
           select: { kind: true, data: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         },
       },
@@ -146,8 +146,11 @@ export const sprawyObieguNaZadanie = cache(async (db: PrismaClient): Promise<Map
     if (wZk && oczekujeNaRes && !o.fakturowniaDokument) {
       const problem = sprawaRezerwacji(r, przyjecie.createdAt, now)
       if (problem?.rodzaj !== 'sku' || !sprawy.some((s) => s.rodzaj === 'sku')) dodaj(problem)
+      // paczka częściowa (decyzja 19.12.2026): dokument tylko ręcznie, sprawa z przyczyną od spakowania (zamiast „brakuje PA lub FS”);
       // odłożona paczka: brak PA/FS to skutek decyzji, powód pokazuje sprawa druku niżej
-      if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && !odlozona(gotowa.id) && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
+      const czesciowa = o.status === 'SPAKOWANE' ? o.events.find((e) => e.kind === PACZKA_CZESCIOWA_ZK) : undefined
+      if (czesciowa) dodaj({ rodzaj: 'sprzedaz', powod: POWOD_PACZKI_CZESCIOWEJ_ZK, etap: 'Paczka częściowa spakowana', od: czesciowa.createdAt })
+      else if (!problem && o.status === 'SPAKOWANE' && u.dokumenty && gotowa?.labelFetchedAt && !odlozona(gotowa.id) && now.getTime() - gotowa.labelFetchedAt.getTime() >= CZAS_NA_PRZEBIEG_MS) {
         dodaj({ rodzaj: 'sprzedaz', powod: 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.', etap: 'Etykieta i numer nadania', od: gotowa.labelFetchedAt })
       }
     }
