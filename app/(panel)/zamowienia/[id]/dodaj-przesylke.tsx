@@ -147,11 +147,14 @@ export function DodajPrzesylke({ orderId }: { orderId: string }) {
                 <p className="small muted">
                   Referencja w Kompletorze: <span className="mono">{ds.referencja}</span>
                 </p>
-                <div>
-                  <Przycisk wariant="drugorzedny" rozmiar="sm" onClick={sprawdz} ladowanie={czeka}>
-                    Sprawdź u przewoźnika
-                  </Przycisk>
-                </div>
+                {/* moduł bez `reference.find` (np. Base Courier): serwer i tak by odmówił, zostaje „Rozstrzygnij ręcznie” */}
+                {ds.odszukanie && (
+                  <div>
+                    <Przycisk wariant="drugorzedny" rozmiar="sm" onClick={sprawdz} ladowanie={czeka}>
+                      Sprawdź u przewoźnika
+                    </Przycisk>
+                  </div>
+                )}
               </>
             )}
             {banery}
@@ -177,7 +180,7 @@ export function DodajPrzesylke({ orderId }: { orderId: string }) {
                 </form>
               </Zaawansowane>
             )}
-            {ds?.rozstrzygalna && !stan.mozeRozstrzygnac && <p className="small muted">Jeśli „Sprawdź u przewoźnika” nie wystarczy, poproś osobę z uprawnieniem do rozstrzygania przesyłek (np. właściciela) o „Rozstrzygnij ręcznie” w tym oknie.</p>}
+            {ds?.rozstrzygalna && !stan.mozeRozstrzygnac && <p className="small muted">{ds.odszukanie ? 'Jeśli „Sprawdź u przewoźnika” nie wystarczy, poproś' : 'Sprawdź przesyłkę w panelu przewoźnika i poproś'} osobę z uprawnieniem do rozstrzygania przesyłek (np. właściciela) o „Rozstrzygnij ręcznie” w tym oknie.</p>}
           </div>
         ) : (
           <div className="stack">

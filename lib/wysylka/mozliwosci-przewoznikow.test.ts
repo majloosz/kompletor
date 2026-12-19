@@ -17,7 +17,7 @@ import { przewoznicyAnulujaZKompletora } from '../rdzen/brakuje'
 import type { FetchLike } from '../zrodla/http'
 import { kontraktKorektyEtykiety, moznaAnulowacPaczke } from './korekta-etykiety'
 import { anulowalnaNaLiscie } from './lista'
-import { odmowaAnulowania, przewoznikAnuluje } from './nadanie'
+import { odmowaAnulowania, pokazSprawdzUPrzewoznika, progZawieszenia, przewoznikAnuluje, przewoznikOdszukuje } from './nadanie'
 
 interface Mozliwosci {
   anulowanie: boolean
@@ -123,6 +123,29 @@ describe('panel pokazuje tylko dostępne działania', () => {
     expect(moznaAnulowacPaczke(gotowa, zamowienie)).toBe(true)
     expect(przewoznikAnuluje(INPOST_SHIPX_ZAPIS_KEY)).toBe(false)
     expect(kontraktKorektyEtykiety(INPOST_SHIPX_ZAPIS_KEY)).toEqual({ operator: 'InPost ShipX', anuluje: false })
+  })
+
+  it.each(MODULY)('%s: „Sprawdź u przewoźnika” tylko przy module z odszukaniem po referencji', (key) => {
+    const { odszukaniePoReferencji } = MACIERZ[key]!
+    const now = new Date('2026-12-19T12:00:00Z')
+    const niejasna = { adapterKey: key, state: 'NIEJEDNOZNACZNA' as const, updatedAt: now }
+    // zawieszona w tworzeniu: po progu modułu (`progZawieszenia`), jak w `widokPrzesylki`
+    const zawieszona = { adapterKey: key, state: 'TWORZENIE' as const, updatedAt: new Date(now.getTime() - progZawieszenia(key) - 1_000) }
+    expect(przewoznikOdszukuje(key)).toBe(odszukaniePoReferencji)
+    expect(pokazSprawdzUPrzewoznika(niejasna, now)).toBe(odszukaniePoReferencji)
+    expect(pokazSprawdzUPrzewoznika(zawieszona, now)).toBe(odszukaniePoReferencji)
+    // przed progiem zawieszenia i przy przesyłce rozstrzygniętej przycisku nie ma u nikogo
+    expect(pokazSprawdzUPrzewoznika({ ...zawieszona, updatedAt: now }, now)).toBe(false)
+    expect(pokazSprawdzUPrzewoznika({ ...niejasna, state: 'UTWORZONA' }, now)).toBe(false)
+    expect(pokazSprawdzUPrzewoznika({ ...niejasna, state: 'BLAD' }, now)).toBe(false)
+    // reguła panelu zgodna ze strażnikiem serwera (`sprawdzPrzesylke` odmawia bez `hasReferenceFinder`)
+    expect(pokazSprawdzUPrzewoznika(niejasna, now)).toBe(hasReferenceFinder(adapter(key)))
+  })
+
+  it('„Sprawdź u przewoźnika”: nieznany moduł bez przycisku (zostaje „Rozstrzygnij ręcznie”)', () => {
+    const now = new Date('2026-12-19T12:00:00Z')
+    expect(przewoznikOdszukuje('nieznany.modul.v1')).toBe(false)
+    expect(pokazSprawdzUPrzewoznika({ adapterKey: 'nieznany.modul.v1', state: 'NIEJEDNOZNACZNA', updatedAt: now }, now)).toBe(false)
   })
 
   it('Base Courier: anulowanie bez zgłoszenia gabarytu', () => {
