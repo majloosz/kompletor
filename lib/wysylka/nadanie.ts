@@ -1424,7 +1424,7 @@ export const ANULOWANIE_AUDIT = 'PRZESYLKA_ANULOWANIE'
 export type WynikAnulowania = { wynik: 'ANULOWANA' | 'ODMOWA' | 'BLAD'; komunikat: string }
 
 /**
- * „Anuluj przesyłkę” u przewoźnika, który to umie (`shipment.cancel`, dziś Wysyłam z Allegro). Referencja anulowania
+ * „Anuluj przesyłkę” u przewoźnika, który to umie (`shipment.cancel`, m.in. Base Courier i Wysyłam z Allegro). Referencja anulowania
  * jest deterministyczna z referencji przesyłki: podwójne kliknięcie i ponowienie wysyłają jedną komendę. Po OK przesyłka
  * jest ANULOWANA (następne „Utwórz przesyłkę” dostaje nową referencję), wpis w historii zamówienia i dzienniku zmian.
  * Status zamówienia zostaje (numer nadania mógł już trafić do kanału: zmienia go nowa przesyłka).
@@ -1432,14 +1432,31 @@ export type WynikAnulowania = { wynik: 'ANULOWANA' | 'ODMOWA' | 'BLAD'; komunika
 /** Anulowanie z panelu zawieszonej firmy: nic nie idzie do przewoźnika. */
 export const MSG_ANULOWANIE_WSTRZYMANE = 'Konto firmy jest zawieszone: anulowanie przesyłki z panelu jest wstrzymane. Paczkę anuluj w panelu przewoźnika.'
 
+/**
+ * Odmowa „Anuluj przesyłkę” przed pytaniem przewoźnika (czysta reguła z `anulujPrzesylke`, bez bazy): paczka ręczna,
+ * przesyłka nieutworzona albo bez identyfikatora u przewoźnika, a dla głównej przesyłki (`extraNo` 0) zamówienie już
+ * wysłane lub odebrane. `ord` pominięte = tylko sprawdzenie samej przesyłki (zamówienie host czyta dopiero potem).
+ * Powiązanie z dokumentem Fakturowni sprawdza host osobno. null = można iść dalej.
+ */
+export function odmowaAnulowania(
+  s: Pick<Shipment, 'adapterKey' | 'state' | 'externalRef' | 'extraNo'>,
+  ord?: { status: OrderStatus } | null,
+): string | null {
+  if (s.adapterKey === RECZNA_KEY) return 'Paczka nadana poza Kompletorem: anulujesz ją u przewoźnika, a numer wycofasz na karcie zamówienia („Wycofaj numer”).'
+  if (s.state !== 'UTWORZONA' || !s.externalRef) return 'Anuluje się tylko utworzoną przesyłkę.'
+  if (s.extraNo === 0 && ord && (ord.status === 'WYSLANE' || ord.status === 'ODEBRANE')) return 'Paczka jest już wysłana: anulowanie tylko w panelu przewoźnika.'
+  return null
+}
+
 export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: string; deps?: DepsNadania }): Promise<WynikAnulowania> {
   const deps = o.deps ?? {}
   const s = await db.shipment.findUnique({ where: { id: shipmentId } })
   if (!s) return { wynik: 'ODMOWA', komunikat: 'Nie ma takiej przesyłki.' }
-  if (s.adapterKey === RECZNA_KEY) return { wynik: 'ODMOWA', komunikat: 'Paczka nadana poza Kompletorem: anulujesz ją u przewoźnika, a numer wycofasz na karcie zamówienia („Wycofaj numer”).' }
-  if (s.state !== 'UTWORZONA' || !s.externalRef) return { wynik: 'ODMOWA', komunikat: 'Anuluje się tylko utworzoną przesyłkę.' }
+  const odmowa = odmowaAnulowania(s)
+  if (odmowa) return { wynik: 'ODMOWA', komunikat: odmowa }
   const ord = await db.order.findUnique({ where: { id: s.orderId }, select: { status: true, channel: true, channelAccountId: true } })
-  if (s.extraNo === 0 && ord && (ord.status === 'WYSLANE' || ord.status === 'ODEBRANE')) return { wynik: 'ODMOWA', komunikat: 'Paczka jest już wysłana: anulowanie tylko w panelu przewoźnika.' }
+  const odmowaZamowienia = odmowaAnulowania(s, ord)
+  if (odmowaZamowienia) return { wynik: 'ODMOWA', komunikat: odmowaZamowienia }
   if (s.extraNo === 0 && await db.fakturowniaDokument.count({ where: { shipmentId } }))
     return { wynik: 'ODMOWA', komunikat: 'Przesyłka jest powiązana z dokumentem Fakturowni. Najpierw rozlicz sprzedaż lub anulowanie zamówienia.' }
   // ta sama bramka trybu co przy nadaniu; konto przełączone z powrotem na cień nie wysyła nic do przewoźnika
