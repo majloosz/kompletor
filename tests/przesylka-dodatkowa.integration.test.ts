@@ -203,13 +203,15 @@ describe('zabezpieczenie przed dublem', () => {
     expect(bc.zamowienia.filter((x) => x.status === 'created')).toHaveLength(2) // główna + jedna dosyłka
   })
 
-  it('dosyłka niejasna u przewoźnika (zgubiona odpowiedź): kolejnej nie da się dodać, okno pokazuje „Sprawdź u przewoźnika”', async () => {
+  it('dosyłka niejasna u przewoźnika (zgubiona odpowiedź): kolejnej nie da się dodać, Base Courier wymaga „Rozstrzygnij ręcznie”', async () => {
     const z = await zGlowna()
     bc.awarie['createOrderV2.json'] = ['zgubiona']
     expect((await dodaj(z.id)).wynik).toBe('NIEJEDNOZNACZNA')
     const b = (await bramkaDodatkowej(db, z.id, deps()))!
-    expect(b.powod).toMatch(/Sprawdź u przewoźnika/)
-    expect(b.doSprawdzenia).toMatchObject({ numer: 1 })
+    expect(b.powod).toMatch(/nie pozwala odszukać przesyłki po referencji/)
+    expect(b.powod).toMatch(/Rozstrzygnij ręcznie/)
+    expect(b.powod).not.toMatch(/Sprawdź u przewoźnika/)
+    expect(b.doSprawdzenia).toMatchObject({ numer: 1, odszukanie: false })
     const n = utworzonych()
     expect(await dodaj(z.id, { numer: 2 })).toMatchObject({ wynik: 'ODMOWA' })
     expect(utworzonych()).toBe(n)
