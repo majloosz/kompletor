@@ -30,7 +30,8 @@ import { etykietaOdbioruPoSpakowaniu, nadajPoSpakowaniuAkcja, stanNadania, type 
 import { PrzyciskiRegulStanowiska } from './przyciski-regul'
 import { opcjeTekst } from '@/lib/zamowienia/opcje-pozycji'
 import { laczniePotwierdzone, limityPakowania, odtworzIlosci, ostatniaPotwierdzona, poPowrocieSieci, PUSTY_POSTEP, zmienioneIlosci, type PostepPakowania } from '@/lib/stanowisko/postep'
-import { kluczOperacji, pamietajProbe, probaZKarty, sprawdzPolaczenie, stanZapisu, WygaslaSesja, type ProbaZapisu, type StanZapisu } from './polaczenie'
+import { kluczOperacji, pamietajProbe, pamietajZmiany, probaZKarty, sprawdzPolaczenie, stanZapisu, WygaslaSesja, zmianyZKarty, type ProbaZapisu, type StanZapisu } from './polaczenie'
+import { brakiDoWyslania, dopiszZmiane, dotkniete, opisZmian, zebraneDoZapisu, type ZmianyOffline } from '@/lib/stanowisko/zmiany-offline'
 import { DrukPaczki } from './druk-paczki'
 import { tekstDlaPakujacego } from '@/lib/zamowienia/ponowna-wysylka-widok'
 
@@ -49,6 +50,12 @@ type Akcja =
   | { typ: 'wszystko'; przed: Record<string, number> }
   | { typ: 'brak'; klucz: string; przed: Brak | null; po: Brak }
   | { typ: 'jednak'; klucz: string; przed: Brak }
+
+/** „Cofnij”/„Wyczyść”: docelowy stan dotkniętych pozycji, gdyby trzeba było go zapisać dopiero po przerwie połączenia. */
+type ZmianaOffline = { operacja: 'Cofnij' | 'Wyczyść'; zebrane: Record<string, number>; braki?: Record<string, number | null> }
+
+/** Odmowa serwera z komunikatem (odpowiedź dotarła) — w odróżnieniu od braku odpowiedzi nie przełącza w tryb przerwy. */
+class OdmowaSerwera extends Error {}
 
 type Dialog = { klucz: string; etap: 'wybor' | 'ilosc'; ilosc: number } | { etap: 'nie_spakowano' } | { etap: 'wyczysc' }
 
@@ -174,6 +181,14 @@ export function Stanowisko({
     zapamietaj(p)
     return true
   }
+  // 19.12.2026 (decyzja 4a): „Cofnij”/„Wyczyść” z czasu przerwy — stan docelowy dotkniętych pozycji, zapis po powrocie sieci
+  const [zmianyOffline, setZmianyOffline] = useState<ZmianyOffline | null>(null)
+  const zmiany = useRef<ZmianyOffline | null>(null)
+  const ustawZmiany = useCallback((z: ZmianyOffline | null) => {
+    zmiany.current = z
+    setZmianyOffline(z)
+    pamietajZmiany(z)
+  }, [])
   const stanowiskaDruku = useStanowiskaDruku()
   // 19.11.2026: pasek na dole ekranu ze stanem etykiety ostatnich paczek (niezależny od okna pakowania)
   const [etykiety, setEtykiety] = useState<{ id: string; numer: string; stan: 'trwa' | 'ok' | 'blad'; tekst: string }[]>([])
@@ -548,7 +563,7 @@ export function Stanowisko({
   // okno nad kolejką: „Pakuj zaznaczone” od razu otwiera pierwsze zamówienie (ref: StrictMode woła efekt dwa razy)
   const startNakladki = useRef(false)
   useEffect(() => {
-    if (!wNakladce || startNakladki.current || probaZKarty() || navigator.onLine === false) return
+    if (!wNakladce || startNakladki.current || probaZKarty() || zmianyZKarty() || navigator.onLine === false) return
     startNakladki.current = true
     const g = generacja.current
     otworzNastepne(sesjaStart, null)
@@ -598,27 +613,68 @@ export function Stanowisko({
     oknoTeraz.current = okno
   }, [okno])
 
-  function przywrocSesje(r: StanZapisu, drillId: string, p: ProbaZapisu | null) {
+  /** `dopisek` = komunikat o „Cofnij”/„Wyczyść” z czasu przerwy (zapisane albo niezapisane), doklejany do „do sprawdzenia”. */
+  function przywrocSesje(r: StanZapisu, drillId: string, p: ProbaZapisu | null, dopisek: string | null = null) {
+    const z = (...t: (string | null)[]) => t.filter(Boolean).join(' ') || null
     if (r.typ === 'blokada') {
       setOkno((o) => o?.drillId === drillId ? { ...o, zajety: true, podglad: true, zablokowane: true, krok: 'pozycje', dialog: null, pasek: { tekst: r.tekst, ton: 'blad' } } : o)
       setPasek({ tekst: r.tekst, ton: 'blad' })
-      setDoSprawdzenia(r.tekst)
+      setDoSprawdzenia(z(r.tekst, dopisek))
       return
     }
     if (r.typ === 'spakowane') {
       dodajDoSesji({ id: r.z.id, numer: r.z.numer, tryb: r.z.tryb, printId: null, stan: 'spakowane', komunikat: null, czerwona: false })
       setOkno({ z: r.z, drillId, zebrane: {}, braki: {}, historia: [], uwagiOk: true, krok: 'zapisane', dialog: null, pasek: null, zapisano: `${r.z.numer}: serwer potwierdził spakowanie.`, zajety: false, spakowane: true, drukBlokada: p?.rodzaj === 'nadanie' })
-      setDoSprawdzenia(p?.rodzaj === 'nadanie' ? 'Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.' : null)
+      setDoSprawdzenia(z(p?.rodzaj === 'nadanie' ? 'Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.' : null, dopisek))
       return
     }
     const limity = limityPakowania(r.z.pozycje, r.z.tryb === 'CIEN' ? r.braki : {})
     const { zebrane, doSprawdzenia: sprawdz } = poPowrocieSieci(r.postep, r.z.pozycje, limity, p)
-    setDoSprawdzenia(sprawdz)
+    setDoSprawdzenia(z(sprawdz, dopisek))
     dodajDoSesji({ id: r.z.id, numer: r.z.numer, tryb: r.z.tryb, printId: null, stan: 'czeka', komunikat: null, czerwona: false })
     setOkno((o) => ({
       z: r.z.tryb === 'PRACA' ? { ...r.z, pozycje: poCofnieciuWPracy({ pozycje: o?.z.pozycje ?? [], braki: r.braki, zebrane }, r.z.pozycje).pozycje } : r.z,
       drillId, zebrane, potwierdzone: r.postep, braki: r.braki, historia: [], uwagiOk: false, krok: 'pozycje', dialog: null, pasek: null, zapisano: null, zajety: false, ostrzezenie: o?.ostrzezenie,
     }))
+  }
+
+  /**
+   * 19.12.2026 (decyzja 4a): zapis „Cofnij”/„Wyczyść” z czasu przerwy po powrocie sieci. `r` = świeży odczyt stanu: przy
+   * blokadzie (przejęcie przez inną osobę, inne konto po ponownym zalogowaniu, okno zamknięte) albo spakowanym zamówieniu nic
+   * nie wysyła. Inaczej wysyła tylko różnicę braków i liczników (wartości bezwzględne, licznik z bieżącą wersją serwera), więc
+   * powtórzone sprawdzenie połączenia albo przerwa w połowie zapisu nie zapisze niczego drugi raz. Sieć w połowie = wyjątek,
+   * zmiany zostają do następnego sprawdzenia.
+   */
+  async function zapiszZmiany(q: ZmianyOffline, r: StanZapisu): Promise<{ r: StanZapisu; zapisane: boolean; dopisek: string }> {
+    const opis = opisZmian(q)
+    const klucze = dotkniete(q)
+    const pozycje = r.typ === 'blokada' ? (oknoTeraz.current?.drillId === q.drillId ? oknoTeraz.current.z.pozycje : []) : r.z.pozycje
+    const nazwy = pozycje.filter((p) => klucze.has(p.klucz)).map((p) => p.nazwa)
+    let wyslane = 0
+    const niezapisane = (powod: string | null, stan: StanZapisu) => ({
+      r: stan,
+      zapisane: false,
+      dopisek: `${wyslane ? 'Nie wszystkie zmiany' : 'Zmiany'} z czasu przerwy (${opis}) ${wyslane ? 'się zapisały' : 'nie zostały zapisane'}${powod ? `: ${powod.replace(/\.$/, '')}` : ''}.${nazwy.length ? ` Sprawdź: ${nazwy.join(', ')}.` : ''}`,
+    })
+    if (r.typ !== 'otwarte') return niezapisane(r.typ === 'spakowane' ? 'zamówienie jest już spakowane' : null, r)
+    let stan: StanZapisu = r
+    for (const b of r.z.tryb === 'CIEN' ? brakiDoWyslania(q, r.braki) : []) {
+      const w = b.typ === 'usun' ? await usunBrak(q.drillId, b.fixId) : await zapiszBrak(q.drillId, b.klucz, b.ilosc)
+      if (!w.ok) return niezapisane(w.komunikat, await stanZapisu(q.drillId, { typ: 'odczytaj' }))
+      wyslane++
+    }
+    if (wyslane) stan = await stanZapisu(q.drillId, { typ: 'odczytaj' })
+    if (stan.typ !== 'otwarte') return niezapisane(null, stan)
+    const limity = limityPakowania(stan.z.pozycje, stan.z.tryb === 'CIEN' ? stan.braki : {})
+    const zebrane = zebraneDoZapisu(q, stan.postep, limity)
+    if (zebrane) {
+      const id = kluczOperacji()
+      const w = await stanZapisu(q.drillId, { typ: 'zapisz', id, wersja: stan.postep.wersja, zebrane, limity })
+      // odczyt na koniec: pełne dane okna (zapis ich nie zwraca), a przy odrzuconym zapisie stan do sprawdzenia
+      stan = await stanZapisu(q.drillId, { typ: 'odczytaj' })
+      if (w.typ !== 'otwarte' || w.postep.ostatnia !== id) return niezapisane(w.typ === 'blokada' ? w.tekst : 'zamówienie zmieniło się w międzyczasie', stan)
+    }
+    return { r: stan, zapisane: true, dopisek: `Zapisano zmiany z czasu przerwy: ${opis}.` }
   }
 
   const polacz = useRef<() => Promise<void>>(async () => {})
@@ -631,9 +687,20 @@ export function Stanowisko({
       await sprawdzPolaczenie()
       if (odzyskuje) {
         const p = proba.current
+        const q = zmiany.current
         const o = oknoTeraz.current
-        const drillId = p?.drillId ?? o?.drillId
-        if (drillId) przywrocSesje(await stanZapisu(drillId, { typ: 'odczytaj', ...(p?.po ? { po: p.po } : {}) }), drillId, p)
+        const drillId = q?.drillId ?? p?.drillId ?? o?.drillId
+        if (drillId) {
+          const r = await stanZapisu(drillId, { typ: 'odczytaj', ...(p?.po && p.drillId === drillId ? { po: p.po } : {}) })
+          if (q) {
+            // najpierw odczyt (unieważnia zapis, który nie dotarł, i sprawdza właściciela okna), potem tylko różnica
+            const w = await zapiszZmiany(q, r)
+            const klucze = dotkniete(q)
+            const pp = p && p.drillId === drillId ? { ...p, zmienione: p.zmienione?.filter((k) => !klucze.has(k)) } : null
+            przywrocSesje(w.r, drillId, w.zapisane ? pp : p, w.dopisek)
+            ustawZmiany(null)
+          } else przywrocSesje(r, drillId, p)
+        }
         zapamietaj(null)
         offline.current = false
         setPowodPrzerwy(null)
@@ -649,7 +716,9 @@ export function Stanowisko({
   useEffect(() => {
     const uruchom = () => { void polacz.current() }
     proba.current = probaZKarty()
-    if (proba.current || !navigator.onLine) przerwane()
+    const z = zmianyZKarty()
+    if (z) ustawZmiany(z)
+    if (proba.current || z || !navigator.onLine) przerwane()
     uruchom()
     const t = setInterval(uruchom, 5000)
     window.addEventListener('online', uruchom)
@@ -659,7 +728,7 @@ export function Stanowisko({
       window.removeEventListener('online', uruchom)
       window.removeEventListener('offline', przerwane)
     }
-  }, [przerwane])
+  }, [przerwane, ustawZmiany])
   useEffect(() => {
     if (!oknoOtwarte && !wNakladce) return
     const onEsc = (e: KeyboardEvent) => {
@@ -687,17 +756,45 @@ export function Stanowisko({
     return () => clearTimeout(t)
   }, [odliczanie, zamknijOkno])
 
+  /**
+   * 19.12.2026 (decyzja 4a): czy „Cofnij”/„Wyczyść” mogą działać w czasie przerwy. Tylko przy pozycjach zwykłego okna, gdy
+   * przerwana operacja to zapis liczników albo braku tego samego okna — nie po przerwanym „Spakowano”/„Nie spakowano” ani nadaniu
+   * (wynik nieznany) i nie w trakcie sprawdzania połączenia (wtedy zapisują się zmiany sprzed chwili).
+   */
+  const mozeOffline = (o: Okno) => {
+    const p = proba.current
+    return o.krok === 'pozycje' && !o.podglad && !!o.drillId && !sprawdzamPolaczenieTeraz.current
+      && (!p || (p.drillId === o.drillId && (p.rodzaj === 'ilosci' || p.rodzaj === 'zmiana')))
+      && (!zmiany.current || zmiany.current.drillId === o.drillId)
+  }
+
+  /** Zmiana „Cofnij”/„Wyczyść” bez potwierdzenia serwera: od razu na ekranie, oznaczona jako niezapisana, zapis po powrocie sieci. */
+  function odlozDoZapisu(nastepne: Okno, zm: ZmianaOffline) {
+    const tekst = `${zm.operacja === 'Cofnij' ? 'Cofnięte' : 'Wyczyszczone'} na ekranie, ale jeszcze NIEZAPISANE. Zapisze się samo po powrocie połączenia.`
+    setOkno((x) => (x?.drillId === nastepne.drillId ? { ...nastepne, zajety: false, dialog: null, pasek: { tekst, ton: 'blad' } } : x))
+    ustawZmiany(dopiszZmiane(zmiany.current, nastepne.drillId, zm.operacja, zm.zebrane, zm.braki))
+  }
+
   // ─── pozycje ───
-  async function zapiszIlosci(o: Okno, nastepne: Okno) {
+  /** `zm` = zapis z „Cofnij”/„Wyczyść”: przy braku odpowiedzi nie przepada, tylko czeka na powrót sieci (`odlozDoZapisu`). */
+  async function zapiszIlosci(o: Okno, nastepne: Okno, zm?: ZmianaOffline) {
     const potwierdzone = o.potwierdzone ?? PUSTY_POSTEP
     const id = kluczOperacji()
     const wersja = potwierdzone.wersja
     const p: ProbaZapisu = { drillId: o.drillId, rodzaj: 'ilosci', zmienione: zmienioneIlosci(potwierdzone.zebrane, nastepne.zebrane), po: { id, wersja } }
-    if (!zacznij(p)) return
+    if (!zacznij(p)) {
+      // „Wyczyść”: przerwa wykryta już po zdjęciu braków — liczniki czekają na powrót sieci
+      if (zm && offline.current && mozeOffline(o)) odlozDoZapisu(nastepne, zm)
+      return
+    }
     setOkno({ ...nastepne, zajety: true })
     try {
       const r = await stanZapisu(o.drillId, { typ: 'zapisz', id, wersja, zebrane: nastepne.zebrane, limity: limityPakowania(nastepne.z.pozycje, nastepne.braki) })
-      if (offline.current || proba.current !== p) return
+      if (offline.current || proba.current !== p) {
+        // przerwa wykryta w trakcie (np. sprawdzanie co 5 s): odpowiedź pomijamy, a cofnięcie czeka jak przy braku odpowiedzi
+        if (zm && offline.current) odlozDoZapisu(nastepne, zm)
+        return
+      }
       if (r.typ === 'otwarte' && r.postep.ostatnia === id) {
         setOkno((x) => x?.drillId === o.drillId ? { ...nastepne, potwierdzone: r.postep, zajety: false } : x)
       } else {
@@ -707,6 +804,7 @@ export function Stanowisko({
       zapamietaj(null)
     } catch (blad) {
       przerwane(blad)
+      if (zm) odlozDoZapisu(nastepne, zm)
     }
   }
 
@@ -873,23 +971,43 @@ export function Stanowisko({
     })
   }
 
+  /** Okno po cofnięciu ostatniej czynności i docelowy stan dotkniętej pozycji (do zapisu po przerwie połączenia). */
+  function poCofnieciu(o: Okno, a: Akcja): { zebrane: Record<string, number>; braki: Record<string, Brak>; zm: ZmianaOffline } {
+    if (a.typ === 'ilosc') return { zebrane: { ...o.zebrane, [a.klucz]: a.przed }, braki: o.braki, zm: { operacja: 'Cofnij', zebrane: { [a.klucz]: a.przed } } }
+    if (a.typ === 'wszystko') {
+      const klucze = new Set([...Object.keys(o.zebrane), ...Object.keys(a.przed)])
+      return { zebrane: a.przed, braki: o.braki, zm: { operacja: 'Cofnij', zebrane: Object.fromEntries([...klucze].map((k) => [k, a.przed[k] ?? 0])) } }
+    }
+    const braki = { ...o.braki }
+    const przed = a.przed
+    if (przed) braki[a.klucz] = przed
+    else delete braki[a.klucz]
+    return { zebrane: o.zebrane, braki, zm: { operacja: 'Cofnij', zebrane: {}, braki: { [a.klucz]: przed?.ilosc ?? null } } }
+  }
+
   async function cofnij() {
     const o = okno
-    if (!o || !o.historia.length || o.zajety || offline.current) return
+    if (!o || !o.historia.length) return
     const a = o.historia[o.historia.length - 1]!
     const historia = o.historia.slice(0, -1)
-    if (a.typ === 'ilosc') return zapiszIlosci(o, { ...o, historia, zebrane: { ...o.zebrane, [a.klucz]: a.przed }, pasek: null })
-    if (a.typ === 'wszystko') return zapiszIlosci(o, { ...o, historia, zebrane: a.przed, pasek: null })
+    const { zebrane, braki, zm } = poCofnieciu(o, a)
+    if (offline.current) {
+      // 19.12.2026 (decyzja 4a): przy wykrytej przerwie cofnięcie od razu na ekranie, zapis po powrocie sieci
+      if (mozeOffline(o)) odlozDoZapisu({ ...o, historia, zebrane, braki }, zm)
+      return
+    }
+    if (o.zajety) return
+    if (a.typ === 'ilosc' || a.typ === 'wszystko') return zapiszIlosci(o, { ...o, historia, zebrane, pasek: null }, zm)
     setOkno({ ...o, zajety: true })
     try {
       if (a.typ === 'brak') {
         if (a.przed) {
           const r = await zapiszBrak(o.drillId, a.klucz, a.przed.ilosc)
-          if (!r.ok) throw new Error(r.komunikat)
+          if (!r.ok) throw new OdmowaSerwera(r.komunikat)
           setOkno((x) => (x ? { ...x, zajety: false, historia, braki: { ...x.braki, [a.klucz]: { fixId: r.wynik.fixId, ilosc: r.wynik.ilosc } }, pasek: null } : x))
         } else {
           const r = await usunBrak(o.drillId, a.po.fixId)
-          if (!r.ok) throw new Error(r.komunikat)
+          if (!r.ok) throw new OdmowaSerwera(r.komunikat)
           setOkno((x) => {
             if (!x) return x
             const braki = { ...x.braki }
@@ -899,30 +1017,49 @@ export function Stanowisko({
         }
       } else {
         const r = await zapiszBrak(o.drillId, a.klucz, a.przed.ilosc)
-        if (!r.ok) throw new Error(r.komunikat)
+        if (!r.ok) throw new OdmowaSerwera(r.komunikat)
         setOkno((x) => (x ? { ...x, zajety: false, historia, braki: { ...x.braki, [a.klucz]: { fixId: r.wynik.fixId, ilosc: r.wynik.ilosc } }, pasek: null } : x))
       }
     } catch (e) {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: e instanceof Error && e.message ? e.message : 'Nie udało się cofnąć.', ton: 'blad' } } : x))
+      if (e instanceof OdmowaSerwera) {
+        setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: e.message || 'Nie udało się cofnąć.', ton: 'blad' } } : x))
+        return
+      }
+      // brak odpowiedzi: tryb przerwy, a cofnięcie czeka na zapis (serwer mógł je już mieć — po powrocie idzie tylko różnica)
+      przerwane(e)
+      odlozDoZapisu({ ...o, historia, zebrane, braki }, zm)
     }
   }
 
   async function wyczysc() {
     const o = okno
-    if (!o || offline.current || proba.current) return
+    if (!o) return
+    // PRACA: brak jest już w zamówieniu, stanowisko go nie cofa; czyści się tylko to, co zebrane w tym oknie
+    const wPracy = o.z.tryb === 'PRACA'
+    const zerowane = new Set([...o.z.pozycje.map((p) => p.klucz), ...Object.keys(o.zebrane)])
+    const zm: ZmianaOffline = { operacja: 'Wyczyść', zebrane: Object.fromEntries([...zerowane].map((k) => [k, 0])), braki: wPracy ? {} : Object.fromEntries(Object.keys(o.braki).map((k) => [k, null])) }
+    const nastepne: Okno = { ...o, zajety: false, dialog: null, zebrane: {}, braki: wPracy ? o.braki : {}, historia: [], uwagiOk: false, pasek: { tekst: 'Wyczyszczone — zbieraj od początku.', ton: 'info' } }
+    if (offline.current) {
+      if (mozeOffline(o)) odlozDoZapisu(nastepne, zm)
+      return
+    }
+    if (proba.current) return
     setOkno({ ...o, zajety: true, dialog: null })
     try {
-      // PRACA: brak jest już w zamówieniu, stanowisko go nie cofa; czyści się tylko to, co zebrane w tym oknie
-      const wPracy = o.z.tryb === 'PRACA'
       if (!wPracy) {
         for (const b of Object.values(o.braki)) {
           const r = await usunBrak(o.drillId, b.fixId)
-          if (!r.ok) throw new Error(r.komunikat)
+          if (!r.ok) throw new OdmowaSerwera(r.komunikat)
         }
       }
-      await zapiszIlosci(o, { ...o, zajety: false, dialog: null, zebrane: {}, braki: wPracy ? o.braki : {}, historia: [], uwagiOk: false, pasek: { tekst: 'Wyczyszczone — zbieraj od początku.', ton: 'info' } })
+      await zapiszIlosci(o, nastepne, zm)
     } catch (e) {
-      setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: e instanceof Error && e.message ? e.message : 'Nie udało się wyczyścić.', ton: 'blad' } } : x))
+      if (e instanceof OdmowaSerwera) {
+        setOkno((x) => (x ? { ...x, zajety: false, pasek: { tekst: e.message || 'Nie udało się wyczyścić.', ton: 'blad' } } : x))
+        return
+      }
+      przerwane(e)
+      odlozDoZapisu(nastepne, zm)
     }
   }
 
@@ -1085,11 +1222,20 @@ export function Stanowisko({
   const zKolejki = !wNakladce && sesjaStart.length > 0
   const ostatnia = okno ? ostatniaPotwierdzona(okno.z.pozycje, okno.potwierdzone) : null
   const sumy = okno ? laczniePotwierdzone(okno.z.pozycje, okno.potwierdzone) : null
+  // 19.12.2026 (decyzja 4a): w czasie przerwy „Cofnij” i „Wyczyść” działają; reszta okna (liczniki, braki, „Spakowano”,
+  // „Nie spakowano”, nadanie, skan) zostaje wstrzymana
+  const cofnijOffline = brakPolaczenia && !sprawdzamPolaczenie && !!okno && mozeOffline(okno)
   const informacjaSieci = brakPolaczenia || doSprawdzenia ? (
     <div className="st-pasek blad" role="status">
       {brakPolaczenia && (
         <>
           <p>{powodPrzerwy === 'sesja' ? 'Sesja wygasła. Zaloguj się ponownie.' : 'Brak połączenia z serwerem.'} Pakowanie i nadawanie wstrzymane.</p>
+          {cofnijOffline && <p>Działają tylko „Cofnij” i „Wyczyść”: zmiana od razu na ekranie, zapis po powrocie połączenia.</p>}
+          {zmianyOffline && (
+            <p className="st-niezapisane" data-niezapisane>
+              <b>NIEZAPISANE:</b> {opisZmian(zmianyOffline)}. Zapiszą się same po {powodPrzerwy === 'sesja' ? 'ponownym zalogowaniu (tym samym kontem)' : 'powrocie połączenia'}; nie zamykaj tej karty przeglądarki.
+            </p>
+          )}
           {ostatnia ? <p>Potwierdzono {ostatnia.pozycja.nazwa} ({ilosc(ostatnia.ilosc, ostatnia.pozycja.jednostka)}). Łącznie potwierdzonych pozycji: {ostatnia.pozycji}.</p> : <p>Brak potwierdzonej pozycji.</p>}
           {sumy && (sumy.szt > 0 || sumy.g > 0) && <p>Łącznie potwierdzono: {[sumy.szt > 0 ? ilosc(sumy.szt, 'szt') : null, sumy.g > 0 ? `${ilosc(sumy.g, 'g')}.` : null].filter(Boolean).join(' i ')}</p>}
           <button type="button" className="btn small" disabled={sprawdzamPolaczenie} onClick={() => void polacz.current()}>
@@ -1320,9 +1466,10 @@ export function Stanowisko({
             </section>
           </div>
           {okno.krok === 'pozycje' && (
-            <Stopka okno={{ ...okno, zajety: okno.zajety || brakPolaczenia }} koszykWymagany={ustawienia.koszykWymagany} onWyczysc={() => setOkno({ ...okno, dialog: { etap: 'wyczysc' } })} onCofnij={cofnij} onNie={() => setOkno({ ...okno, dialog: { etap: 'nie_spakowano' } })} onTak={() => zapiszIlosci(okno, { ...okno, zebrane: limityPakowania(okno.z.pozycje, okno.braki), krok: 'gabaryt', pasek: null })} />
+            <Stopka okno={{ ...okno, zajety: okno.zajety || brakPolaczenia }} offline={cofnijOffline} koszykWymagany={ustawienia.koszykWymagany} onWyczysc={() => setOkno({ ...okno, dialog: { etap: 'wyczysc' } })} onCofnij={cofnij} onNie={() => setOkno({ ...okno, dialog: { etap: 'nie_spakowano' } })} onTak={() => zapiszIlosci(okno, { ...okno, zebrane: limityPakowania(okno.z.pozycje, okno.braki), krok: 'gabaryt', pasek: null })} />
           )}
           {okno.dialog && !brakPolaczenia && <Okienko okno={okno} setOkno={setOkno} onBrak={zapiszBrakPozycji} onNie={() => zakoncz('NIE_SPAKOWANO', null)} onWyczysc={wyczysc} />}
+          {okno.dialog?.etap === 'wyczysc' && cofnijOffline && <Okienko okno={{ ...okno, zajety: false }} setOkno={setOkno} onBrak={() => {}} onNie={() => {}} onWyczysc={wyczysc} />}
         </div>
       )}
       {pytanie?.przejecie && <PytaniePrzejecia p={pytanie} zajety={przejmuje} onTak={() => void przejmij(pytanie)} onNie={() => setPytanie(null)} />}
@@ -1609,7 +1756,8 @@ function Pozycje({
   )
 }
 
-function Stopka({ okno, koszykWymagany, onWyczysc, onCofnij, onNie, onTak }: { okno: Okno; koszykWymagany: boolean; onWyczysc: () => void; onCofnij: () => void; onNie: () => void; onTak: () => void }) {
+/** `offline` = przerwa połączenia, w której „Cofnij” i „Wyczyść” działają mimo wstrzymanego okna (zapis po powrocie sieci). */
+function Stopka({ okno, offline = false, koszykWymagany, onWyczysc, onCofnij, onNie, onTak }: { okno: Okno; offline?: boolean; koszykWymagany: boolean; onWyczysc: () => void; onCofnij: () => void; onNie: () => void; onTak: () => void }) {
   const z = okno.z
   // 19.11.2026: „Spakowano” nie wymaga odhaczania pozycji; kliknięcie znaczy „wszystko w paczce” poza zgłoszonymi brakami
   // ponowna wysyłka zwróconej paczki: bez pozycji i bez koszyka, pakujący nadaje paczkę, która wróciła
@@ -1623,10 +1771,10 @@ function Stopka({ okno, koszykWymagany, onWyczysc, onCofnij, onNie, onTak }: { o
   const podpowiedz = okno.zablokowane ? 'Nie pakuj' : okno.podglad ? 'Już spakowane' : !cokolwiek ? 'Nic do spakowania' : uwagiBrak ? 'Odhacz uwagi' : bezKoszyka ? 'Zeskanuj koszyk' : zmienioneNieodhaczone ? 'Sprawdź zmienione pozycje' : 'Wszystko w paczce'
   return (
     <footer className="st-stopka">
-      <button type="button" className="btn st-btn-duzy" onClick={onWyczysc} disabled={okno.zajety}>
+      <button type="button" className="btn st-btn-duzy" onClick={onWyczysc} disabled={okno.zajety && !offline}>
         Wyczyść
       </button>
-      <button type="button" className="btn st-btn-duzy" onClick={onCofnij} disabled={!okno.historia.length || okno.zajety}>
+      <button type="button" className="btn st-btn-duzy" onClick={onCofnij} disabled={!okno.historia.length || (okno.zajety && !offline)}>
         Cofnij
       </button>
       <button type="button" className="btn danger st-btn-duzy" onClick={onNie} disabled={okno.zajety}>
