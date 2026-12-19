@@ -15,6 +15,7 @@ import { pollAccount } from '@/lib/cien/odczyt-zamowien'
 import { zapiszZKanalu } from '@/lib/klienci/zapis'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
+import { PACZKA_CZESCIOWA_ZK, POWOD_PACZKI_CZESCIOWEJ_ZK, stanObieguZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/obieg-zk'
 import { NADANIE_CZEKA_NA_DOKUMENT, przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { nadanieCzekaNaDokument } from '@/lib/fakturownia/statusy-obiegu'
 import { requirePermission } from '@/lib/panel/kontekst'
@@ -27,7 +28,7 @@ import { gabarytyDla } from '@/lib/stanowisko/gabaryty'
 import { moveOrder } from '@/lib/rdzen/przejscia'
 import { REGULY_SHIPX_ALLEGRO } from '@/lib/rdzen/przewoznicy'
 import { setSecret } from '@/lib/sekrety'
-import { widokPrzesylki, ZADANIE_NADANIA } from '@/lib/wysylka/nadanie'
+import { bramkaDodatkowej, utworzDodatkowa, widokPrzesylki, ZADANIE_NADANIA, type DepsNadania, type ZlecenieDodatkowej } from '@/lib/wysylka/nadanie'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 import { checkoutForm } from './allegro-atrapa'
 import { BC_ETYKIETA, BC_KEY, BC_LOGIN, BC_SANDBOX, bcAtrapa } from './basecourier-atrapa'
@@ -834,11 +835,12 @@ describe('Pełny obieg zamówienia ZK', () => {
     zapiszWynikProby('Woo Base Courier Kurier', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
-  // Częściowa paczka (luka 1.1): obieg ZK z RES w Fakturowni wystawia WZ i PA tylko dla całej paczki zgodnej z RES
-  // (`stanObieguZk` w `packOrderInTx`, `pozycjePelnejPaczki` w etapie dokumentu). Brak zgłoszony na stanowisku
-  // przerywa więc proces przed spakowaniem: bez przesyłki, druku i dokumentu, RES bez zmian. Wznowienie: „Jednak jest”
-  // cofa brak, a cała paczka przechodzi nadanie Base Courier, druk, sprzedaż i PDF bez duplikatów.
-  it('częściowa paczka przez stanowisko (Base Courier): brak 1 z 2 szt. wstrzymuje spakowanie bez przesyłki, druku i dokumentu; po „Jednak jest” jedna przesyłka, jeden dokument i jedno zlecenie druku', async () => {
+  // Brak cofnięty przed spakowaniem (luka 1.1): obieg ZK z RES w Fakturowni wystawia WZ i PA tylko dla całej paczki
+  // zgodnej z RES (`pozycjePelnejPaczki` w etapie dokumentu). Brak zgłoszony na stanowisku daje paczkę częściową
+  // (`stanObieguZk` = CZESCIOWA, decyzja Miłosza 19.12.2026), ale do „Spakowano” nic nie powstaje: bez przesyłki, druku
+  // i dokumentu, RES bez zmian. „Jednak jest” cofa brak, a cała paczka przechodzi nadanie Base Courier, druk, sprzedaż
+  // i PDF bez duplikatów. Spakowanie z brakiem: test „paczka częściowa w obiegu ZK” niżej.
+  it('brak cofnięty przed spakowaniem (Base Courier): brak 1 z 2 szt. bez przesyłki, druku i dokumentu; po „Jednak jest” jedna przesyłka, jeden dokument i jedno zlecenie druku', async () => {
     const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
     onTestFailed(() => zapiszWynikProby('Częściowa paczka', 'błąd', identyfikatory))
     const obieg = await uruchom('Woo Base Courier PA')
@@ -857,8 +859,8 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'OPEN', qtyBase: 1 }])
     expect(await db.pendingMovement.count({ where: { orderId, type: 'STOCK_MISSING' } })).toBe(1)
 
-    // „Spakowano” z resztą: odmowa w obiegu ZK, nic nie zapisane (okno otwarte, status bez zmian)
-    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: false, komunikat: expect.stringMatching(/całego towaru/) })
+    // paczka częściowa bez blokady, ale przed „Spakowano” nic nie powstaje (okno otwarte, status bez zmian)
+    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
     expect(await status()).toBe('ZBIERANIE')
     expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ outcome: null })
     expect(await db.shipment.count({ where: { orderId } })).toBe(0)
@@ -921,6 +923,109 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
     await expectInvariants(db)
     zapiszWynikProby('Częściowa paczka', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Paczka częściowa w obiegu ZK (decyzja Miłosza 19.12.2026): bez blokady, bez automatycznego zwrotu i bez korekty.
+  // Brak 1 z 2 szt. nie blokuje „Spakowano” ani nadania z guzika; zamówienie idzie do „Błąd” z przyczyną widoczną
+  // w „Wymaga działania”; PA/FS, WZ i zwolnienie RES nie powstają z automatu (biuro ręcznie), numer przesyłki nie idzie
+  // do sklepu; kilka dni później „Dodaj przesyłkę” (dosyłka) daje drugą etykietę bez blokad z pierwszej paczki.
+  it('paczka częściowa w obiegu ZK (Base Courier): spakowanie i nadanie bez blokady, „Błąd” z przyczyną, bez dokumentu i zwrotu, druga etykieta na dosyłkę', async () => {
+    const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
+    onTestFailed(() => zapiszWynikProby('Częściowa paczka', 'błąd', identyfikatory))
+    await db.orderStatusDef.createMany({ data: [
+      { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' },
+      { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+      { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+    ] })
+    const obieg = await uruchom('Woo Base Courier PA')
+    const { orderId, status, wykonaj, fk, bc, woo } = obieg
+    identyfikatory.orderId = orderId
+    const resId = await potwierdzRezerwacje(obieg)
+    identyfikatory.resId = resId
+    const { dane, klucz } = await otworzNaStanowisku(obieg)
+    identyfikatory.pakowanieId = dane.drillId
+
+    // „Na półce nie było” 1 z 2 szt., potem „Spakowano” z 1 szt.: bez odmowy
+    const brak = await zapiszBrak(dane.drillId, klucz, 1)
+    expect(brak).toMatchObject({ ok: true, wynik: { ilosc: 1 } })
+    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
+    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: true, wynik: { wynik: 'SPAKOWANE' } })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+    expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ orderId, outcome: 'SPAKOWANE' })
+    // przyczyna w historii, w alercie i w zmianie statusu; brak na liście do ręcznego rozliczenia (bez zwrotu z automatu)
+    expect(await db.orderEvent.findMany({ where: { orderId, kind: PACZKA_CZESCIOWA_ZK }, select: { data: true } })).toEqual([{ data: { braki: 1, powod: POWOD_PACZKI_CZESCIOWEJ_ZK } }])
+    expect(await db.orderEvent.findFirst({ where: { orderId, kind: ZDARZENIE_STATUSU_ZK, data: { path: ['na'], equals: 'BLAD' } }, select: { data: true } })).toMatchObject({ data: { etap: 'SPAKOWANE', na: 'BLAD', powod: expect.stringContaining('Paczka częściowa') } })
+    expect((await db.alert.findFirstOrThrow({ where: { ref: orderId, kind: 'BRAK_PRZY_PAKOWANIU' } })).message).toContain(POWOD_PACZKI_CZESCIOWEJ_ZK)
+    expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'REFUND_PENDING', qtyBase: 1 }])
+    expect(await stanObieguZk(db, orderId)).toEqual({ stan: 'CZESCIOWA', powod: null })
+
+    // nadanie przyciskiem: przesyłka Base Courier z etykietą, status bez zmian (dalej „Błąd”)
+    const druk = await przygotujDruk()
+    const pierwsze = await nadaj(orderId, druk.id)
+    expect(pierwsze).toMatchObject({ blad: null })
+    const przesylka = await obieg.paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', extraNo: 0, adapterKey: 'basecourier.zapis.v1', trackingNumber: expect.any(String), labelFetchedAt: expect.any(Date) })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+
+    // przebieg Fakturowni: bez PA/FS, WZ i zwolnienia RES, bez błędu w przebiegu i bez nadpisania przyczyny
+    expect(await wykonaj()).toMatchObject({ bledy: [], dokumenty: { wystawione: 0, oczekujace: 0, czesciowe: 1 } })
+    expect(await wykonaj()).toMatchObject({ bledy: [] })
+    expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+    expect(fk.faktury).toHaveLength(0)
+    expect(fk.dokumenty).toMatchObject([{ id: Number(resId), kind: 'res' }])
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json'])
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA', lastError: null })
+    expect(await obieg.wydane()).toEqual([])
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 1 })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+
+    // „Wymaga działania”: przyczyna paczki częściowej zamiast ogólnego „brakuje PA lub FS”
+    const sprawy = (await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []
+    expect(sprawy).toContainEqual(expect.objectContaining({ rodzaj: 'sprzedaz', powod: POWOD_PACZKI_CZESCIOWEJ_ZK }))
+    expect(sprawy.some(s => s.powod === 'Po nadaniu brakuje potwierdzenia wystawienia PA lub FS.')).toBe(false)
+
+    // numer przesyłki i „completed” nie idą do Woo z automatu (zamówienie obsługuje biuro)
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 10) * 60_000) })
+    expect(await nadanieCzekaNaDokument(db, orderId)).toBe(true)
+    await zapisy()
+    await zapisy()
+    expect(woo.notatki.filter(n => n.note.includes(przesylka.trackingNumber!))).toEqual([])
+    expect(woo.zmianyStatusu).not.toContain('completed')
+    // „Do wysłania”/„Wysłane” (karta, „Przyjechał kurier”) dalej czeka na dokument: inaczej numer poszedłby do sklepu z automatu
+    await expect(moveOrder(db, orderId, 'DO_WYSLANIA', { actorId: `user:${userId}` })).rejects.toThrow(/dokument sprzedaży/)
+
+    // kilka dni później: dosyłka brakującej części drugą etykietą („Dodaj przesyłkę”), bez blokad z pierwszej paczki i „Błąd”
+    const org = await sys.organization.findUniqueOrThrow({ where: { id: ORG_A }, select: { settings: true } })
+    const ustawienia = (org.settings as { wysylkaAutomaty?: object } | null) ?? {}
+    await sys.organization.update({ where: { id: ORG_A }, data: { settings: { ...ustawienia, wysylkaAutomaty: { ...ustawienia.wysylkaAutomaty, dodatkowaPrzesylka: true } } as object } })
+    const envBc = { ...env, BASE_COURIER_LOGIN: BC_LOGIN, BASE_COURIER_API_KEY: BC_KEY }
+    const depsDosylki: DepsNadania = { registry, fetch: obieg.transport.fetch, env: envBc, secrets: { env: envBc, envFallback: true }, now: () => new Date(Date.now() + 3 * 86_400_000) }
+    const bramka = (await bramkaDodatkowej(db, orderId, depsDosylki))!
+    expect(bramka).toMatchObject({ powod: null, nastepnyNumer: 1, doSprawdzenia: null })
+    const zlecenie: ZlecenieDodatkowej = { orderId, numer: bramka.nastepnyNumer, regulaId: bramka.moduly[0]!.regulaId, rodzaj: 'DOSYLKA', powod: 'dosyłka brakującej bombki (paczka częściowa)', gabaryt: gabarytyDla('PACZKOMATY')[0]!, koszt: '', potwierdzam: true, userId }
+    let dosylka = await utworzDodatkowa(db, zlecenie, depsDosylki)
+    if (dosylka.wynik === 'ODMOWA' && dosylka.doPotwierdzenia?.length) dosylka = await utworzDodatkowa(db, { ...zlecenie, potwierdzoneOstrzezenia: dosylka.doPotwierdzenia.map(p => p.kod) }, depsDosylki)
+    expect(dosylka).toMatchObject({ wynik: 'UTWORZONA', istniala: false })
+    const przesylki = await db.shipment.findMany({ where: { orderId }, orderBy: { extraNo: 'asc' }, select: { id: true, extraNo: true, state: true, trackingNumber: true, extraKind: true } })
+    expect(przesylki).toEqual([
+      { id: przesylka.id, extraNo: 0, state: 'UTWORZONA', trackingNumber: przesylka.trackingNumber, extraKind: null },
+      { id: expect.any(String), extraNo: 1, state: 'UTWORZONA', trackingNumber: expect.any(String), extraKind: 'DOSYLKA' },
+    ])
+    expect(przesylki[1]!.trackingNumber).not.toBe(przesylka.trackingNumber)
+    expect(bc.ile('createOrderV2.json')).toBe(2)
+    identyfikatory.dosylkaId = przesylki[1]!.id
+
+    // po dosyłce: dalej bez dokumentu, zwrotu i zwolnienia RES; status bez zmian
+    expect(await wykonaj()).toMatchObject({ bledy: [] })
+    expect(fk.faktury).toHaveLength(0)
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'SPAKOWANE', companyStatus: 'BLAD' })
+    await expectInvariants(db)
+    zapiszWynikProby('Częściowa paczka', 'zaliczony', identyfikatory)
   }, 60_000)
 
   // Plan 1.2 (moment sprzedaży, decyzja Miłosza z 18.12.2026): PA/FS po spakowaniu całej paczki, nadaniu i pobraniu etykiety

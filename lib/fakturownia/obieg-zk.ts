@@ -1,7 +1,7 @@
 import { obiegZkWlaczony } from './zrodlo-stanu'
-import { czekaWZk } from '../rdzen/statusy'
+import { czekaWZk, STATUS_BLAD } from '../rdzen/statusy'
 import { createHash } from 'node:crypto'
-import type { Order, Prisma } from '@prisma/client'
+import type { Order, Prisma, ShortageState } from '@prisma/client'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { obiekt } from '../pomocniki/json'
 import { DEFAULT_WAREHOUSE, loadCatalog, partsOf, type Db, type Tx } from '../rdzen/stan'
@@ -26,11 +26,22 @@ export async function czyZamowienieWObieguZk(db: Db | Tx, o: ZamowienieZk, u: Us
 export type PozycjaZk = { id: string; sku: string; tysiaczne: number }
 export type PelnePozycjeZk = { pozycje: PozycjaZk[]; lokalnyMagazynId: string | null; migawka: string }
 
-export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<PelnePozycjeZk | { powod: string }> {
-  const [linie, rezerwacje, brak] = await Promise.all([
+/**
+ * Braki paczki częściowej (decyzja Miłosza 19.12.2026): otwarte przed spakowaniem, po spakowaniu na liście „Do zwrotu”
+ * albo przy mniejszym pobraniu (tor z `packOrderInTx`), także po „Zwrócone”.
+ */
+const BRAKI_PACZKI_CZESCIOWEJ: ShortageState[] = ['OPEN', 'SHIP_LATER', 'REFUND_PENDING', 'COD_REDUCED', 'REFUNDED']
+const BRAKI_OTWARTE: ShortageState[] = ['OPEN', 'SHIP_LATER']
+
+/**
+ * `zBrakami`: braki paczki częściowej liczą się jak rezerwacje, więc wynik (i migawka) to pozycje sprzed braku. Służy
+ * tylko do porównania z potwierdzonym RES (`paczkaCzesciowaZk`), nie do zakładania rezerwacji.
+ */
+export async function pelnePozycjeZk(db: Db | Tx, orderId: string, opcje: { zBrakami?: boolean } = {}): Promise<PelnePozycjeZk | { powod: string }> {
+  const [linie, rezerwacje, braki] = await Promise.all([
     db.orderLine.findMany({ where: { orderId, removed: false }, select: { id: true, productId: true, qty: true, qtyRejected: true, channelSku: true } }),
     db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { orderLineId: true, productId: true, warehouseId: true, qtyBase: true } }),
-    db.shortage.findFirst({ where: { orderId, state: { in: ['OPEN', 'SHIP_LATER'] } }, select: { id: true } }),
+    db.shortage.findMany({ where: { orderId, state: { in: opcje.zBrakami ? BRAKI_PACZKI_CZESCIOWEJ : BRAKI_OTWARTE } }, select: { orderLineId: true, productId: true, qtyBase: true } }),
   ])
   const katalog = await loadCatalog(db, linie.flatMap((l) => l.productId && l.qty > l.qtyRejected ? [l.productId] : []))
   const oczekiwane = new Map<string, number>()
@@ -59,7 +70,12 @@ export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<Peln
     poProdukcie.set(r.productId, (poProdukcie.get(r.productId) ?? 0) + r.qtyBase)
     magazyny.add(r.warehouseId)
   }
-  if (brak || poLinii.size !== oczekiwane.size || [...oczekiwane].some(([klucz, ilosc]) => poLinii.get(klucz) !== ilosc))
+  if (opcje.zBrakami) for (const b of braki) {
+    const klucz = JSON.stringify([b.orderLineId, b.productId])
+    poLinii.set(klucz, (poLinii.get(klucz) ?? 0) + b.qtyBase)
+    poProdukcie.set(b.productId, (poProdukcie.get(b.productId) ?? 0) + b.qtyBase)
+  }
+  if ((!opcje.zBrakami && braki.length) || poLinii.size !== oczekiwane.size || [...oczekiwane].some(([klucz, ilosc]) => poLinii.get(klucz) !== ilosc))
     return { powod: 'Czeka na przydział całego towaru do kompletacji.' }
   if (magazyny.size > 1) return { powod: 'Pozycje zamówienia są zarezerwowane w kilku magazynach.' }
   const lokalnyMagazynId = [...magazyny][0] ?? (zKanalu.size ? DEFAULT_WAREHOUSE : null)
@@ -102,8 +118,46 @@ export function flagiPotwierdzeniaZk(o: Pick<Order, 'flags'>, migawka: string, d
   return { ...obiekt(o.flags), fakturowniaZk: { migawka, docId, magazynId } } as Prisma.InputJsonValue
 }
 
+/** Zdarzenie zamówienia: spakowano paczkę częściową w obiegu ZK (decyzja Miłosza 19.12.2026). */
+export const PACZKA_CZESCIOWA_ZK = 'PACZKA_CZESCIOWA_ZK'
+export const POWOD_PACZKI_CZESCIOWEJ_ZK = 'Paczka częściowa: brak towaru przy pakowaniu. Dokument sprzedaży nie powstanie automatycznie. Biuro ręcznie wystawia dokument, rozlicza zwrot lub pobranie, poprawia RES w Fakturowni i nadaje dosyłkę brakującej części („Dodaj przesyłkę”).'
+/** Zdarzenie zmiany statusu firmy w obiegu ZK (statusy-obiegu.ts). */
+export const ZDARZENIE_STATUSU_ZK = 'STATUS_OBIEGU_ZK'
+
+/**
+ * Paczka częściowa w obiegu ZK: potwierdzony RES (ten sam dokument i magazyn co dowód potwierdzenia), co najmniej jedna
+ * aktywna rezerwacja i brak, a pozycje z brakami doliczonymi do rezerwacji dają tę samą migawkę, co przy potwierdzeniu
+ * RES. Inna zmiana pozycji (ilość, nowa pozycja, magazyn) nie jest paczką częściową i nadal czeka (OCZEKUJE).
+ */
+async function paczkaCzesciowaZk(db: Db | Tx, o: Pick<Order, 'id' | 'flags'>, docId: string, magazynId: number): Promise<boolean> {
+  const dowod = dowodZk(o)
+  if (dowod['docId'] !== docId || dowod['magazynId'] !== magazynId) return false
+  const [braki, aktywne] = await Promise.all([
+    db.shortage.count({ where: { orderId: o.id, state: { in: BRAKI_PACZKI_CZESCIOWEJ } } }),
+    db.reservation.count({ where: { orderId: o.id, state: 'ACTIVE' } }),
+  ])
+  if (!braki || !aktywne) return false
+  const p = await pelnePozycjeZk(db, o.id, { zBrakami: true })
+  return !('powod' in p) && p.migawka === dowod['migawka']
+}
+
+/**
+ * Spakowano paczkę częściową w obiegu ZK (wołane w transakcji `packOrderInTx`, pod blokadą zamówienia): zdarzenie
+ * z przyczyną i status firmy „Błąd” (gdy jest aktywny), bez dokumentu, zwrotu i korekty. Resztę robi biuro ręcznie.
+ */
+export async function oznaczPaczkeCzesciowaZkTx(tx: Tx, orderId: string, braki: number, actorId: string): Promise<void> {
+  const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, companyStatus: true } })
+  await tx.orderEvent.create({ data: { orderId, kind: PACZKA_CZESCIOWA_ZK, actorId, data: { braki, powod: POWOD_PACZKI_CZESCIOWEJ_ZK } } })
+  if (o.status !== 'SPAKOWANE' || o.companyStatus === STATUS_BLAD) return
+  if (!await tx.orderStatusDef.count({ where: { key: STATUS_BLAD, active: true, baseStatus: 'DO_REALIZACJI' } })) return
+  const n = await tx.order.updateMany({ where: { id: orderId, status: 'SPAKOWANE', companyStatus: o.companyStatus }, data: { companyStatus: STATUS_BLAD } })
+  if (n.count) await tx.orderEvent.create({ data: { orderId, kind: ZDARZENIE_STATUSU_ZK, actorId: 'system:fakturownia', data: { etap: 'SPAKOWANE', z: o.companyStatus, na: STATUS_BLAD, powod: POWOD_PACZKI_CZESCIOWEJ_ZK.slice(0, 300) } } })
+}
+
 type StanZk =
   | { stan: 'POTWIERDZONA'; powod: null; pelne: PelnePozycjeZk }
+  /** paczka częściowa (`paczkaCzesciowaZk`): pakowanie i nadanie bez blokady, dokument sprzedaży tylko ręcznie */
+  | { stan: 'CZESCIOWA'; powod: null }
   | { stan: 'OCZEKUJE' | 'BEZ_TOWARU' | 'ANULOWANA'; powod: string | null }
 
 export async function stanObieguZk(db: Db | Tx, orderId: string): Promise<StanZk | null> {
@@ -125,7 +179,10 @@ export async function stanObieguZk(db: Db | Tx, orderId: string): Promise<StanZk
     return { stan: 'ANULOWANA', powod }
   }
   const p = await pelnePozycjeZk(db, orderId)
-  if ('powod' in p) return { stan: 'OCZEKUJE', powod: p.powod }
+  if ('powod' in p) {
+    if (r?.stan === 'AKTYWNA' && r.docId && u.magazynId && await paczkaCzesciowaZk(db, o, r.docId, u.magazynId)) return { stan: 'CZESCIOWA', powod: null }
+    return { stan: 'OCZEKUJE', powod: p.powod }
+  }
   if (!p.pozycje.length && !r?.docId) return { stan: 'BEZ_TOWARU', powod: null }
   if (!u.magazynId) return { stan: 'OCZEKUJE', powod: 'Wybierz magazyn Fakturowni, aby zarezerwować towar.' }
   const proof = dowodZk(o)
