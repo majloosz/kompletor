@@ -1365,8 +1365,11 @@ describe('Pełny obieg zamówienia ZK', () => {
 
   // Plan 1.1 (luka nr 1, pobranie): Allegro „Paczkomaty InPost pobranie” (`CASH_ON_DELIVERY`, bez wpłaty, płatna dostawa) przez
   // konto ShipX ze stawkami Allegro. Ten sam obieg co „Allegro InPost ShipX PA”, ale nadanie z pobraniem: kwota = totalToPay
-  // z dostawą, w PLN, po sprawdzeniu, że paczkomat przyjmuje pobranie. Druk przy kliknięciu, które tworzy przesyłkę (pierwsze
-  // kliknięcie zatrzymuje się na ostrzeżeniu „pobranie do paczkomatu”, bez przesyłki i druku). PA nieopłacony (paid 0.00,
+  // z dostawą, w PLN, po sprawdzeniu, że paczkomat przyjmuje pobranie. Pierwsze kliknięcie od razu tworzy przesyłkę i
+  // zleca druk: przy profilu paczki ShipX i usłudze paczkomatowej `pobranie_punkt` ma poziom INFO
+  // (lib/wysylka/podglad.ts), więc nadanie przyjmuje go bez pytania (lib/wysylka/nadanie.ts). Paczkomat sprawdza
+  // adapter (`GET /v1/points/{punkt}`, `payment_available`) przed utworzeniem przesyłki (lib/adaptery/inpost-zapis.ts).
+  // Tryb NADANIE_BEZ_BLOKAD nie ma tu wpływu: vitest.config.mts ustawia go na 0. PA nieopłacony (paid 0.00,
   // „Opłata za pobraniem”, bez daty wpłaty), z pozycją dostawy. Numer do Allegro raz po zamkniętym dokumencie, RES zwolniony
   // raz, bez zapytań do Wysyłam z Allegro i Base Courier, bez duplikatów.
   it('Allegro InPost ShipX COD: nadanie ShipX z pobraniem ze stanowiska, druk przy nadaniu, nieopłacony PA, WZ, PDF, „Wysłane”, numer do Allegro po dokumencie', async () => {
@@ -1394,19 +1397,14 @@ describe('Pełny obieg zamówienia ZK', () => {
     const odczytyNumerow = () => al.requests.filter(r => r === `GET /order/checkout-forms/${AL_ID}/shipments`).length
     const dopisaneNumery = () => al.requests.filter(r => r === `POST /order/checkout-forms/${AL_ID}/shipments`).length
 
-    // pierwsze kliknięcie: ostrzeżenie o pobraniu do paczkomatu do potwierdzenia, bez przesyłki, zapytań do ShipX i druku
+    // jedno kliknięcie bez potwierdzeń: `pobranie_punkt` to przy profilu ShipX informacja (punkt sprawdza nadanie), nie
+    // ostrzeżenie do potwierdzenia. Przesyłka ShipX z pobraniem, etykieta pobrana i zlecenie druku przy tym kliknięciu
     const druk = await przygotujDruk()
-    const ostrzezenie = await utworzPrzesylkeAkcja(orderId, 'profil_test', [], druk.id)
-    expect(ostrzezenie.doPotwierdzenia).toEqual(expect.arrayContaining([expect.objectContaining({ kod: 'pobranie_punkt' })]))
-    expect(ostrzezenie.druk ?? null).toBeNull()
     expect(await db.shipment.count({ where: { orderId } })).toBe(0)
-    expect(nadaniaShipx()).toBe(0)
-    expect(await zleceniaDruku(orderId)).toEqual([])
-
-    // potwierdzenie: przesyłka ShipX z pobraniem, etykieta pobrana, zlecenie druku przy tym kliknięciu
-    const doPotwierdzenia = ostrzezenie.doPotwierdzenia!
-    const nadanie = await utworzPrzesylkeAkcja(orderId, 'profil_test', doPotwierdzenia.map(p => p.kod), druk.id, doPotwierdzenia)
+    expect(sprawdzeniaPunktu()).toBe(0)
+    const nadanie = await utworzPrzesylkeAkcja(orderId, 'profil_test', [], druk.id)
     expect(nadanie).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    expect(nadanie.doPotwierdzenia ?? []).toEqual([])
     const printId = nadanie.druk!.id
     const przesylka = await paczka()
     Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
@@ -1414,8 +1412,11 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(Number(przesylka.codAmount)).toBe(pobranie)
     // usługa ShipX ze stawkami Allegro, maskowany e-mail, paczkomat z formularza i pobranie = totalToPay z dostawą w PLN
     expect(shipx.shipments).toMatchObject([{ id: Number(przesylka.externalRef), body: { service: 'inpost_locker_allegro', receiver: { email: EMAIL_ALLEGRO_SHIPX }, custom_attributes: { target_point: PUNKT_ALLEGRO_SHIPX }, cod: { amount: pobranie, currency: 'PLN' } } }])
-    // paczkomat sprawdzony (`payment_available`) przed utworzeniem przesyłki z pobraniem
+    // paczkomat sprawdzony (`payment_available`) raz, przed utworzeniem przesyłki z pobraniem
     expect(sprawdzeniaPunktu()).toBe(1)
+    const kolejnoscShipx = shipx.calls.map(c => `${c.method} ${c.path}`)
+    expect(kolejnoscShipx.indexOf(`GET /v1/points/${PUNKT_ALLEGRO_SHIPX}`)).toBeLessThan(kolejnoscShipx.indexOf(`POST /v1/organizations/${INPOST_ORG}/shipments`))
+    expect(kolejnoscShipx.indexOf(`GET /v1/points/${PUNKT_ALLEGRO_SHIPX}`)).toBeGreaterThanOrEqual(0)
     expect(await zleceniaDruku(orderId)).toEqual([{ id: printId, stationId: druk.id, idempotencyKey: kluczAutomatycznejEtykiety(przesylka.id) }])
     expect(nadaniaShipx()).toBe(1)
     expect(pobraniaEtykiety()).toBe(1)
