@@ -3,6 +3,7 @@ import { organizationIdOf } from '@/lib/db'
 import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY } from '@/lib/druk/klucz-etykiety'
 import { BladDruku, utworzZlecenie } from '@/lib/druk/zlecenia'
 import { obiekt } from '@/lib/pomocniki/json'
+import { AUTOMATYCZNE_NADANIE_WLACZONE, POWOD_NADANIE_TYLKO_Z_GUZIKA } from './nadanie-automatyczne'
 import { odczytajProfile, profilDlaModulu } from './profil-paczki'
 
 type Db = Pick<Prisma.TransactionClient, 'organization' | 'packDrill' | 'printStation' | 'order' | 'orderLine' | 'shortage' | 'shipment'>
@@ -23,13 +24,17 @@ export function jedynyProfilPoPakowaniu(settings: unknown, key: string): string 
   return profile.length === 1 ? `profil_${profile[0]!.id}` : null
 }
 
+/** Stanowiska z automatem dla reguły (`stanNadania` → stanowisko). Nadanie tylko z guzika: zawsze puste. */
 export async function stanowiskaNadaniaPoPakowaniu(db: PrismaClient, ruleId: string) {
+  if (!AUTOMATYCZNE_NADANIE_WLACZONE) return []
   const org = await db.organization.findUnique({ where: { id: organizationIdOf(db) }, select: { settings: true } })
   return paryNadaniaPoPakowaniu(org?.settings).filter((p) => p.ruleId === ruleId).map((p) => p.stationId)
 }
 
 export async function ustawNadaniePoPakowaniu(db: PrismaClient, para: Para, wlaczone: boolean, actorId: string) {
   if (!ID.test(para.stationId) || !ID.test(para.ruleId)) return false
+  // nadanie tylko z guzika: nowej pary nie da się włączyć; wyłączenie (sprzątanie zapisanych par) działa dalej
+  if (wlaczone && !AUTOMATYCZNE_NADANIE_WLACZONE) return false
   const id = organizationIdOf(db)
   return db.$transaction(async (tx) => {
     const org = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`SELECT settings FROM "Organization" WHERE id = ${id} FOR UPDATE`
@@ -52,7 +57,19 @@ export async function ustawNadaniePoPakowaniu(db: PrismaClient, para: Para, wlac
   })
 }
 
-export async function bramkaNadaniaPoPakowaniu(db: Db, a: Para & { orderId: string; organizationId: string; drillId: string; userId: string; adapterKey: string }): Promise<{ gabaryt: string } | { powod: string }> {
+type ZlecenieAutomatu = Para & { orderId: string; organizationId: string; drillId: string; userId: string; adapterKey: string }
+
+/**
+ * Bramka automatycznego nadania po „Spakowane” (przed nadaniem i drugi raz pod blokadą rezerwacji). Nadanie tylko
+ * z guzika (lib/wysylka/nadanie-automatyczne.ts): zawsze odmowa, także przy parze zapisanej w ustawieniach firmy.
+ */
+export async function bramkaNadaniaPoPakowaniu(db: Db, a: ZlecenieAutomatu): Promise<{ gabaryt: string } | { powod: string }> {
+  if (!AUTOMATYCZNE_NADANIE_WLACZONE) return { powod: POWOD_NADANIE_TYLKO_Z_GUZIKA }
+  return warunkiNadaniaPoPakowaniu(db, a)
+}
+
+/** Warunki automatu (para, stanowisko, całe spakowane zamówienie, jeden profil), bez wyłącznika „tylko z guzika”. */
+export async function warunkiNadaniaPoPakowaniu(db: Db, a: ZlecenieAutomatu): Promise<{ gabaryt: string } | { powod: string }> {
   const [org, stanowisko, drill, zamowienie, dziecko, odrzucone, brak, dosylka] = await Promise.all([
     db.organization.findUnique({ where: { id: a.organizationId }, select: { settings: true } }),
     db.printStation.findFirst({ where: { id: a.stationId, disabledAt: null }, select: { id: true } }),

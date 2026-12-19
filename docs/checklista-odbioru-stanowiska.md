@@ -137,7 +137,7 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 - [ ] **Dwie różne etykiety (dwa numery nadania)**: STOP. Nie nadawaj więcej.
   - [ ] Ustal w panelu przewoźnika (Allegro „Wysyłam z Allegro” / InPost Manager Paczek / Base Courier), który numer jest w zamówieniu w Kompletorze.
   - [ ] Drugą przesyłkę anuluj u przewoźnika (przed przekazaniem kurierowi), zapisz numer i koszt.
-  - [ ] Wstrzymaj automatyczny druk i „nadanie po pakowaniu”, przywróć poprzednie przypisanie w „Co na jakiej drukarce”. Dalej tylko ręcznie.
+  - [ ] Wstrzymaj automatyczny druk, przywróć poprzednie przypisanie w „Co na jakiej drukarce”. Dalej tylko ręcznie. („Nadanie po pakowaniu” jest wyłączone w kodzie od 19.12.2026: przesyłkę tworzy tylko przycisk, więc nie trzeba go wstrzymywać.)
 - [ ] **Etykieta na złej drukarce / zły numer na etykiecie**: wstrzymaj automatyczny druk, przywróć przypisanie, porównaj skan z numerem w zamówieniu przed naklejeniem.
 
 ### Utrata połączenia podczas pakowania

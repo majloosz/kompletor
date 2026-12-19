@@ -22,7 +22,9 @@ import { DPD_DEMO, DPD_FID, DPD_LOGIN, DPD_PASSWORD, DPD_WAYBILL, dpdAtrapa, jso
 import { INPOST_ORG, INPOST_SANDBOX, INPOST_TOKEN, inpostAtrapa } from './inpost-atrapa'
 import { order, product, seedBase, T0 } from './rdzen-fixtures'
 import { pobierzEtykiete } from '@/lib/wysylka/nadanie'
-import { ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { DRUK_PO_AUTOMATYCZNYM_NADANIU, stanowiskaNadaniaPoPakowaniu, ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { POWOD_NADANIE_TYLKO_Z_GUZIKA } from '@/lib/wysylka/nadanie-automatyczne'
+import { zapiszParyWprost } from './nadanie-automat-pary'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
 
 const db = testDb()
@@ -306,7 +308,7 @@ describe('InPost ShipX: numer nadania przychodzi po utworzeniu', () => {
     expect(shipx.shipments).toHaveLength(2)
   })
 
-  it('automatyczne nadanie przypisuje jeden wydruk przy opóźnionej etykiecie. Sprawdza płatność i kompletność', async () => {
+  it('nadanie tylko z guzika: zapisana para automatu ShipX nie nadaje po „Spakowane”, przycisk profilu nadaje bez automatycznego wydruku', async () => {
     const shipx = inpostAtrapa()
     const env = { ...ENV, INPOST_TOKEN }
     let czekaNaEtykiete = true
@@ -318,25 +320,30 @@ describe('InPost ShipX: numer nadania przychodzi po utworzeniu', () => {
     await zapiszRekordKlienta(db, id, rekordZOdbiorcy({ ...ODBIORCA, punktOdbioru: { kod: 'POZ08M', nazwa: null } }), { source: 'RECZNE', fetchedAt: T0, env })
     const st = await db.printStation.create({ data: { code: 'shipx-1', name: 'Stanowisko ShipX', tokenHash: 'test-shipx-1', lastReportAt: new Date(), printers: [{ rola: 'TERMICZNA_1', nazwa: 'Zebra', stan: 'DOSTEPNA', zleceniaWKolejce: 0 }] } })
     const b = await bramkaNadania(db, id, d)
-    await ustawNadaniePoPakowaniu(db, { stationId: st.id, ruleId: b!.regula!.id }, true, 'u')
+    const para = { stationId: st.id, ruleId: b!.regula!.id }
+    // decyzja Miłosza 2026-12-19: nowej pary nie da się włączyć, a para zapisana wcześniej nic nie nadaje
+    expect(await ustawNadaniePoPakowaniu(db, para, true, 'u')).toBe(false)
+    await zapiszParyWprost(db, [para])
     await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: 'Małe pudełko', operator: 'shipx', lengthCm: 21, widthCm: 12, heightCm: 5, weightG: 500 }], 'u')
     const drill = await db.packDrill.create({ data: { orderId: id, actorId: 'u', startedAt: T0 } })
     const utworz = () => utworzPrzesylke(db, { orderId: id, userId: 'u', poPakowaniu: { drillId: drill.id, stationId: st.id } }, d)
-    expect(await utworz()).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('całego zamówienia') })
+    // komplet warunków dawnego automatu: całe zamówienie spakowane na tym stanowisku, jeden profil ShipX
     await packOrder(db, id)
     await db.packDrill.update({ where: { id: drill.id }, data: { outcome: 'SPAKOWANE', finishedAt: T0, parcelSize: 'INPOST_A' } })
-    await db.orderLine.updateMany({ where: { orderId: id }, data: { qtyRejected: 1 } })
-    expect(await utworz()).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('całego zamówienia') })
-    await db.orderLine.updateMany({ where: { orderId: id }, data: { qtyRejected: 0 } })
-    expect(await utworz()).toMatchObject({ wynik: 'UTWORZONA' })
-    expect(await db.printJob.count()).toBe(0)
+    expect(await utworz()).toMatchObject({ wynik: 'ODMOWA', powod: POWOD_NADANIE_TYLKO_Z_GUZIKA })
+    expect(await stanowiskaNadaniaPoPakowaniu(db, para.ruleId)).toEqual([])
+    expect(shipx.shipments).toHaveLength(0)
+    expect(await db.shipment.count({ where: { orderId: id } })).toBe(0)
+    // operator klika profil: przesyłka powstaje jak dotąd, a opóźniona etykieta nie zleca automatycznego wydruku
+    const reczne = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', potwierdzoneOstrzezenia: POTWIERDZONE, userId: 'u' }, d)
+    expect(reczne).toMatchObject({ wynik: 'UTWORZONA' })
     const s = await db.shipment.findFirstOrThrow({ where: { orderId: id, state: 'UTWORZONA' } })
     czekaNaEtykiete = false
     expect(await pobierzEtykiete(db, s.id, d)).toEqual({ blad: null })
-    expect(await pobierzEtykiete(db, s.id, d)).toEqual({ blad: null })
     expect(await utworz()).toMatchObject({ wynik: 'UTWORZONA', istniala: true })
     expect(shipx.shipments).toHaveLength(1)
-    expect(await db.printJob.findMany()).toMatchObject([{ stationId: st.id, status: 'OCZEKUJE' }])
+    expect(await db.orderEvent.count({ where: { orderId: id, kind: DRUK_PO_AUTOMATYCZNYM_NADANIU } })).toBe(0)
+    expect(await db.printJob.count()).toBe(0)
   })
 
   it('paczkomat z gabarytem A: punkt z danych klienta, numer dociągnięty przy pobraniu etykiety, zdarzenie raz', async () => {

@@ -1,5 +1,6 @@
-// 2.1 „Automatyczne nadanie po zamknięciu kartonu” (docs/plan-obiegu-zamowien.md): warunki serwerowej bramki
-// `bramkaNadaniaPoPakowaniu`, wybór jedynego profilu, ustawienie par stanowisko–reguła i jeden automatyczny wydruk
+// 2.1 „Automatyczne nadanie po zamknięciu kartonu” (docs/plan-obiegu-zamowien.md). Od decyzji Miłosza 2026-12-19
+// nadanie tylko z guzika: `bramkaNadaniaPoPakowaniu` zawsze odmawia (lib/wysylka/nadanie-automatyczne.ts). Warunki
+// automatu (`warunkiNadaniaPoPakowaniu`), wybór jedynego profilu, ustawienie par stanowisko–reguła i jeden automatyczny wydruk
 // na przesyłkę (`zlecDrukPoAutomatycznymNadaniu`). Bez bazy: atrapa klienta Prisma z samymi odczytami bramki.
 // Pełny przebieg z przewoźnikiem: tests/przesylki-nadanie.integration.test.ts (ShipX) i
 // tests/allegro-wysylam-nadanie.integration.test.ts (Wysyłam z Allegro).
@@ -7,8 +8,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY } from '@/lib/druk/klucz-etykiety'
 import { BladDruku } from '@/lib/druk/zlecenia'
 import {
-  adapterNadaniaPoPakowaniu, bramkaNadaniaPoPakowaniu, DRUK_PO_AUTOMATYCZNYM_NADANIU, jedynyProfilPoPakowaniu, paryNadaniaPoPakowaniu, zlecDrukPoAutomatycznymNadaniu,
+  adapterNadaniaPoPakowaniu, bramkaNadaniaPoPakowaniu, DRUK_PO_AUTOMATYCZNYM_NADANIU, jedynyProfilPoPakowaniu, paryNadaniaPoPakowaniu, stanowiskaNadaniaPoPakowaniu,
+  ustawNadaniePoPakowaniu, warunkiNadaniaPoPakowaniu, zlecDrukPoAutomatycznymNadaniu,
 } from './nadanie-po-pakowaniu'
+import { AUTOMATYCZNE_NADANIE_WLACZONE, POWOD_NADANIE_TYLKO_Z_GUZIKA } from './nadanie-automatyczne'
 
 const { utworzZlecenie } = vi.hoisted(() => ({ utworzZlecenie: vi.fn() }))
 vi.mock('@/lib/druk/zlecenia', async (orig) => ({ ...(await orig<typeof import('@/lib/druk/zlecenia')>()), utworzZlecenie }))
@@ -117,27 +120,54 @@ const WYLACZONE = { powod: expect.stringContaining('wyłączone') }
 const NIEKOMPLETNE = { powod: expect.stringContaining('całego zamówienia spakowanego na tym stanowisku') }
 const PROFIL = { powod: expect.stringContaining('jednego profilu') }
 
-describe('bramkaNadaniaPoPakowaniu: warunki automatycznego nadania po „Spakowane”', () => {
+describe('nadanie tylko z guzika (decyzja Miłosza 2026-12-19): automat po „Spakowane” nie nadaje', () => {
+  it('stała wyłącznika: automat wyłączony w kodzie, nie konfiguracją', () => {
+    expect(AUTOMATYCZNE_NADANIE_WLACZONE).toBe(false)
+  })
+
+  it.each([['InPost ShipX', SHIPX, 'profil_mala'], ['Wysyłam z Allegro', WYSYLAM, 'profil_flakon']])('%s: skonfigurowana para stanowisko–reguła i komplet warunków = odmowa bez odczytu zamówienia', async (_, adapterKey, gabaryt) => {
+    const db = atrapa(stan())
+    // te same dane spełniają wszystkie warunki automatu (zapisana para, jeden profil, całe spakowane zamówienie)
+    expect(await warunkiNadaniaPoPakowaniu(db, { ...A, adapterKey })).toEqual({ gabaryt })
+    db.order.findUnique.mockClear()
+    expect(await bramkaNadaniaPoPakowaniu(db, { ...A, adapterKey })).toEqual({ powod: POWOD_NADANIE_TYLKO_Z_GUZIKA })
+    expect(db.order.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('stanowisko nie dostaje listy stanowisk z automatem, mimo zapisanej pary (stanNadania → autoStanowiska puste)', async () => {
+    const db = { organization: { findUnique: vi.fn(async () => ({ settings: { nadaniePoPakowaniu: [PARA] } })) } }
+    expect(await stanowiskaNadaniaPoPakowaniu(db as unknown as Parameters<typeof stanowiskaNadaniaPoPakowaniu>[0], PARA.ruleId)).toEqual([])
+    expect(db.organization.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('nowej pary nie da się włączyć: odmowa przed jakimkolwiek zapisem (wyłączenie zapisanej pary: testy integracyjne)', async () => {
+    const db = { $transaction: vi.fn() }
+    expect(await ustawNadaniePoPakowaniu(db as unknown as Parameters<typeof ustawNadaniePoPakowaniu>[0], { stationId: 'st2', ruleId: 'r1' }, true, 'u1')).toBe(false)
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('warunkiNadaniaPoPakowaniu: warunki automatu po „Spakowane” (bez wyłącznika z guzika)', () => {
   it('kompletne zamówienie spakowane na włączonym stanowisku z jednym profilem przewoźnika: nadanie z tym profilem', async () => {
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan()), A)).toEqual({ gabaryt: 'profil_mala' })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan()), { ...A, adapterKey: WYSYLAM })).toEqual({ gabaryt: 'profil_flakon' })
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan()), A)).toEqual({ gabaryt: 'profil_mala' })
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan()), { ...A, adapterKey: WYSYLAM })).toEqual({ gabaryt: 'profil_flakon' })
   })
 
   it('para stanowisko–reguła niewłączona, inna reguła albo stanowisko wyłączone: odmowa', async () => {
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan({ settings: { profilePaczek: [profil('mala', 'shipx')] } })), A)).toEqual(WYLACZONE)
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan()), { ...A, ruleId: 'r2' })).toEqual(WYLACZONE)
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan({ stanowisko: false })), A)).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan({ settings: { profilePaczek: [profil('mala', 'shipx')] } })), A)).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan()), { ...A, ruleId: 'r2' })).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan({ stanowisko: false })), A)).toEqual(WYLACZONE)
   })
 
   it('moduł bez automatu (Base Courier, DPD) nawet przy włączonej parze: odmowa (obecne zachowanie, zob. plan 2.1)', async () => {
     const s = stan({ settings: { nadaniePoPakowaniu: [PARA], profilePaczek: [profil('bc', 'basecourier')] } })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(s), { ...A, adapterKey: BASE_COURIER })).toEqual(WYLACZONE)
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(s), { ...A, adapterKey: 'dpd.zapis.v1' })).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(s), { ...A, adapterKey: BASE_COURIER })).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(s), { ...A, adapterKey: 'dpd.zapis.v1' })).toEqual(WYLACZONE)
   })
 
   it('pakowanie próbne (CIEN): ćwiczenie „SPAKOWANE”, ale zamówienie bez statusu SPAKOWANE — odmowa, etykieta nie powstaje', async () => {
     // lib/stanowisko/cwiczenie.ts: w trybie CIEN zapis idzie tylko do PackDrill, `packOrderInTx` nie rusza statusu
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan({ zamowienie: { status: 'ZBIERANIE', packageNo: 1, parentOrderId: null } })), A)).toEqual(NIEKOMPLETNE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan({ zamowienie: { status: 'ZBIERANIE', packageNo: 1, parentOrderId: null } })), A)).toEqual(NIEKOMPLETNE)
   })
 
   it.each<[string, Partial<Stan>]>([
@@ -154,26 +184,26 @@ describe('bramkaNadaniaPoPakowaniu: warunki automatycznego nadania po „Spakowa
     ['otwarty brak', { brak: true }],
     ['aktywna przesyłka dodatkowa (dosyłka)', { dosylka: true }],
   ])('%s: odmowa bez nadania', async (_, z) => {
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(stan(z)), A)).toEqual(NIEKOMPLETNE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(stan(z)), A)).toEqual(NIEKOMPLETNE)
   })
 
   it('kilka profili dla przewoźnika albo żaden: odmowa z prośbą o wybór ręczny', async () => {
     const kilka = stan({ settings: { nadaniePoPakowaniu: [PARA], profilePaczek: [profil('mala', 'shipx'), profil('duza', 'shipx')] } })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(kilka), A)).toEqual(PROFIL)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(kilka), A)).toEqual(PROFIL)
     const zaden = stan({ settings: { nadaniePoPakowaniu: [PARA], profilePaczek: [profil('flakon', 'allegro')] } })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(zaden), A)).toEqual(PROFIL)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(zaden), A)).toEqual(PROFIL)
   })
 
   it('kolejność odmów: wyłączona para przed kompletnością, kompletność przed profilem', async () => {
     const wszystko = stan({ settings: { profilePaczek: [] }, drill: null })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(wszystko), A)).toEqual(WYLACZONE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(wszystko), A)).toEqual(WYLACZONE)
     const bezProfilu = stan({ settings: { nadaniePoPakowaniu: [PARA], profilePaczek: [] }, brak: true })
-    expect(await bramkaNadaniaPoPakowaniu(atrapa(bezProfilu), A)).toEqual(NIEKOMPLETNE)
+    expect(await warunkiNadaniaPoPakowaniu(atrapa(bezProfilu), A)).toEqual(NIEKOMPLETNE)
   })
 
   it('pyta o dosyłkę tylko o nieanulowane przesyłki dodatkowe i o braki inne niż rozwiązane/anulowane', async () => {
     const db = atrapa(stan())
-    await bramkaNadaniaPoPakowaniu(db, A)
+    await warunkiNadaniaPoPakowaniu(db, A)
     expect(db.shipment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { orderId: 'o1', extraNo: { gt: 0 }, state: { not: 'ANULOWANA' } } }))
     expect(db.shortage.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { orderId: 'o1', state: { notIn: ['RESOLVED', 'CANCELLED'] } } }))
     expect(db.orderLine.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { orderId: 'o1', removed: false, OR: [{ qtyRejected: { gt: 0 } }, { productId: null }] } }))

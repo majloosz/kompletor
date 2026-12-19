@@ -16,6 +16,7 @@ import { ekranAutomatow, usunRegule, zapiszGrupe, zapiszRegule, AutomatyError } 
 import { kliknijPrzycisk, podgladNaSucho, przetworzCzas, przetworzZdarzenia, przyciskiZamowienia, wykonajDlaZdarzenia, regulyWKolejnosci } from '@/lib/automaty/silnik'
 import { statusyFirmy } from '@/lib/panel/statusy-firmy-dane'
 import { LIMIT_LANCUCHA } from '@/lib/automaty/schemat'
+import { POWOD_NADANIE_TYLKO_Z_GUZIKA } from '@/lib/wysylka/nadanie-automatyczne'
 import { ORG_A, ORG_B, TEST_ORGS, testDb, truncateAll } from './db'
 import { order, product } from './rdzen-fixtures'
 
@@ -190,6 +191,16 @@ describe('firma bez BL i wFirmy buduje własny przepływ', () => {
     expect(p.kroki.ustawStatus).toBe(3)
     expect(p.pominiete).toBe(3) // nadawanie nieskonfigurowane
     expect(p.zdanie).toMatch(/^Przez ostatnie 7 dni reguła zadziałałaby na 3 zamówieniach: zmieniłaby status 3 zamówień\. 3 kroki zostałyby pominięte/)
+  })
+
+  it('nadanie tylko z guzika: „Utwórz przesyłkę” w regule ze zdarzenia pominięte bez wołania przewoźnika, z powodem w historii', async () => {
+    const r = await zapiszRegule(db, { enabled: true, regula: { name: 'Nadaj po opłaceniu', event: 'OPLACONO', conditions: [], actions: [{ typ: 'utworzPrzesylke', gabaryt: 'A' }] } }, USER)
+    const id = await zam({ deliveryMethod: 'Kurier DPD' })
+    expect((await przebieg()).bledy).toEqual([])
+    const run = await db.automationRun.findFirst({ where: { ruleId: r.id, orderId: id } })
+    expect(run).toMatchObject({ result: 'POMINIETA', steps: [{ krok: 'utworzPrzesylke', wynik: 'POMINIETY', opis: POWOD_NADANIE_TYLKO_Z_GUZIKA }] })
+    expect(await db.shipment.count()).toBe(0)
+    expect(await db.orderEvent.count({ where: { orderId: id, kind: 'AUTOMAT_POMINIETY' } })).toBe(1)
   })
 
   it('firma bez reguł: przebieg nic nie czyta i nic nie zapisuje poza kursorem; izolacja firm', async () => {

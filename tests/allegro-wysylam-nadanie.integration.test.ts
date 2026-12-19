@@ -20,7 +20,9 @@ import { NUMER_NADANIA_GOTOWY } from '@/lib/wysylka/zdarzenia'
 import { sledzeniePrzesylek } from '@/lib/pakowanie/wyslane-po-przyjezdzie'
 import { zapiszSledzeniePrzewoznikow } from '@/lib/wysylka/automaty'
 import { zapiszProfilePaczek } from '@/lib/wysylka/profile-paczki-baza'
-import { ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { DRUK_PO_AUTOMATYCZNYM_NADANIU, ustawNadaniePoPakowaniu } from '@/lib/wysylka/nadanie-po-pakowaniu'
+import { POWOD_NADANIE_TYLKO_Z_GUZIKA } from '@/lib/wysylka/nadanie-automatyczne'
+import { paryWBazie, zapiszParyWprost } from './nadanie-automat-pary'
 import { packOrder } from '@/lib/rdzen/rozchod'
 import { checkoutForm } from './allegro-atrapa'
 import { defaultOption } from './allegro-wysylam-atrapa'
@@ -102,7 +104,7 @@ describe('bramki', () => {
 })
 
 describe('nadanie przez Wysyłam z Allegro', () => {
-  it.each(['z profilu', 'z własnymi wymiarami', 'automatyczne'] as const)('nadanie %s przez Allegro także gdy reguła wskazuje DPD', async (tryb) => {
+  it.each(['z profilu', 'z własnymi wymiarami', 'z guzika mimo zapisanego automatu'] as const)('nadanie %s przez Allegro także gdy reguła wskazuje DPD', async (tryb) => {
     await regula()
     await db.carrierRule.updateMany({ where: { carrier: 'ALLEGRO' }, data: { carrier: 'DPD' } })
     const deliveryMethod = 'Allegro Kurier DPD'
@@ -131,18 +133,25 @@ describe('nadanie przez Wysyłam z Allegro', () => {
       expect(b?.recznaDostepna).toBe(true)
       dane = { orderId: orderId!, userId: 'u-test', recznaPaczka: { lengthCm: 47, widthCm: 30, heightCm: 15, weightG: 2250 } }
     }
-    if (tryb === 'automatyczne') {
+    let auto: ZlecenieNadania | null = null
+    if (tryb === 'z guzika mimo zapisanego automatu') {
+      // nadanie tylko z guzika (decyzja Miłosza 2026-12-19): para stanowisko–reguła zapisana przed decyzją i komplet
+      // warunków dawnego automatu (całe spakowane zamówienie, jeden profil Allegro) — automat i tak nie nadaje
       const st = await db.printStation.create({ data: { code: 'allegro-1', name: 'Stanowisko Allegro', tokenHash: 'test-allegro-1', lastReportAt: new Date(), printers: [{ rola: 'TERMICZNA_1', nazwa: 'Zebra', stan: 'DOSTEPNA', zleceniaWKolejce: 0 }] } })
       await packOrder(db, orderId!)
       const drill = await db.packDrill.create({ data: { orderId: orderId!, actorId: 'u-test', startedAt: T0, finishedAt: T0, outcome: 'SPAKOWANE', parcelSize: 'DPD' } })
-      dane = { orderId: orderId!, userId: 'u-test', poPakowaniu: { drillId: drill.id, stationId: st.id } }
-      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('wyłączone') })
+      auto = { orderId: orderId!, userId: 'u-test', poPakowaniu: { drillId: drill.id, stationId: st.id } }
       const para = { stationId: st.id, ruleId: b!.regula!.id }
-      expect(await ustawNadaniePoPakowaniu(db, para, true, 'u-test')).toBe(true)
-      await zapiszProfilePaczek(db, [profil, { ...profil, id: 'flakon_2' }], 'u-test')
-      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('jednego profilu') })
-      await zapiszProfilePaczek(db, [profil, { ...profil, id: 'shipx', operator: 'shipx' }], 'u-test')
+      expect(await ustawNadaniePoPakowaniu(db, para, true, 'u-test')).toBe(false)
+      await zapiszParyWprost(db, [para])
+      expect(await utworzPrzesylke(db, auto, deps())).toMatchObject({ wynik: 'ODMOWA', powod: POWOD_NADANIE_TYLKO_Z_GUZIKA })
       expect(fake.created).toHaveLength(0)
+      expect(await db.shipment.count({ where: { orderId: orderId! } })).toBe(0)
+      // wyłączenie zapisanej pary (sprzątanie w ustawieniach) działa
+      expect(await ustawNadaniePoPakowaniu(db, para, false, 'u-test')).toBe(true)
+      expect(await paryWBazie(db)).toEqual([])
+      // para wraca do ustawień: przycisk profilu niżej działa także przy zapisanej parze, bez automatycznego wydruku
+      await zapiszParyWprost(db, [para])
     }
     const w = await utworzPrzesylke(db, dane, deps())
     expect(w).toMatchObject({ wynik: 'UTWORZONA' })
@@ -151,11 +160,13 @@ describe('nadanie przez Wysyłam z Allegro', () => {
         ? { type: 'PACKAGE', length: { value: 47 }, width: { value: 30 }, height: { value: 15 }, weight: { value: 2.25 } }
         : { type: 'PACKAGE', length: { value: 32 }, width: { value: 24 }, height: { value: 12 }, weight: { value: 1.3 } },
     ])
-    if (tryb === 'automatyczne') {
-      expect(await utworzPrzesylke(db, dane, deps())).toMatchObject({ wynik: 'UTWORZONA', istniala: true })
+    if (auto) {
+      // przesyłka z przycisku profilu: jedna, bez automatycznego zlecenia wydruku na stanowisko dawnego automatu
+      expect(await utworzPrzesylke(db, auto, deps())).toMatchObject({ wynik: 'UTWORZONA', istniala: true })
       expect(fake.created).toHaveLength(1)
       expect(await db.shipment.count({ where: { orderId: orderId! } })).toBe(1)
-      expect(await db.printJob.findMany()).toMatchObject([{ stationId: dane.poPakowaniu!.stationId, status: 'OCZEKUJE' }])
+      expect(await db.orderEvent.count({ where: { orderId: orderId!, kind: DRUK_PO_AUTOMATYCZNYM_NADANIU } })).toBe(0)
+      expect(await db.printJob.count()).toBe(0)
     }
   })
 
