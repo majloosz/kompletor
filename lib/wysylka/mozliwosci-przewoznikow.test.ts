@@ -16,6 +16,7 @@ import type { CreateInput } from '../adaptery/rejestr'
 import { przewoznicyAnulujaZKompletora } from '../rdzen/brakuje'
 import type { FetchLike } from '../zrodla/http'
 import { kontraktKorektyEtykiety, moznaAnulowacPaczke } from './korekta-etykiety'
+import { anulowalnaNaLiscie } from './lista'
 import { odmowaAnulowania, przewoznikAnuluje } from './nadanie'
 
 interface Mozliwosci {
@@ -92,7 +93,8 @@ describe('panel pokazuje tylko dostępne działania', () => {
     const { anulowanie } = MACIERZ[key]!
     // karta zamówienia i stanowisko (`widokPrzesylki.moznaAnulowac`)
     expect(moznaAnulowacPaczke(gotowa, zamowienie) && przewoznikAnuluje(key)).toBe(anulowanie)
-    // lista przesyłek (`anulowalna` w app/(panel)/przesylki/page.tsx) i komunikaty podziału po etykiecie (lib/rdzen/brakuje.ts)
+    // lista przesyłek (`anulowalnaNaLiscie` w lib/wysylka/lista.ts) i komunikaty podziału po etykiecie (lib/rdzen/brakuje.ts)
+    expect(anulowalnaNaLiscie({ adapterKey: key, state: 'UTWORZONA', externalRef: 'ext-1', extraNo: 0, handedOverAt: null, pickupCarrierKey: null }, { status: 'SPAKOWANE' })).toBe(anulowanie)
     expect(przewoznikAnuluje(key)).toBe(anulowanie)
     expect(await przewoznicyAnulujaZKompletora([key])).toBe(anulowanie)
     // serwer przed adapterem nie rozróżnia modułów: o odmowie ShipX decyduje dopiero brak `hasShipmentCanceller`
