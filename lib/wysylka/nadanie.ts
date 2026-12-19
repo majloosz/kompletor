@@ -841,8 +841,10 @@ export interface BramkaDodatkowej {
   /**
    * Dodatkowa przesyłka w trakcie albo niejasna u przewoźnika: okno pokazuje „Sprawdź u przewoźnika”, a gdy
    * `rozstrzygalna` (niejasna albo zawieszona w tworzeniu), także „Rozstrzygnij ręcznie” z referencją i wskazówką.
+   * `odszukanie`: moduł przesyłki ma `reference.find` (`przewoznikOdszukuje`); bez niego okno nie pokazuje
+   * „Sprawdź u przewoźnika”, bo serwer i tak by odmówił.
    */
-  doSprawdzenia: { shipmentId: string; numer: number; referencja: string; rozstrzygalna: boolean; rozstrzygniecie: { etykietaNumeru: string; wskazowka: string } } | null
+  doSprawdzenia: { shipmentId: string; numer: number; referencja: string; rozstrzygalna: boolean; odszukanie: boolean; rozstrzygniecie: { etykietaNumeru: string; wskazowka: string } } | null
 }
 
 /**
@@ -871,6 +873,7 @@ export async function bramkaDodatkowej(db: Db, orderId: string, deps: DepsNadani
         numer: wToku.extraNo,
         referencja: wToku.reference,
         rozstrzygalna: wToku.state === 'NIEJEDNOZNACZNA' || zawieszonaPrzesylka(wToku, teraz(deps), deps.registry),
+        odszukanie: przewoznikOdszukuje(wToku.adapterKey, deps.registry),
         rozstrzygniecie: (({ etykietaNumeru, wskazowka }) => ({ etykietaNumeru, wskazowka }))(opisRozstrzygniecia(wToku.adapterKey, wToku.reference)),
       }
     : null
@@ -878,7 +881,9 @@ export async function bramkaDodatkowej(db: Db, orderId: string, deps: DepsNadani
   if (wToku)
     return wynik(
       doSprawdzenia?.rozstrzygalna
-        ? `Nie wiadomo, czy dodatkowa przesyłka nr ${wToku.extraNo} powstała u przewoźnika. Kliknij „Sprawdź u przewoźnika”. Jeśli to nie wystarczy, sprawdź ją w panelu przewoźnika i użyj „Rozstrzygnij ręcznie”. Kolejną przesyłkę dodasz po wyjaśnieniu tej.`
+        ? doSprawdzenia.odszukanie
+          ? `Nie wiadomo, czy dodatkowa przesyłka nr ${wToku.extraNo} powstała u przewoźnika. Kliknij „Sprawdź u przewoźnika”. Jeśli to nie wystarczy, sprawdź ją w panelu przewoźnika i użyj „Rozstrzygnij ręcznie”. Kolejną przesyłkę dodasz po wyjaśnieniu tej.`
+          : `Nie wiadomo, czy dodatkowa przesyłka nr ${wToku.extraNo} powstała u przewoźnika. Ten przewoźnik nie pozwala odszukać przesyłki po referencji: sprawdź ją w panelu przewoźnika i użyj „Rozstrzygnij ręcznie”. Kolejną przesyłkę dodasz po wyjaśnieniu tej.`
         : `Dodatkowa przesyłka nr ${wToku.extraNo} właśnie powstaje u przewoźnika: odśwież za chwilę.`,
     )
   // wyłączony przełącznik blokuje nowe dodatkowe przesyłki; niejasną (wyżej) nadal da się sprawdzić i rozstrzygnąć
@@ -1541,6 +1546,23 @@ export async function zamknijZapisyNumeru(tx: Tx, orderId: string, numer: string
   return n
 }
 
+/**
+ * Czy moduł przesyłki odszukuje ją po referencji (`reference.find` w manifeście, bez sekretów i sieci). Bez tej
+ * zdolności „Sprawdź u przewoźnika” zawsze kończy się odmową serwera (`sprawdzPrzesylke`, `hasReferenceFinder`), więc
+ * panel go nie pokazuje, a przesyłkę rozstrzyga człowiek („Rozstrzygnij ręcznie”). Dziś dotyczy to Base Courier.
+ */
+export function przewoznikOdszukuje(adapterKey: string, registry: AdapterRegistry = defaultRegistry()): boolean {
+  return !!registry.get(adapterKey)?.manifest.capabilities.includes('reference.find')
+}
+
+/**
+ * Reguła panelu dla przycisku „Sprawdź u przewoźnika” przy przesyłce: niejednoznaczna albo zawieszona w tworzeniu
+ * i moduł z `reference.find`. Serwer sprawdza to samo niezależnie (odmowa zostaje jako zabezpieczenie).
+ */
+export function pokazSprawdzUPrzewoznika(s: Pick<Shipment, 'state' | 'updatedAt' | 'adapterKey'>, now: Date, registry: AdapterRegistry = defaultRegistry()): boolean {
+  return (s.state === 'NIEJEDNOZNACZNA' || zawieszonaPrzesylka(s, now, registry)) && przewoznikOdszukuje(s.adapterKey, registry)
+}
+
 /** Czy przesyłkę tego modułu da się anulować z Kompletora (po manifeście, bez sekretów i sieci). */
 export function przewoznikAnuluje(adapterKey: string, registry: AdapterRegistry = defaultRegistry()): boolean {
   const m = registry.get(adapterKey)?.manifest
@@ -1567,8 +1589,10 @@ export interface WidokPrzesylki {
   uwaga: string | null
   /** pokazać „Anuluj przesyłkę” (utworzona u przewoźnika, który anuluje z Kompletora). */
   moznaAnulowac: boolean
-  /** Pokazać „Sprawdź u przewoźnika” (niejednoznaczna albo zawieszona). */
+  /** Przesyłka niejednoznaczna albo zawieszona: do wyjaśnienia („Rozstrzygnij ręcznie”, o ile uprawnienie). */
   doSprawdzenia: boolean
+  /** Pokazać „Sprawdź u przewoźnika”: `doSprawdzenia` i moduł z `reference.find` (`pokazSprawdzUPrzewoznika`). */
+  moznaSprawdzic: boolean
   /** Przesyłka w tworzeniu, jeszcze przed progiem zawieszenia: karta pokazuje „tworzę” i sama odświeża stan. */
   wToku: boolean
   /** referencja Kompletora (klucz idempotencji, bez danych klienta) do odszukania w panelu przewoźnika. */
@@ -1607,6 +1631,7 @@ export async function widokPrzesylki(db: Db, orderId: string, now = new Date(), 
     uwaga: typeof uwaga === 'string' && uwaga ? uwaga : null,
     moznaAnulowac: moznaAnulowacPaczke(s, o) && przewoznikAnuluje(s.adapterKey, registry),
     doSprawdzenia: s.state === 'NIEJEDNOZNACZNA' || zawieszonaPrzesylka(s, now, registry),
+    moznaSprawdzic: pokazSprawdzUPrzewoznika(s, now, registry),
     wToku: s.state === 'TWORZENIE' && !zawieszonaPrzesylka(s, now, registry),
     referencja: s.reference,
     rozstrzygniecie: (({ etykietaNumeru, wskazowka }) => ({ etykietaNumeru, wskazowka }))(opisRozstrzygniecia(s.adapterKey, s.reference)),

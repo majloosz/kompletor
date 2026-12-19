@@ -436,7 +436,8 @@ export interface StanDodatkowej {
   moduly: { regulaId: string; nazwa: string; zamowienia: boolean }[]
   gabaryty: { kod: string; nazwa: string }[]
   rodzaje: { kod: string; nazwa: string }[]
-  doSprawdzenia: { shipmentId: string; numer: number; referencja: string; rozstrzygalna: boolean; rozstrzygniecie: { etykietaNumeru: string; wskazowka: string } } | null
+  /** `odszukanie`: moduł przesyłki ma `reference.find`; bez niego okno nie pokazuje „Sprawdź u przewoźnika”. */
+  doSprawdzenia: { shipmentId: string; numer: number; referencja: string; rozstrzygalna: boolean; odszukanie: boolean; rozstrzygniecie: { etykietaNumeru: string; wskazowka: string } } | null
   /** Osoba ma `przesylki.rozstrzyganie` („Rozstrzygnij ręcznie” przy niejasnej dodatkowej przesyłce). */
   mozeRozstrzygnac: boolean
 }

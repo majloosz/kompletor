@@ -231,7 +231,9 @@ describe('niejasna dodatkowa przesyłka: wyjście w oknie „Dodaj przesyłkę�
     const { id, s } = await zNiejasna()
     const b = (await bramkaDodatkowej(db, id, deps()))!
     expect(b.powod).toMatch(/Rozstrzygnij ręcznie/)
-    expect(b.doSprawdzenia).toMatchObject({ shipmentId: s.id, numer: 1, referencja: s.reference, rozstrzygalna: true, rozstrzygniecie: { etykietaNumeru: expect.stringContaining('Base Courier') } })
+    // Base Courier bez `reference.find`: okno bez „Sprawdź u przewoźnika”, powód kieruje do panelu przewoźnika
+    expect(b.powod).toMatch(/nie pozwala odszukać przesyłki po referencji/)
+    expect(b.doSprawdzenia).toMatchObject({ shipmentId: s.id, numer: 1, referencja: s.reference, rozstrzygalna: true, odszukanie: false, rozstrzygniecie: { etykietaNumeru: expect.stringContaining('Base Courier') } })
     expect(b.doSprawdzenia!.rozstrzygniecie.wskazowka).toContain(s.reference)
     const a = await db.alert.findFirstOrThrow({ where: { kind: ALERT_PRZESYLKI, closedAt: null } })
     expect(a.message).toContain('dodatkowa przesyłka nr 1')

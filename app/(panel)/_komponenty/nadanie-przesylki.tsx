@@ -504,18 +504,25 @@ export function NadaniePrzesylki({
         </>
       )}
 
-      {p?.doSprawdzenia && (
+      {/* tylko moduł z `reference.find` (`moznaSprawdzic`); bez niego (np. Base Courier) serwer zawsze odmawia */}
+      {p?.doSprawdzenia && p.moznaSprawdzic && (
         <div>
           <Przycisk ladowanie={pending} onClick={sprawdz}>
             Sprawdź u przewoźnika
           </Przycisk>
         </div>
       )}
+      {p?.doSprawdzenia && !p.moznaSprawdzic && (
+        <p className="small" role="note">
+          Ten przewoźnik nie pozwala odszukać przesyłki po referencji: sprawdź ją w jego panelu (referencja <span className="mono">{p.referencja}</span>)
+          {stan.mozeRozstrzygnac ? ' i zapisz wynik w „Rozstrzygnij ręcznie”.' : ', a potem poproś osobę z uprawnieniem do rozstrzygania przesyłek (np. właściciela) o „Rozstrzygnij ręcznie”.'}
+        </p>
+      )}
       {p?.doSprawdzenia && stan.mozeRozstrzygnac && (
         // rozwinięte od razu: przy przesyłce do sprawdzenia to jedyna droga wyjścia, gdy „Sprawdź u przewoźnika” nic nie rozstrzyga;
         // zwinięta sekcja wyglądała jak nagłówek i ludzie uznawali, że nic więcej nie da się zrobić
         <Zaawansowane otwarte tytul="Rozstrzygnij ręcznie (po sprawdzeniu w panelu przewoźnika)">
-          <p className="small">Gdy „Sprawdź u przewoźnika” nie daje odpowiedzi, sprawdź przesyłkę w panelu przewoźnika i zapisz tutaj, co tam jest.</p>
+          {p.moznaSprawdzic && <p className="small">Gdy „Sprawdź u przewoźnika” nie daje odpowiedzi, sprawdź przesyłkę w panelu przewoźnika i zapisz tutaj, co tam jest.</p>}
           <form action={rozstrzygnij} className="stack">
             <WyborJednej
               legenda="Co jest w panelu przewoźnika?"

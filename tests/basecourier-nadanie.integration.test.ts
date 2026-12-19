@@ -221,7 +221,7 @@ describe('zgubiona odpowiedź: bez drugiej płatnej przesyłki', () => {
     expect(await sprawdzPrzesylke(db, s.id, { userId: 'u', deps: deps() })).toMatchObject({ wynik: 'NADAL_NIEJASNE', komunikat: expect.stringContaining(s.reference) })
     expect(zamowien()).toBe(1)
     const v = (await widokPrzesylki(db, id))!
-    expect(v).toMatchObject({ stan: 'NIEJEDNOZNACZNA', doSprawdzenia: true, referencja: s.reference, rozstrzygniecie: { etykietaNumeru: expect.stringContaining('Base Courier') } })
+    expect(v).toMatchObject({ stan: 'NIEJEDNOZNACZNA', doSprawdzenia: true, moznaSprawdzic: false, referencja: s.reference, rozstrzygniecie: { etykietaNumeru: expect.stringContaining('Base Courier') } })
     expect(v.rozstrzygniecie.wskazowka).toContain('Zawartość przesyłki')
   })
 
