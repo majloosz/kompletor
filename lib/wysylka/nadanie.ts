@@ -1454,6 +1454,8 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
   if (!s) return { wynik: 'ODMOWA', komunikat: 'Nie ma takiej przesyłki.' }
   const odmowa = odmowaAnulowania(s)
   if (odmowa) return { wynik: 'ODMOWA', komunikat: odmowa }
+  const externalRef = s.externalRef
+  if (!externalRef) return { wynik: 'ODMOWA', komunikat: 'Anuluje się tylko utworzoną przesyłkę.' }
   const ord = await db.order.findUnique({ where: { id: s.orderId }, select: { status: true, channel: true, channelAccountId: true } })
   const odmowaZamowienia = odmowaAnulowania(s, ord)
   if (odmowaZamowienia) return { wynik: 'ODMOWA', komunikat: odmowaZamowienia }
@@ -1472,7 +1474,7 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
   const reference = deriveReference([s.reference, 'anulowanie'])
   let out: WriteOutcome
   try {
-    out = await adapter.cancelShipment(s.externalRef, reference)
+    out = await adapter.cancelShipment(externalRef, reference)
   } catch (e) {
     // zawieszone konto: panel tylko czyta, więc osłona nie zapisze żetonu limitu i nic nie idzie do przewoźnika
     if (e instanceof Error && e.name === 'ZapisWstrzymanyError') return { wynik: 'BLAD', komunikat: MSG_ANULOWANIE_WSTRZYMANE }
