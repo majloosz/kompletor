@@ -142,14 +142,17 @@ Nie wymuszaj sześciu płatnych nadań w jeden dzień. Odhacz w tabeli P2-2, kt�
 
 ### Utrata połączenia podczas pakowania
 Ekran sam sprawdza serwer co 5 s, także przy działającym Wi-Fi. Gdy serwer nie odpowiada, pokazuje czerwony pasek **„Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.”**.
-1. [ ] Nie skanuj i nie odhaczaj dalej. Pole skanu, liczniki, „Spakowano” i nadanie są wtedy wyłączone. Skany z czytnika w tym czasie **nie są zapamiętywane** ani wysyłane później.
+1. [ ] Nie skanuj i nie odhaczaj dalej. Pole skanu, liczniki, „Nie ma w koszyku”, „Nie spakowano”, „Spakowano” i nadanie są wtedy wyłączone. Skany z czytnika w tym czasie **nie są zapamiętywane** ani wysyłane później.
+   - Działają tylko **„Cofnij”** i **„Wyczyść”** (od 19.12.2026). Zmianę od razu widać na ekranie, a pasek pokazuje **„NIEZAPISANE: „Cofnij”…”**. Zapisze się sama, gdy wróci połączenie (raz, także gdy „Sprawdź połączenie” klikniesz kilka razy). Nie zamykaj tej karty przeglądarki; odświeżenie (F5) jej nie gubi. Gdy przerwa zaczęła się w trakcie „Spakowano”, „Nie spakowano” albo nadania, oba przyciski zostają wyłączone, bo wynik tamtej operacji jest nieznany.
 2. [ ] Odczytaj z paska ostatnią potwierdzoną pozycję i liczbę jej sztuk („Potwierdzono … (2 szt.). Łącznie potwierdzonych pozycji: …”) oraz łączną potwierdzoną ilość (sztuki i gramy osobno). Tylko to zapisał serwer. Paczki nie rozpakowuj.
 3. [ ] Sprawdź Wi-Fi albo kabel. Gdy sieć wróci, kliknij **„Sprawdź połączenie”** (ekran sprawdza też sam co 5 s). Odświeżenie strony (F5) jest bezpieczne, bo przerwana operacja zostaje zapamiętana w tej karcie.
 4. [ ] Po powrocie liczniki pokazują stan potwierdzony przez serwer. Gdy pojawi się pasek **„Sprawdź zawartość paczki: …”**, przelicz w paczce wymienione pozycje i popraw liczniki. Niepotwierdzonego skanu ekran nie dolicza sam.
 5. [ ] „Serwer potwierdził spakowanie” oznacza, że zapis „Spakowano” doszedł. Nie klikaj go drugi raz. Po przerwie w trakcie nadania ekran zostaje przy paczce z komunikatem „Sprawdź stan przesyłki i etykiety przed kolejnym nadaniem.”. Najpierw sprawdź numer przesyłki i kolejkę druku (patrz „Brak wydruku etykiety”), **nie klikaj nadania ponownie w ciemno**.
-6. [ ] „Przejęte przez … z tego okna nic się już nie zapisze”: zamówienie pakuje teraz inna osoba. Zamknij okno i oddaj jej koszyk. Stara karta niczego już nie zapisze.
-7. [ ] Gdy pasek pokazuje „Sesja wygasła. Zaloguj się ponownie. Pakowanie i nadawanie wstrzymane.”, zaloguj się ponownie. Kliknij „Sprawdź połączenie” albo po odświeżeniu strony otwórz zamówienie z listy. Gdy pasek „Brak połączenia” nie znika mimo działającej sieci, odśwież stronę.
+6. [ ] „Przejęte przez … z tego okna nic się już nie zapisze”: zamówienie pakuje teraz inna osoba. Zamknij okno i oddaj jej koszyk. Stara karta niczego już nie zapisze, także „Cofnij”/„Wyczyść” z czasu przerwy. Wtedy pasek mówi **„Zmiany z czasu przerwy (…) nie zostały zapisane. Sprawdź: …”**: przekaż tej osobie wymienione pozycje do sprawdzenia w paczce.
+7. [ ] Gdy pasek pokazuje „Sesja wygasła. Zaloguj się ponownie. Pakowanie i nadawanie wstrzymane.”, zaloguj się ponownie **tym samym kontem**. Kliknij „Sprawdź połączenie” albo po odświeżeniu strony otwórz zamówienie z listy. „Cofnij”/„Wyczyść” z czasu przerwy zapiszą się tylko na koncie, które otworzyło okno; po zalogowaniu innym kontem ekran pokaże „Sesja pakowania jest już niedostępna.” i „nie zostały zapisane”. Gdy pasek „Brak połączenia” nie znika mimo działającej sieci, odśwież stronę.
+8. [ ] Po zapisie zmian z czasu przerwy pasek pokazuje **„Zapisano zmiany z czasu przerwy: …”**. Liczniki i braki na ekranie są wtedy już z serwera.
 - [ ] **Test odbioru 🆓** (konto w „Tylko podgląd”): wyłącz Wi-Fi przed skanem, po kliknięciu licznika i po „Spakowano”. Za każdym razem włącz je z powrotem i odśwież ekran. Każda sztuka liczy się raz. Na drugim komputerze przejmij to samo zamówienie w czasie przerwy: stara karta pokazuje „przejęte przez…” i nie pakuje dalej.
+- [ ] **Test odbioru 🆓 „Cofnij”/„Wyczyść” bez sieci** (konto w „Tylko podgląd”): odhacz pozycje i zgłoś „Na półce nie było”, wyłącz Wi-Fi, poczekaj na pasek „Brak połączenia”. Kliknij „Cofnij”, potem „Wyczyść”: ekran zmienia się od razu i pokazuje „NIEZAPISANE”. Włącz Wi-Fi i kliknij „Sprawdź połączenie” dwa razy. Zamknij i otwórz zamówienie z listy: liczniki są wyzerowane, brak zniknął z listy „Do poprawy w wFirmie” i nie ma podwójnych wpisów. Powtórz z wyłączeniem Wi-Fi w chwili kliknięcia „Cofnij”.
 
 ### Nadanie odrzucone przez przewoźnika
 - [ ] Przeczytaj komunikat (brak punktu, kod kuriera, wymiary, termin podjazdu). Popraw dane i dopiero wtedy jedno ponowienie.
@@ -158,7 +161,7 @@ Ekran sam sprawdza serwer co 5 s, także przy działającym Wi-Fi. Gdy serwer ni
 ## 9. Znane luki na dzień odbioru
 
 - **Woo DPD nie testujemy**. Sklep nie oferuje tej metody. Brak reguły w presecie i obsługi guzików kartonów dla Woo DPD przez Base Courier to znana luka odłożona do czasu wprowadzenia metody.
-- **Utrata połączenia przy „Cofnij” braku i „Wyczyść”**. Te dwie czynności nie przełączają ekranu w „Brak połączenia” i po przerwie nie wskazują braków do sprawdzenia. Po błędzie przy nich zamknij okno i otwórz zamówienie ponownie z listy, a braki „Na półce nie było” sprawdź na ekranie.
+- **„Cofnij”/„Wyczyść” bez sieci czekają tylko w tej karcie przeglądarki**. Zamknięcie karty (nie odświeżenie) albo inny komputer przed powrotem połączenia gubi niezapisaną zmianę; wtedy po powrocie zrób „Cofnij”/„Wyczyść” jeszcze raz. Na koncie w PRACY „Cofnij” i „Wyczyść” braku nie cofają (tak jak przy działającej sieci), brak cofa „Jednak jest”, które bez sieci jest wyłączone.
 - **Woo „Kurier”**. Preset rozpoznaje też „Kurier” i „Kurier za pobraniem” jako InPost. Sprawdź nazwy przed dodaniem innego przewoźnika.
 
 ## 10. Odbiór

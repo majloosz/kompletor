@@ -65,6 +65,8 @@ const zapiszWynik = vi.fn()
 const fetchPostep = vi.fn()
 const stanDrukuPaczki = vi.fn()
 const zapiszDecyzjeDruku = vi.fn()
+const zapiszBrak = vi.fn()
+const usunBrak = vi.fn()
 
 vi.mock('./akcje', () => ({
   otworzZListy: (id: string) => otworzZListy(id),
@@ -73,9 +75,9 @@ vi.mock('./akcje', () => ({
   przejmijZamowienie: vi.fn(),
   skanujKarte: vi.fn(),
   towarUzupelnionyNaStanowisku: vi.fn(),
-  usunBrak: vi.fn(),
+  usunBrak: (...args: unknown[]) => usunBrak(...args),
   wynikTowaruUzupelnionego: vi.fn(),
-  zapiszBrak: vi.fn(),
+  zapiszBrak: (...args: unknown[]) => zapiszBrak(...args),
   zapiszWynik: (...args: unknown[]) => zapiszWynik(...args),
 }))
 vi.mock('./przyciski-regul', () => ({ PrzyciskiRegulStanowiska: () => null }))
@@ -106,6 +108,8 @@ beforeEach(() => {
   zapiszWynik.mockReset()
   stanDrukuPaczki.mockReset().mockResolvedValue(null)
   zapiszDecyzjeDruku.mockReset()
+  zapiszBrak.mockReset()
+  usunBrak.mockReset()
   fetchPostep.mockReset().mockImplementation(async (_url: string, init?: RequestInit) => {
     if (!init?.body) return new Response(null, { status: 204 })
     const p = JSON.parse(String(init.body))
@@ -368,15 +372,42 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
    * serwer nie; 401: wygasła sesja). `serwer.spakowane = true` = serwer ma zapisane „Spakowane” i tak odpowiada na odczyt.
    */
   function serwerPostepu(z: ZamowienieEkranu, przejete: { tekst: string | null } = { tekst: null }) {
-    const serwer = { dziala: true, blad: 503, spakowane: false, postep: { wersja: null as string | null, ostatnia: null as string | null, ostatniKlucz: null as string | null, zebrane: {} as Record<string, number>, limity: POSTEP_LIMITY } }
+    const serwer = {
+      dziala: true,
+      blad: 503,
+      spakowane: false,
+      /** Następny zapis liczników bez odpowiedzi: 'przed' = nie dotarł do bazy, 'po' = zapisany, odpowiedź zgubiona. */
+      zgub: null as 'przed' | 'po' | null,
+      braki: {} as Record<string, { fixId: string; ilosc: number }>,
+      postep: { wersja: null as string | null, ostatnia: null as string | null, ostatniKlucz: null as string | null, zebrane: {} as Record<string, number>, limity: POSTEP_LIMITY as Record<string, number> },
+    }
     fetchPostep.mockImplementation(async (_url: string, init?: RequestInit) => {
       if (!serwer.dziala) return new Response(null, { status: serwer.blad })
       if (!init?.body) return new Response(null, { status: 204 })
       if (przejete.tekst) return Response.json({ typ: 'blokada', tekst: przejete.tekst })
       if (serwer.spakowane) return Response.json({ typ: 'spakowane', z })
       const p = JSON.parse(String(init.body))
-      if (p.typ === 'zapisz') serwer.postep = { wersja: p.id, ostatnia: p.id, ostatniKlucz: Object.keys(p.zebrane).at(-1) ?? null, zebrane: p.zebrane, limity: p.limity }
-      return Response.json({ typ: 'otwarte', z, braki: {}, postep: serwer.postep })
+      if (p.typ === 'zapisz') {
+        const zgub = serwer.zgub
+        serwer.zgub = null
+        if (zgub === 'przed') throw new TypeError('Failed to fetch')
+        // jak postepPoOperacji: zapis tylko z aktualną wersją wyjściową
+        if (p.wersja === serwer.postep.wersja) serwer.postep = { wersja: p.id, ostatnia: p.id, ostatniKlucz: Object.keys(p.zebrane).at(-1) ?? null, zebrane: p.zebrane, limity: p.limity }
+        if (zgub === 'po') throw new TypeError('Failed to fetch')
+      }
+      return Response.json({ typ: 'otwarte', z, braki: serwer.braki, postep: serwer.postep })
+    })
+    let nr = 0
+    zapiszBrak.mockImplementation(async (_d: string, klucz: string, ilosc: number) => {
+      if (!serwer.dziala) throw new TypeError('Failed to fetch')
+      const fixId = serwer.braki[klucz]?.fixId ?? `f${++nr}`
+      serwer.braki[klucz] = { fixId, ilosc }
+      return { ok: true, wynik: { fixId, ilosc } }
+    })
+    usunBrak.mockImplementation(async (_d: string, fixId: string) => {
+      if (!serwer.dziala) throw new TypeError('Failed to fetch')
+      for (const [k, b] of Object.entries(serwer.braki)) if (b.fixId === fixId) delete serwer.braki[k]
+      return { ok: true, wynik: {} }
     })
     return serwer
   }
@@ -659,18 +690,247 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       expect(pakuj().disabled).toBe(false)
     })
 
-    it.each(PRZERWY)('$powod przy pozycjach: „Wyczyść”, „Cofnij” i „Nie spakowano” wyłączone', async ({ status }) => {
+    it.each(PRZERWY)('$powod przy pozycjach: „Cofnij” i „Wyczyść” działają, a liczniki, „Nie spakowano” i „Spakowano” są wyłączone', async ({ status }) => {
       const serwer = await przygotuj()
       await renderuj()
       await act(async () => przycisk('Wszystko w koszyku')!.click())
       expect(przycisk('Cofnij')?.disabled).toBe(false)
       await przerwij(serwer, status)
-      for (const t of ['Wyczyść', 'Cofnij', 'Nie spakowano', 'Spakowano']) expect(przycisk(t)?.disabled, t).toBe(true)
+      for (const t of ['Nie spakowano', 'Spakowano', 'Wszystko w koszyku']) expect(przycisk(t)?.disabled, t).toBe(true)
+      for (const t of ['Wyczyść', 'Cofnij']) expect(przycisk(t)?.disabled, t).toBe(false)
+      expect([...document.querySelectorAll<HTMLButtonElement>('.st-poz-ster button')].every((b) => b.disabled)).toBe(true)
+      expect(kontener.textContent).toContain('Działają tylko „Cofnij” i „Wyczyść”: zmiana od razu na ekranie, zapis po powrocie połączenia.')
+      nicNieNadano()
+    })
+  })
+
+  // Decyzja Miłosza 19.12.2026 (4a): „Cofnij” i „Wyczyść” działają przy przerwie połączenia. Zmiana od razu na ekranie z oznaczeniem
+  // „NIEZAPISANE”, zapis po powrocie sieci dokładnie raz (najpierw odczyt stanu, potem tylko różnica), bez nadpisywania cudzego
+  // stanu po przejęciu. Reguły różnicy: lib/stanowisko/zmiany-offline.test.ts.
+  describe('„Cofnij” i „Wyczyść” przy przerwie połączenia (zapis po powrocie sieci)', () => {
+    const PRZERWY = [
+      { powod: 'brak połączenia', status: 503, kiedy: 'powrocie połączenia' },
+      { powod: 'wygasła sesja', status: 401, kiedy: 'ponownym zalogowaniu (tym samym kontem)' },
+    ]
+    const ZMIANY = 'kompletor-pakowanie-oczekujace'
+    async function przygotuj(t: 'CIEN' | 'PRACA' = 'PRACA', przejete?: { tekst: string | null }) {
+      tryb = t
+      const { zamowienie: z } = (await otworzZListy('Z')) as Extract<WynikAkcji, { typ: 'ok' }>
+      return serwerPostepu(z, przejete)
+    }
+    async function przerwij(serwer: ReturnType<typeof serwerPostepu>, status = 503) {
+      serwer.dziala = false
+      serwer.blad = status
+      await act(async () => window.dispatchEvent(new Event('online')))
+      await flush()
+    }
+    async function przywroc(serwer: ReturnType<typeof serwerPostepu>) {
+      serwer.dziala = true
+      await act(async () => przycisk('Sprawdź połączenie')!.click())
+      await flush()
+    }
+    /** Jeszcze dwa sprawdzenia połączenia naraz (zdarzenie `online` i przycisk): nic nie może pójść drugi raz. */
+    async function sprawdzJeszczeRaz() {
+      await act(async () => {
+        window.dispatchEvent(new Event('online'))
+        window.dispatchEvent(new Event('online'))
+      })
+      await flush()
+    }
+    /** Pakowanie próbne: „Nie ma w koszyku” → „Na półce nie było: 1 szt.” przy zmienionej pozycji (zapis braku na serwerze). */
+    async function zglosBrak() {
+      const nie = pozycja('zmieniony').querySelector<HTMLButtonElement>('.st-btn-nie')!
+      await act(async () => nie.click())
+      await act(async () => przycisk('Na półce nie było')!.click())
+      await act(async () => przycisk('Na półce nie było:')!.click())
+      await flush()
+    }
+    async function wyczyscWOkienku() {
+      await act(async () => przycisk('Wyczyść')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-modal .btn.danger')!.click())
+      await flush()
+    }
+    const nicNieNadano = () => {
+      expect(zapiszWynik).not.toHaveBeenCalled()
+      expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
+      expect(nadajPoSpakowaniuAkcja).not.toHaveBeenCalled()
+    }
+
+    it.each(PRZERWY)('$powod wykryta przed „Cofnij”: cofnięcie od razu na ekranie jako NIEZAPISANE, po powrocie zapis raz', async ({ status, kiedy }) => {
+      const serwer = await przygotuj()
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      expect(zapisy()).toHaveLength(1)
+      expect(serwer.postep.zebrane).toEqual({ 'l-1:p-1': 2 })
+
+      await przerwij(serwer, status)
+      await act(async () => przycisk('Cofnij')!.click())
+      expect(pozycja('stały').classList.contains('gotowe')).toBe(false)
+      expect(kontener.textContent).toContain(`NIEZAPISANE: „Cofnij”. Zapiszą się same po ${kiedy}`)
+      expect(kontener.textContent).toContain('Cofnięte na ekranie, ale jeszcze NIEZAPISANE.')
+      expect(JSON.parse(window.sessionStorage.getItem(ZMIANY)!)).toMatchObject({ drillId: 'd-Z', operacje: ['Cofnij'], zebrane: { 'l-1:p-1': 0 } })
+      expect(przycisk('Spakowano')?.disabled).toBe(true)
+      expect(zapisy()).toHaveLength(1)
+
+      await przywroc(serwer)
+      expect(kontener.textContent).not.toContain('NIEZAPISANE')
+      expect(kontener.textContent).toContain('Zapisano zmiany z czasu przerwy: „Cofnij”.')
+      expect(zapisy()).toHaveLength(2)
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(pozycja('stały').classList.contains('gotowe')).toBe(false)
+      expect(przycisk('Spakowano')?.disabled).toBe(false)
+      expect(window.sessionStorage.getItem(ZMIANY)).toBeNull()
+
+      await sprawdzJeszczeRaz()
+      expect(zapisy()).toHaveLength(2)
+      nicNieNadano()
     })
 
-    // Znana luka (plan 1.3, punkt 3; do decyzji Miłosza): „Cofnij” przy braku (zapiszBrak/usunBrak) i „Wyczyść” nie zapamiętują
-    // przerwanej operacji i przy braku odpowiedzi pokazują tylko „Nie udało się cofnąć/wyczyścić.” zamiast trybu „Brak połączenia”,
-    // więc po powrocie sieci ekran nie wskaże braków do sprawdzenia. Do odblokowania po decyzji i zmianie w stanowisko.tsx.
-    it.todo('„Cofnij” przy braku i „Wyczyść” bez odpowiedzi serwera przełączają w tryb „Brak połączenia” i po powrocie wskazują pozycje do sprawdzenia')
+    it('przerwa wykryta przed „Wyczyść” (pakowanie próbne z brakiem): braki i liczniki zapisane raz po powrocie', async () => {
+      const serwer = await przygotuj('CIEN')
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      await zglosBrak()
+      expect(zapiszBrak).toHaveBeenCalledExactlyOnceWith('d-Z', 'l-2:p-2', 1)
+      expect(pozycja('zmieniony').textContent).toContain('Na półce nie było')
+
+      await przerwij(serwer)
+      await wyczyscWOkienku()
+      expect(pozycja('zmieniony').textContent).not.toContain('Na półce nie było')
+      expect(pozycja('stały').classList.contains('gotowe')).toBe(false)
+      expect(kontener.textContent).toContain('NIEZAPISANE: „Wyczyść”.')
+      expect(usunBrak).not.toHaveBeenCalled()
+      expect(serwer.braki).toHaveProperty('l-2:p-2')
+
+      await przywroc(serwer)
+      expect(usunBrak).toHaveBeenCalledExactlyOnceWith('d-Z', 'f1')
+      expect(serwer.braki).toEqual({})
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(zapisy()).toHaveLength(2)
+      expect(kontener.textContent).toContain('Zapisano zmiany z czasu przerwy: „Wyczyść”.')
+      expect(pozycja('zmieniony').textContent).not.toContain('Na półce nie było')
+
+      await sprawdzJeszczeRaz()
+      expect(usunBrak).toHaveBeenCalledOnce()
+      expect(zapiszBrak).toHaveBeenCalledOnce()
+      expect(zapisy()).toHaveLength(2)
+    })
+
+    it('„Cofnij” braku przy wykrytej przerwie (pakowanie próbne): brak zdjęty na ekranie, po powrocie usunięty raz', async () => {
+      const serwer = await przygotuj('CIEN')
+      await renderuj()
+      await zglosBrak()
+      await przerwij(serwer)
+      await act(async () => przycisk('Cofnij')!.click())
+      expect(pozycja('zmieniony').textContent).not.toContain('Na półce nie było')
+      expect(kontener.textContent).toContain('NIEZAPISANE: „Cofnij”.')
+      await przywroc(serwer)
+      expect(usunBrak).toHaveBeenCalledExactlyOnceWith('d-Z', 'f1')
+      expect(serwer.braki).toEqual({})
+      expect(zapisy()).toHaveLength(0)
+      await sprawdzJeszczeRaz()
+      expect(usunBrak).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      { zgub: 'po' as const, opis: 'zapis dotarł, odpowiedź nie', zapisow: 2 },
+      { zgub: 'przed' as const, opis: 'zapis nie dotarł', zapisow: 3 },
+    ])('brak odpowiedzi w trakcie „Cofnij” ($opis): tryb przerwy, cofnięcie czeka i po powrocie jest w bazie raz', async ({ zgub, zapisow }) => {
+      const serwer = await przygotuj()
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      serwer.zgub = zgub
+      await act(async () => przycisk('Cofnij')!.click())
+      await flush()
+      expect(kontener.textContent).toContain('Brak połączenia z serwerem. Pakowanie i nadawanie wstrzymane.')
+      expect(kontener.textContent).toContain('NIEZAPISANE: „Cofnij”.')
+      expect(pozycja('stały').classList.contains('gotowe')).toBe(false)
+      expect(kontener.textContent).not.toContain('Nie udało się cofnąć')
+
+      await przywroc(serwer)
+      expect(kontener.textContent).toContain('Zapisano zmiany z czasu przerwy: „Cofnij”.')
+      expect(kontener.textContent).not.toContain('Sprawdź zawartość paczki')
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(zapisy()).toHaveLength(zapisow)
+      await sprawdzJeszczeRaz()
+      expect(zapisy()).toHaveLength(zapisow)
+    })
+
+    it('brak odpowiedzi w trakcie „Wyczyść” (zdejmowanie braku): tryb przerwy, po powrocie brak zdjęty i liczniki wyzerowane raz', async () => {
+      const serwer = await przygotuj('CIEN')
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      await zglosBrak()
+      usunBrak.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+      await wyczyscWOkienku()
+      expect(kontener.textContent).toContain('Brak połączenia z serwerem.')
+      expect(kontener.textContent).toContain('NIEZAPISANE: „Wyczyść”.')
+      expect(kontener.textContent).not.toContain('Nie udało się wyczyścić')
+      expect(pozycja('stały').classList.contains('gotowe')).toBe(false)
+      expect(zapisy()).toHaveLength(1)
+
+      await przywroc(serwer)
+      expect(usunBrak).toHaveBeenCalledTimes(2)
+      expect(serwer.braki).toEqual({})
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(zapisy()).toHaveLength(2)
+      await sprawdzJeszczeRaz()
+      expect(usunBrak).toHaveBeenCalledTimes(2)
+      expect(zapisy()).toHaveLength(2)
+    })
+
+    it.each([
+      { opis: 'przejęte przez inną osobę', tekst: 'TEST Z: przejęte przez Osoba druga o 10:15. Pakuje je teraz ta osoba, z tego okna nic się już nie zapisze. Zamknij okno.' },
+      { opis: 'po zalogowaniu innym kontem', tekst: 'Sesja pakowania jest już niedostępna.' },
+    ])('zamówienie $opis w czasie przerwy: „Cofnij” z przerwy nie nadpisuje cudzego stanu, ekran wskazuje pozycje do sprawdzenia', async ({ tekst }) => {
+      const przejete = { tekst: null as string | null }
+      const serwer = await przygotuj('PRACA', przejete)
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      await przerwij(serwer, 401)
+      await act(async () => przycisk('Cofnij')!.click())
+      przejete.tekst = tekst
+      await przywroc(serwer)
+      expect(zapisy()).toHaveLength(1)
+      expect(serwer.postep.zebrane).toEqual({ 'l-1:p-1': 2 })
+      expect(kontener.textContent).toContain(tekst)
+      expect(kontener.textContent).toContain('Zmiany z czasu przerwy („Cofnij”) nie zostały zapisane. Sprawdź: Produkt testowy stały.')
+      expect(kontener.textContent).not.toContain('NIEZAPISANE')
+      expect(przycisk('Spakowano')?.disabled ?? true).toBe(true)
+      expect(window.sessionStorage.getItem(ZMIANY)).toBeNull()
+      nicNieNadano()
+    })
+
+    it('przerwane „Spakowano” (wynik nieznany): „Cofnij” i „Wyczyść” zostają wyłączone', async () => {
+      const serwer = await przygotuj()
+      await renderuj()
+      zapiszWynik.mockImplementation(async () => {
+        serwer.dziala = false
+        throw new TypeError('Failed to fetch')
+      })
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      await act(async () => przycisk('Spakowano')!.click())
+      await act(async () => document.querySelector<HTMLButtonElement>('.st-gabaryty button')!.click())
+      await flush()
+      expect(kontener.textContent).toContain('Brak połączenia z serwerem.')
+      await act(async () => przycisk('← Wróć do pozycji')?.click())
+      for (const t of ['Wyczyść', 'Cofnij']) expect(przycisk(t)?.disabled ?? true, t).toBe(true)
+    })
+
+    it('odświeżenie karty z niezapisanym „Cofnij”: zmiana zapisuje się po powrocie sieci, bez ponownego otwierania zamówienia', async () => {
+      const serwer = await przygotuj()
+      serwer.postep = { wersja: 'op1', ostatnia: 'op1', ostatniKlucz: 'l-1:p-1', zebrane: { 'l-1:p-1': 2 }, limity: POSTEP_LIMITY }
+      window.sessionStorage.setItem(ZMIANY, JSON.stringify({ drillId: 'd-Z', operacje: ['Cofnij'], zebrane: { 'l-1:p-1': 0 }, braki: {} }))
+      otworzZListy.mockClear()
+      await renderuj()
+      await flush()
+      expect(otworzZListy).not.toHaveBeenCalled()
+      expect(zapisy()).toHaveLength(1)
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(kontener.textContent).toContain('Zapisano zmiany z czasu przerwy: „Cofnij”.')
+      expect(window.sessionStorage.getItem(ZMIANY)).toBeNull()
+    })
   })
 })

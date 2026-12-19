@@ -1,5 +1,6 @@
 'use client'
 import type { OperacjaPostepu, postepCwiczenia } from '@/lib/stanowisko/cwiczenie'
+import type { ZmianyOffline } from '@/lib/stanowisko/zmiany-offline'
 
 export type StanZapisu = Awaited<ReturnType<typeof postepCwiczenia>>
 export interface ProbaZapisu {
@@ -35,6 +36,27 @@ export function pamietajProbe(proba: ProbaZapisu | null) {
     else sessionStorage.removeItem(PROBA)
   } catch {
     // Po odświeżeniu pozycje i wynik bierzemy z bazy również bez dostępu do sessionStorage.
+  }
+}
+
+const ZMIANY = 'kompletor-pakowanie-oczekujace'
+
+/** „Cofnij”/„Wyczyść” z czasu przerwy, czekające na zapis (zostają też po odświeżeniu karty). */
+export function zmianyZKarty(): ZmianyOffline | null {
+  try {
+    const zapis = sessionStorage.getItem(ZMIANY)
+    return zapis ? JSON.parse(zapis) : null
+  } catch {
+    return null
+  }
+}
+
+export function pamietajZmiany(z: ZmianyOffline | null) {
+  try {
+    if (z) sessionStorage.setItem(ZMIANY, JSON.stringify(z))
+    else sessionStorage.removeItem(ZMIANY)
+  } catch {
+    // bez sessionStorage zmiany czekają w pamięci karty do jej odświeżenia
   }
 }
 
