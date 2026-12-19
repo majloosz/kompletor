@@ -630,7 +630,7 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       expect(utworzPrzesylkeAkcja).not.toHaveBeenCalled()
     })
 
-    it.each(PRZERWY)('$powod na samodzielnym stanowisku: pole skanu i „Otwórz” wyłączone, „Pakuj” z kolejki nic nie otwiera; po powrocie znów aktywne', async ({ status, komunikat }) => {
+    it.each(PRZERWY)('$powod na samodzielnym stanowisku: pole skanu, „Otwórz” i „Pakuj” z kolejki wyłączone, „Pakuj” nic nie otwiera; po powrocie znów aktywne', async ({ status, komunikat }) => {
       const serwer = serwerPostepu(zamowienie('Z'))
       // samodzielna strona /stanowisko (bez nakładki): pole skanu i „Następne do spakowania”
       await act(async () => {
@@ -638,13 +638,17 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       })
       await flush()
       const pole = () => document.querySelector<HTMLInputElement>('#skan')!
+      const pakuj = () => document.querySelector<HTMLButtonElement>('.st-nastepne-poz')!
       expect(pole().disabled).toBe(false)
       expect(przycisk('Otwórz')?.disabled).toBe(false)
+      expect(pakuj().textContent).toContain('Pakuj')
+      expect(pakuj().disabled).toBe(false)
       await przerwij(serwer, status)
       expect(kontener.textContent).toContain(komunikat)
       expect(pole().disabled).toBe(true)
       expect(przycisk('Otwórz')?.disabled).toBe(true)
-      await act(async () => document.querySelector<HTMLButtonElement>('.st-nastepne-poz')!.click())
+      expect(pakuj().disabled).toBe(true)
+      await act(async () => pakuj().click())
       await flush()
       expect(otworzZListy).not.toHaveBeenCalled()
       expect(document.querySelector('.st-okno')).toBeNull()
@@ -652,6 +656,7 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       expect(kontener.textContent).not.toContain(komunikat)
       expect(pole().disabled).toBe(false)
       expect(przycisk('Otwórz')?.disabled).toBe(false)
+      expect(pakuj().disabled).toBe(false)
     })
 
     it.each(PRZERWY)('$powod przy pozycjach: „Wyczyść”, „Cofnij” i „Nie spakowano” wyłączone', async ({ status }) => {

@@ -1227,7 +1227,7 @@ export function Stanowisko({
                     <button
                       type="button"
                       className="st-nastepne-poz"
-                      disabled={zajety || okno !== null}
+                      disabled={zajety || okno !== null || brakPolaczenia}
                       onClick={() => void otworzZSesji({ id: n.id, numer: n.numer, tryb: n.tryb, printId: null, stan: 'czeka', komunikat: null, czerwona: false, pojedynczy: true })}
                     >
                       <span className="mono st-sesja-nr">{n.numer}</span>
