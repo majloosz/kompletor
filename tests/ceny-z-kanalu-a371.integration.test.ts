@@ -63,7 +63,7 @@ const zdarzenia = (id: string, kind: string) => db.orderEvent.findMany({ where: 
 
 /** Pozycje faktury z wierszy bazy, tą samą drogą co wFirma i KSeF (`pozycjeZamowienia` → `zlozPozycjeDokumentu`). */
 async function dokument(orderId: string) {
-  const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { lines: true } })
+  const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { lines: { orderBy: { externalLineId: 'asc' } } } })
   const products = new Map((await db.product.findMany({ include: { bundleComponents: true } })).map((p) => [p.id, p]))
   const offers = new Map((await db.channelOffer.findMany()).map((x) => [kluczOferty(x.channel, x.channelAccountId, x.externalId), x.qtyBasePerOffer]))
   return zlozPozycjeDokumentu({ totalGross: Number(o.totalGross), pozycje: pozycjeZamowienia(o, products, offers), wysylka: { nazwa: 'Wysyłka', stawkaVat: '23' }, towarBezPowiazania: true, kosztWysylki: o.shippingCostGross === null ? null : Number(o.shippingCostGross) })
