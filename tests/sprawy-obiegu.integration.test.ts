@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { przypnijDoKolejki } from '@/app/(panel)/pakowanie/akcje'
 import { kluczAutomatycznejEtykiety, NIE_ZLECONO_ETYKIETY, prefiksRecznejEtykiety } from '@/lib/druk/klucz-etykiety'
 import { packingQueue } from '@/lib/pakowanie/dane'
+import { flagiPotwierdzeniaZk } from '@/lib/fakturownia/obieg-zk'
 import { BLAD_KSEF, CZEKA_NA_KSEF } from '@/lib/fakturownia/oczekiwanie-ksef'
 import { FAKTUROWNIA_KEY } from '@/lib/fakturownia/ustawienia'
 import { requirePermission } from '@/lib/panel/kontekst'
@@ -231,6 +232,23 @@ describe('Sprawy obiegu ZK w „Wymaga działania”', () => {
     })])
     await db.fakturowniaRezerwacja.updateMany({ where: { orderId }, data: { stan: 'AKTYWNA', docId: rezId, lastError: null } })
     expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+  })
+
+  // decyzja 4b (19.12.2026): SKU znane w Fakturowni to nie problem. Lokalny dowód: RES obiegu ZK potwierdzona
+  // z zapisem `fakturowniaZk` (zakładana po SKU z kanału także dla pozycji bez produktu Kompletora).
+  it('SKU znane w Fakturowni: niepowiązana pozycja z potwierdzoną RES obiegu ZK nie jest sprawą', async () => {
+    const orderId = await zamowienieZk([{ productId: towar, qty: 1 }, { offerExternalId: 'TYLKO-FAKTUROWNIA', sku: 'SKU-FAKTUROWNI', qty: 1 }])
+    expect(await db.orderLine.count({ where: { orderId, productId: null } })).toBe(1)
+    // RES bez zapisu potwierdzenia ZK nie dowodzi, że Fakturownia zna SKU pozycji z kanału
+    await rezerwacja(orderId, { stan: 'AKTYWNA', docId: rezId })
+    expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['sku'])
+    const { flags } = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { flags: true } })
+    await db.order.update({ where: { id: orderId }, data: { flags: flagiPotwierdzeniaZk({ flags }, 'test', rezId, 30115) } })
+    expect((await sprawyObieguNaZadanie(db)).has(orderId)).toBe(false)
+    expect(await wWymaga(orderId)).toBe(false)
+    // pozycja zmieniona w kanale po potwierdzeniu RES (np. nowe SKU): sprawa wraca
+    await db.orderLine.updateMany({ where: { orderId, productId: null }, data: { channelSku: 'INNE-SKU' } })
+    expect((await sprawy(orderId)).map((s) => s.rodzaj)).toEqual(['sku'])
   })
 
   it('RES: brak potwierdzenia i niezgodność są sprawą także po spakowaniu, potwierdzona RES ją usuwa', async () => {
