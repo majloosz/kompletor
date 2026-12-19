@@ -118,7 +118,7 @@ export function AkcjePrzesylek({ wiersze, razem, filtry, mozeMagazyn }: { wiersz
         rozmiar="sm"
         wariant="niebezpieczny"
         onClick={() => setOkno('anuluj')}
-        powodWylaczenia={bezUprawnien ?? (!wszystkie && !doAnulowania ? 'Żadnej z zaznaczonych przesyłek nie da się anulować z Kompletora (przewoźnik bez anulowania, przesyłka nieutworzona albo konto z wyłączonym nadawaniem): anuluj w panelu przewoźnika.' : undefined)}
+        powodWylaczenia={bezUprawnien ?? (!wszystkie && !doAnulowania ? 'Żadnej z zaznaczonych przesyłek nie da się anulować z Kompletora (przewoźnik bez anulowania, przesyłka nieutworzona, paczka przekazana kurierowi, usługa Allegro, zamówienie już wysłane albo konto z wyłączonym nadawaniem): anuluj w panelu przewoźnika.' : undefined)}
       >
         Anuluj przesyłki
       </Przycisk>

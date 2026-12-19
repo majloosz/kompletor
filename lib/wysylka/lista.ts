@@ -15,7 +15,7 @@ import { linkSledzeniaPanelu } from './link-sledzenia'
 import { OPIS_STANU_DROGI, STANY_DROGI } from './stany-przesylki'
 import { jestRodzajDodatkowej, NAZWA_RODZAJU } from './dodatkowa'
 import { obiekt } from '../pomocniki/json'
-import { RECZNA_KEY } from './nadanie'
+import { odmowaAnulowania, przewoznikAnuluje, RECZNA_KEY } from './nadanie'
 
 type Db = PrismaClient
 
@@ -170,6 +170,22 @@ export interface WierszPrzesylki {
   /** dodatkowa przesyłka do zamówienia („Dosyłka nr 1”); null = główna */
   dodatkowa: string | null
   blad: string | null
+  /** liczy się do akcji „Anuluj przesyłki” (`anulowalnaNaLiscie`) */
+  anulowalna: boolean
+}
+
+/**
+ * Czy przesyłka liczy się do „Anuluj przesyłki” na liście. Ta sama czysta reguła co serwer przed adapterem
+ * (`odmowaAnulowania` z `odmowaAnulowaniaPaczki`: stan UTWORZONA z identyfikatorem u przewoźnika, nieprzekazana
+ * kurierowi, nie usługa `ALLEGRO`, nie ręczna, a główna przesyłka nie przy zamówieniu wysłanym albo odebranym)
+ * i manifest przewoźnika (`przewoznikAnuluje`). Powiązania z dokumentem Fakturowni lista nie sprawdza (serwer tak).
+ */
+export function anulowalnaNaLiscie(
+  s: Parameters<typeof odmowaAnulowania>[0],
+  ord: Parameters<typeof odmowaAnulowania>[1],
+  registry?: AdapterRegistry,
+): boolean {
+  return odmowaAnulowania(s, ord) === null && przewoznikAnuluje(s.adapterKey, registry)
 }
 
 
@@ -261,7 +277,11 @@ export async function stronaPrzesylek(
         extraNo: true,
         extraKind: true,
         lastError: true,
-        order: { select: { channelNumber: true, externalId: true } },
+        // pola reguły anulowania (`anulowalnaNaLiscie`)
+        externalRef: true,
+        handedOverAt: true,
+        pickupCarrierKey: true,
+        order: { select: { channelNumber: true, externalId: true, status: true } },
       },
     }),
     o.konta ? Promise.resolve(o.konta) : kontaPrzewoznikow(db, o.registry),
@@ -295,6 +315,7 @@ export async function stronaPrzesylek(
         paczka: s.packageNo,
         dodatkowa: s.extraNo > 0 ? `${s.extraKind && jestRodzajDodatkowej(s.extraKind) ? NAZWA_RODZAJU[s.extraKind] : 'Dodatkowa przesyłka'} nr ${s.extraNo}` : null,
         blad: s.state === 'BLAD' || s.state === 'NIEJEDNOZNACZNA' ? s.lastError : null,
+        anulowalna: anulowalnaNaLiscie(s, s.order, registry),
       }
     }),
   }
