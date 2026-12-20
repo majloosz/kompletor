@@ -66,7 +66,7 @@ Base Courier ma publiczną dokumentację API (OpenAPI 3.0): https://api.basecour
 
 | Operacja | Zapytanie | Odpowiedź |
 |---|---|---|
-| Utworzenie | `createOrderV2.json`: `CourierSearch` (courier_code, type, side_x/y/z, weight, `origin` = `kompletor`, uptake, cover tylko z ustawienia `ubezpieczenie`, no_pickup, country_code, foreign `'0'`), `Cart[0].Order` (nadawca, `taker_*`, `taker_point` zawsze, pusty bez punktu, `package_content`, `account`, gdy firma ma rachunek), `CartOrder.payment` | `success`, `message`, `data.Order[0].id`, `data.waybill_link`, `data.validationErrors` |
+| Utworzenie | `createOrderV2.json`: `CourierSearch` (courier_code, type, side_x/y/z, weight, `origin` = `kompletor`, uptake, cover tylko dodatni (bez pola przy braku ubezpieczenia i przy 0 zł; kwota: [Przesyłki](../przesylki.md), „Ubezpieczenie do wartości towaru”), no_pickup, country_code, foreign `'0'`), `Cart[0].Order` (nadawca, `taker_*`, `taker_point` zawsze, pusty bez punktu, `package_content`, `account`, gdy firma ma rachunek), `CartOrder.payment` | `success`, `message`, `data.Order[0].id`, `data.waybill_link`, `data.validationErrors` |
 | Etykieta | `getWaybill.json`: `Order.id`, `Order.printer_type` (A4, LBL) | `data["0"].file` obok `data.labels` (dokumentacja) albo `data[0].file` (wtyczka) |
 | Anulowanie | `cancelOrder.json`: `Order.id` (tekst, jak wtyczka) | `success`, `message` |
 | Szczegóły | `getOrderDetails.json`: `Order.id` (tekst, obiekt jak wtyczka; tablica z dokumentacji daje odmowę); `getOrderDetailsByWaybillNo.json`: `Order.waybill_no` | `data.Order` (`waybill_no` puste dla paczek InPost) |

@@ -73,6 +73,8 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
   const adresPelny = !!(recipient.ulica && recipient.numerDomu && recipient.kodPocztowy && recipient.miasto)
   if (!paczkomat && !adresPelny) throw new Error('Przesyłka nie jest gotowa: adres odbiorcy')
   const pln = (amount: number) => ({ amount, currency: 'PLN' })
+  // pobranie poza usługami Allegro: co najmniej kwota pobrania; inaczej kwota z ustawień (jak dotąd)
+  const ubezpieczenieShipx = parcel.codAmount !== null && !allegro ? Math.max(parcel.codAmount, ustawienia.ubezpieczenie ?? 0) : (ustawienia.ubezpieczenie ?? 0)
   const danePaczek = paczki.map((p, index) => {
     if (paczkomat && !p.profilPaczkiId) return { template: szablon }
     let [height, width, length] = p.profilPaczkiId ? [p.sideXCm!, p.sideYCm!, p.sideZCm!] : [p.sideZCm!, p.sideYCm!, p.sideXCm!]
@@ -109,9 +111,8 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
     ...(ustawienia.komentarz ? { comments: Array.from(ustawienia.komentarz).slice(0, 100).join('') } : {}),
     custom_attributes: { sending_method: ustawienia.sendingMethod, ...(paczkomat ? { target_point: parcel.pickupPoint } : {}) },
     ...(parcel.codAmount !== null ? { cod: pln(parcel.codAmount) } : {}),
-    ...(parcel.codAmount !== null && !allegro
-      ? { insurance: pln(Math.max(parcel.codAmount, ustawienia.ubezpieczenie ?? 0)) }
-      : ustawienia.ubezpieczenie ? { insurance: pln(ustawienia.ubezpieczenie) } : {}),
+    // `insurance` opcjonalny (bez pobrania i bez kwoty nie idzie): 0 zł = bez pola (decyzja 2026-12-20)
+    ...(ubezpieczenieShipx > 0 ? { insurance: pln(ubezpieczenieShipx) } : {}),
   }
 }
 

@@ -22,6 +22,15 @@ describe('kartony w komendzie Allegro', () => {
     expect(JSON.stringify(wynik.packages)).not.toContain('cashOnDelivery')
   })
 
+  // decyzja Miłosza 2026-12-20: ubezpieczenie 0 zł = bez pola `insurance` (pole opcjonalne w komendzie)
+  it('ubezpieczenie: kwota dodatnia idzie, 0 zł i kwota poniżej grosza bez pola', () => {
+    expect(input(paczka, { ...opcje, insurance: { amount: 50, currency: 'PLN' } }).insurance).toEqual({ amount: '50.00', currency: 'PLN' })
+    expect(input(paczka, { ...opcje, insurance: { amount: 0, currency: 'PLN' } })).not.toHaveProperty('insurance')
+    expect(input(paczka, { ...opcje, insurance: { amount: 0.004, currency: 'PLN' } })).not.toHaveProperty('insurance')
+    expect(input(paczka, { ...opcje, insurance: null })).not.toHaveProperty('insurance')
+    expect(input(paczka, opcje, { ...propozycja, insurance: { amount: '0.00', currency: 'PLN' } })).not.toHaveProperty('insurance')
+  })
+
   it('opłacona: bez pobrania i bez wymagania konta, sprzeczna propozycja odrzucana', () => {
     expect(input(paczka, { ...opcje, kontoPobran: 'błędne' })).not.toHaveProperty('cashOnDelivery')
     expect(input()).not.toHaveProperty('referenceNumber')

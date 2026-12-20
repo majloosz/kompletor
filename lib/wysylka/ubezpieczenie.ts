@@ -29,10 +29,21 @@ export function czyUslugaDpd(usluga: string | null | undefined): boolean {
 const dodatnia = (v: number | null | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
 
 /**
+ * Górna granica ubezpieczenia DPD w PLN (decyzja Miłosza 2026-12-20: limit obejmuje całe DPD, także warianty `dpd_…`).
+ * Kolejność: poprawny wpis dokładnego kodu usługi (np. `dpd_classic:PLN:…`, jak dotąd), potem wpis `dpd:PLN:…`, potem
+ * domyślne 1000 zł. Wpis nieczytelny, zdublowany albo w innej walucie jest pomijany (jak dotąd).
+ */
+function limitUbezpieczeniaDpd(limity: unknown, usluga: string | null | undefined): number {
+  return limitDarmowegoUbezpieczenia(limity, usluga, 'PLN') ?? limitDarmowegoUbezpieczenia(limity, 'dpd', 'PLN') ?? LIMIT_UBEZPIECZENIA_DPD_PLN
+}
+
+/**
  * Ubezpieczenie do wartości towaru (decyzja Miłosza 2026-12-18). Kwota = wartość zamówienia z requestu, przy pobraniu co
  * najmniej kwota pobrania. Tylko PLN: inna waluta albo brak wartości i pobrania = null (bez ubezpieczenia, bez zgadywania).
- * DPD: najwyżej darmowy limit z `bezplatneUbezpieczenie` (wpis `dpd:PLN:…`), domyślnie 1000 zł w cenie przesyłki.
+ * DPD (także warianty `dpd_…`): najwyżej limit z `limitUbezpieczeniaDpd`, domyślnie 1000 zł w cenie przesyłki, także przy
+ * pobraniu ponad 1000 zł (decyzja 2026-12-20).
  * Pozostałe usługi: pełna kwota, także powyżej darmowego limitu (limit z `bezplatneUbezpieczenie` mówi tylko, ile jest w cenie).
+ * Wynik 0 zł (np. wpis `dpd:PLN:0`) = null: bez ubezpieczenia, pole nie idzie do przewoźnika (decyzja 2026-12-20).
  */
 export function ubezpieczenieDoWartosci(
   { wartoscZamowienia, waluta, pobranie }: { wartoscZamowienia?: number; waluta?: string | null; pobranie?: number | null },
@@ -43,6 +54,6 @@ export function ubezpieczenieDoWartosci(
   const kwota = Math.max(dodatnia(wartoscZamowienia), dodatnia(pobranie))
   if (!(kwota > 0)) return null
   const zaokraglij = (x: number) => Math.round(x * 100) / 100
-  if (czyUslugaDpd(usluga)) return zaokraglij(Math.min(kwota, limitDarmowegoUbezpieczenia(limity, usluga, 'PLN') ?? LIMIT_UBEZPIECZENIA_DPD_PLN))
-  return zaokraglij(kwota)
+  const wynik = czyUslugaDpd(usluga) ? zaokraglij(Math.min(kwota, limitUbezpieczeniaDpd(limity, usluga))) : zaokraglij(kwota)
+  return wynik > 0 ? wynik : null
 }

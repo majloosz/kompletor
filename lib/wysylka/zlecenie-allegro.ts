@@ -109,7 +109,8 @@ export function buildCreateCommandPayload(draft: PreparedParcel, suggestedInput:
   const cashOnDelivery = pobranieAllegro(draft.codAmount, suggestedInput, opcje)
   const input = {
     ...reszta,
-    ...(opcje.insurance ? { insurance: { amount: opcje.insurance.amount.toFixed(2), currency: opcje.insurance.currency } } : {}),
+    // `insurance` opcjonalny w komendzie (bez ochrony nie idzie): 0 zł po zaokrągleniu = bez pola (decyzja 2026-12-20)
+    ...(opcje.insurance && Number(opcje.insurance.amount.toFixed(2)) > 0 ? { insurance: { amount: opcje.insurance.amount.toFixed(2), currency: opcje.insurance.currency } } : {}),
     ...(cashOnDelivery ? { cashOnDelivery } : {}),
     packages,
     labelFormat: opcje.labelFormat,
