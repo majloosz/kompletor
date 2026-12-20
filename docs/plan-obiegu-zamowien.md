@@ -106,6 +106,8 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
   - W „Najpilniejsze” nie ma pasków kurierów („Przyjechał”, „Zamów kuriera”, liczniki), a zamówienia nie mają oznaczenia przewoźnika poza terminem. Dodać kuriera w wierszu albo skrót paska?
   - Termin Allegro bez godziny (sam dzień) nie ma odliczania, gdy brakuje harmonogramu albo odbioru przed terminem. Widać wtedy tylko dzień. Odliczać do końca dnia jak przy sortowaniu, czy zostawić sam dzień?
 
+Test jednostkowy (20.12.2026): `lib/pakowanie/termin-kolejki.test.ts` sprawdza, że „Przyjechał DPD” nie zamyka odbioru Allegro tego samego dnia. Dopiero przyjazd właściwego przewoźnika powoduje ostrzeżenie o braku odbioru przed terminem i wyznacza początek pilności.
+
 **Odbiór.** Sprawdzić święto, weekend, zmianę czasu, brak harmonogramu, wcześniejszy odbiór i termin Allegro wcześniejszy niż kolejny odbiór. Gdy nie ma już pasującego odbioru, pokazać ostrzeżenie. Zachować obecne reguły płatności i trybu podglądu.
 
 #### 1.5. Jeden widok spraw do wyjaśnienia
