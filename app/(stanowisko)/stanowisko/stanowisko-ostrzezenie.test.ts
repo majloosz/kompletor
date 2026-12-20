@@ -816,6 +816,42 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       expect(zapisy()).toHaveLength(2)
     })
 
+    it.each([
+      { zgub: 'przed' as const, zapisow: 3, zebrane: { 'l-1:p-1': 2 } },
+      { zgub: 'po' as const, zapisow: 2, zebrane: {} },
+    ])('ponowna przerwa podczas odzyskiwania „Wyczyść” ($zgub zapisem liczników): brak zdjęty raz, kolejka zachowana do następnego powrotu', async ({ zgub, zapisow, zebrane }) => {
+      const serwer = await przygotuj('CIEN')
+      await renderuj()
+      await act(async () => przycisk('Wszystko w koszyku')!.click())
+      await zglosBrak()
+      await przerwij(serwer)
+      await wyczyscWOkienku()
+      const oczekujace = window.sessionStorage.getItem(ZMIANY)
+      expect(oczekujace).not.toBeNull()
+
+      // Pierwsze odzyskanie usuwa brak, ale zapis liczników traci odpowiedź.
+      serwer.zgub = zgub
+      await przywroc(serwer)
+      expect(usunBrak).toHaveBeenCalledExactlyOnceWith('d-Z', 'f1')
+      expect(serwer.braki).toEqual({})
+      expect(serwer.postep.zebrane).toEqual(zebrane)
+      expect(zapisy()).toHaveLength(2)
+      expect(window.sessionStorage.getItem(ZMIANY)).toBe(oczekujace)
+      expect(kontener.textContent).toContain('NIEZAPISANE: „Wyczyść”.')
+      expect(przycisk('Spakowano')?.disabled).toBe(true)
+
+      await przywroc(serwer)
+      expect(serwer.postep.zebrane).toEqual({})
+      expect(kontener.textContent).toContain('Zapisano zmiany z czasu przerwy: „Wyczyść”.')
+      expect(window.sessionStorage.getItem(ZMIANY)).toBeNull()
+      expect(przycisk('Spakowano')?.disabled).toBe(false)
+      await sprawdzJeszczeRaz()
+      expect(usunBrak).toHaveBeenCalledOnce()
+      expect(zapiszBrak).toHaveBeenCalledOnce()
+      expect(zapisy()).toHaveLength(zapisow)
+      nicNieNadano()
+    })
+
     it('„Cofnij” braku przy wykrytej przerwie (pakowanie próbne): brak zdjęty na ekranie, po powrocie usunięty raz', async () => {
       const serwer = await przygotuj('CIEN')
       await renderuj()

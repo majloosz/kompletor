@@ -55,6 +55,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Dokumentacja, testy i CI
 
+- **Test ponownej przerwy sieci podczas odzyskiwania „Wyczyść”** (2026-12-20, tylko testy i dokumentacja): `stanowisko-ostrzezenie.test.ts` sprawdza pakowanie próbne po częściowym zapisie zmian offline (brak już zdjęty, odpowiedź na zapis liczników utracona). Kolejka pozostaje do kolejnego sprawdzenia połączenia, a odzyskanie nie powtarza zdjęcia braku ani zapisanego już zerowania liczników. Lokalnie 71 testów jednostkowych przeszło. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.3.
 - **Opis masowego anulowania przesyłek** (2026-12-20, tylko dokumentacja): instrukcja [Przesyłki](docs/przesylki.md) opisuje warunki liczenia przesyłek do anulowania po PR #66, różnicę między zaznaczeniem wierszy i wszystkich pasujących oraz dodatkowe sprawdzenia na serwerze.
 - Diagnostyka i uzupełnianie punktu odbioru WooCommerce (2026-12-11, PR #7); instrukcja obiegu ZK w Pomocy (2026-12-12, `d9d86c1`).
 - Bramka PR w CI, osobna symulacja grudnia, pomiar czasów etapów (2026-12-09, `b367152`); stabilniejsze testy SMTP i zegara bazy (2026-12-08, `d028bdc`, `f534a3d`, `526f5e3`).
