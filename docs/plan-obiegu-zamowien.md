@@ -108,6 +108,8 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
 
 Test jednostkowy (20.12.2026): `lib/pakowanie/termin-kolejki.test.ts` sprawdza, że „Przyjechał DPD” nie zamyka odbioru Allegro tego samego dnia. Dopiero przyjazd właściwego przewoźnika powoduje ostrzeżenie o braku odbioru przed terminem i wyznacza początek pilności.
 
+Test granicy terminu (20.12.2026): `lib/pakowanie/termin-kolejki.test.ts` sprawdza odbiór dokładnie w terminie nadania Allegro, ostrzeżenie przy odbiorze późniejszym o 1 ms oraz przejście do ostrzeżenia o minięciu terminu 1 ms po jego upływie.
+
 **Odbiór.** Sprawdzić święto, weekend, zmianę czasu, brak harmonogramu, wcześniejszy odbiór i termin Allegro wcześniejszy niż kolejny odbiór. Gdy nie ma już pasującego odbioru, pokazać ostrzeżenie. Zachować obecne reguły płatności i trybu podglądu.
 
 #### 1.5. Jeden widok spraw do wyjaśnienia
