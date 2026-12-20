@@ -198,6 +198,18 @@ describe('buildShipmentPayload', () => {
     expect(buildShipmentPayload(parcel, ODBIORCA, { ...ust, ubezpieczenie: 80 }, potwierdzone)).toMatchObject({ insurance: { amount: 120, currency: 'PLN' } })
   })
 
+  // decyzja Miłosza 2026-12-20: ubezpieczenie 0 zł = bez pola `insurance` (pole opcjonalne w ShipX)
+  it('ubezpieczenie 0 zł: bez pola insurance zamiast kwoty 0', () => {
+    const kurier = wyliczPrzesylkeInpost(KURIER, ustawieniaInpost({ defaultSideXCm: 50, defaultSideYCm: 40, defaultSideZCm: 30 }))
+    expect(buildShipmentPayload(kurier, ODBIORCA, { ...ust, ubezpieczenie: 0 })).not.toHaveProperty('insurance')
+    expect(buildShipmentPayload(kurier, ODBIORCA, { ...ust, ubezpieczenie: null })).not.toHaveProperty('insurance')
+    expect(buildShipmentPayload(kurier, ODBIORCA, { ...ust, ubezpieczenie: 50 })).toMatchObject({ insurance: { amount: 50, currency: 'PLN' } })
+    const cod = wyliczPrzesylkeInpost({ ...PACZKOMAT, ...COD }, ustawieniaInpost({ codLimit: 5000 }))
+    const zero = buildShipmentPayload({ ...cod, codAmount: 0 }, ODBIORCA, { ...ust, ubezpieczenie: 0 }, ['pobranie_punkt', 'pobranie_ubezpieczenie'])
+    expect(zero).toMatchObject({ cod: { amount: 0, currency: 'PLN' } })
+    expect(zero).not.toHaveProperty('insurance')
+  })
+
   it('BLAD nie przechodzi nawet z potwierdzeniem; komunikat bez danych odbiorcy', () => {
     const parcel = wyliczPrzesylkeInpost({ ...PACZKOMAT, pickupPoint: null }, ustawieniaInpost({}))
     let msg = ''

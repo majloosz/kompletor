@@ -65,7 +65,7 @@ export const BASE_COURIER_ZAPIS_MANIFEST: AdapterManifest = {
   trackReportsDelivered: true,
   config: [
     ...BASE_COURIER_MANIFEST.config,
-    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity ubezpieczenia w cenie przesyłki według umowy, np. inpost:PLN:100,paczkomaty:PLN:100. Ubezpieczenie idzie do wartości towaru niezależnie od limitu; dla DPD limit (domyślnie dpd:PLN:1000) jest górną granicą, powyżej Kompletor nie dokłada płatnego.' },
+    { key: 'bezplatneUbezpieczenie', type: 'string', required: false, description: 'Limity ubezpieczenia w cenie przesyłki według umowy, np. inpost:PLN:100,paczkomaty:PLN:100. Ubezpieczenie idzie do wartości towaru niezależnie od limitu; dla DPD, także wariantów usług dpd_…, limit (domyślnie dpd:PLN:1000) jest górną granicą, powyżej Kompletor nie dokłada płatnego.' },
     { key: 'zapisWlaczony', type: 'boolean', required: false, description: 'wyłącznik: tak = Kompletor zamawia przesyłki w Base Courier (płatne) i pobiera etykiety; brak = nie' },
     { key: 'nadawca', type: 'json', required: false, description: 'obiekt JSON z Organization.settings.nadawca (wstawia host przy tworzeniu adaptera)' },
     { key: 'kontoPobran', type: 'string', required: false, description: 'rachunek firmy na zwrot pobrań (26 cyfr); bez niego przesyłki z pobraniem nie powstają', pattern: /^(PL)?[\d ]{26,40}$/i },

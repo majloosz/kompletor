@@ -231,7 +231,8 @@ export function buildCreateOrderPayload(draft: PreparedParcel, recipient: Odbior
       no_pickup: opcje.bezPodjazdu,
       origin: BASE_COURIER_ORIGIN,
       ...(draft.codAmount !== null ? { uptake: draft.codAmount } : {}),
-      ...(cover !== null ? { cover } : {}),
+      // `cover` opcjonalny w CourierSearch (bez niego wycena przechodzi): 0 zł = bez pola (decyzja 2026-12-20)
+      ...(typeof cover === 'number' && cover > 0 ? { cover } : {}),
     },
     ...(dodatkowe.length ? { SearchParcel: dodatkowe.map(p => ({ side_x: p.sideXCm, side_y: p.sideYCm, side_z: p.sideZCm, weight: p.weightKg })) } : {}),
     Cart: [

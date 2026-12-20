@@ -40,7 +40,7 @@ Decyzja Miłosza: paczka jest ubezpieczana do wartości towaru. Kwotę Kompletor
 | Moduł | Co idzie do przewoźnika |
 |---|---|
 | BL Paczka (Base Courier), usługi InPost i paczkomaty | `cover` = wartość towaru, a przy pobraniu co najmniej kwota pobrania. Zasada działa z przyciskiem kartonu i bez niego, z pobraniem i bez pobrania. Kwota może przekroczyć limit z `bezplatneUbezpieczenie`. Ubezpieczenie powyżej limitu może podnieść cenę przesyłki. |
-| BL Paczka, DPD (`dpd`) | `cover` = wartość towaru, najwyżej 1000 zł. Tyle ubezpieczenia DPD daje w cenie przesyłki. Powyżej tej kwoty Kompletor nie dodaje płatnego ubezpieczenia. Przykłady: przy wartości 800 zł `cover` wynosi 800, przy 1500 zł wynosi 1000. |
+| BL Paczka, DPD (`dpd` i każdy wariant `dpd_…`) | `cover` = wartość towaru, najwyżej 1000 zł. Tyle ubezpieczenia DPD daje w cenie przesyłki. Powyżej tej kwoty Kompletor nie dodaje płatnego ubezpieczenia, także przy pobraniu ponad 1000 zł (decyzja Miłosza z 20.12.2026). Przykłady: przy wartości 800 zł `cover` wynosi 800, przy 1500 zł wynosi 1000, a przy pobraniu 2500 zł też 1000. |
 | ShipX, usługi standardowe (`inpost_locker_standard`, `inpost_courier_standard` …) | Przy kartonie `insurance` = wartość towaru. Przy pobraniu `insurance` = kwota pobrania albo wyższa wartość towaru. Tak jak wcześniej, pobranie zawsze dostaje ubezpieczenie. |
 | ShipX, usługi InPost dla Allegro (`inpost_*_allegro`) | Bez zmian: ubezpieczenie tylko w limicie z `bezplatneUbezpieczenie`. |
 | Wysyłam z Allegro | Bez zmian: obowiązuje potwierdzony limit z **Reguł usług Allegro** lub `bezplatneUbezpieczenie` i limit z propozycji Allegro. Brak limitu albo przekroczenie limitu przy metodzie, która wymaga ochrony, blokuje nadanie. |
@@ -48,10 +48,11 @@ Decyzja Miłosza: paczka jest ubezpieczana do wartości towaru. Kwotę Kompletor
 
 Kompletor nie dodaje ubezpieczenia, gdy:
 - nie zna wartości towaru, a zamówienie nie ma pobrania. Kompletor nie zgaduje wartości. Dotyczy to na przykład zamówienia podzielonego na paczki, z brakami albo nadawanego bez przycisku kartonu i bez pobrania;
-- zamówienie jest w innej walucie niż PLN. Kompletor nie wysyła kwot w EUR ani CZK jako kwot w złotych.
+- zamówienie jest w innej walucie niż PLN. Kompletor nie wysyła kwot w EUR ani CZK jako kwot w złotych;
+- ubezpieczenie wychodzi 0 zł, np. przy wpisie `dpd:PLN:0`. Wtedy żądanie nie ma pola ubezpieczenia (`cover` w BL Paczce, `insurance` w ShipX i Wysyłam z Allegro) zamiast kwoty 0 (decyzja Miłosza z 20.12.2026).
 
 Ustawienia na koncie przewoźnika (**Ustawienia → Wysyłka i druk → Przewoźnicy → Konta przewoźników**):
-- `bezplatneUbezpieczenie` ma format `usługa:PLN:limit`, wpisy oddziel przecinkami, np. `inpost:PLN:100,paczkomaty:PLN:100,dpd:PLN:1000`. Dla DPD wpis `dpd:PLN:…` zmienia górną granicę ubezpieczenia. Bez wpisu granica wynosi 1000 zł. Wyższy limit wpisz tylko wtedy, gdy umowa obejmuje wyższe ubezpieczenie. Dla innych usług BL Paczki limit pokazuje, ile ubezpieczenia jest w cenie przesyłki, ale nie ogranicza ubezpieczenia.
+- `bezplatneUbezpieczenie` ma format `usługa:PLN:limit`, wpisy oddziel przecinkami, np. `inpost:PLN:100,paczkomaty:PLN:100,dpd:PLN:1000`. Dla DPD wpis `dpd:PLN:…` zmienia górną granicę ubezpieczenia dla kodu `dpd` i wszystkich wariantów `dpd_…`. Wpis z dokładnym kodem wariantu (np. `dpd_classic:PLN:…`) ma pierwszeństwo dla tego wariantu. Bez wpisu albo przy wpisie nieczytelnym granica wynosi 1000 zł. Wyższy limit wpisz tylko wtedy, gdy umowa obejmuje wyższe ubezpieczenie. Dla innych usług BL Paczki limit pokazuje, ile ubezpieczenia jest w cenie przesyłki, ale nie ogranicza ubezpieczenia.
 - `ubezpieczenie` (BL Paczka) działa tylko bez przycisku kartonu. Pozostaw puste, aby ubezpieczać do wartości towaru. Wpisz `pobranie`, aby ubezpieczać na kwotę pobrania, albo liczbę, aby ubezpieczać na stałą kwotę w zł. Wypełnione pole ma pierwszeństwo przed wartością towaru.
 
 ### Podpowiedź „Z historii”

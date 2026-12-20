@@ -183,6 +183,28 @@ describe('utworzenie przesyłki', () => {
       expect(utworzenie(a)['CourierSearch']).toMatchObject({ cover: 500 })
     })
 
+    // decyzja Miłosza 2026-12-20: ubezpieczenie 0 zł = bez pola `cover` (pole opcjonalne w CourierSearch)
+    it('granica dpd:PLN:0: bez cover zamiast cover 0, także przy pobraniu', async () => {
+      const a = bcAtrapa()
+      await wlaczony(a, { bezplatneUbezpieczenie: 'dpd:PLN:0' }).createShipment(dpd(800), 'z1')
+      expect(utworzenie(a)['CourierSearch']).not.toHaveProperty('cover')
+      const b = bcAtrapa()
+      await wlaczony(b, { bezplatneUbezpieczenie: 'dpd:PLN:0' }).createShipment(dpd(1500, true), 'z2')
+      expect(utworzenie(b)['CourierSearch']).toMatchObject({ uptake: 1500 })
+      expect(utworzenie(b)['CourierSearch']).not.toHaveProperty('cover')
+    })
+
+    // decyzja Miłosza 2026-12-20: limit obejmuje całe DPD, także warianty usług dpd_…
+    it('ubezpieczenieBaseCourier: wariant dpd_… z limitem domyślnym i z wpisu dpd:PLN:…', () => {
+      const d = (usluga: string, wartoscZamowienia: number, pobranie: number | null = null) => ({ profil: true, wartoscZamowienia, waluta: 'PLN', pobranie, usluga })
+      expect(ubezpieczenieBaseCourier(d('dpd_classic', 1500), {})).toBe(LIMIT_UBEZPIECZENIA_DPD_PLN)
+      expect(ubezpieczenieBaseCourier(d('dpd_classic', 800), {})).toBe(800)
+      expect(ubezpieczenieBaseCourier(d('dpd_classic', 800), { bezplatneUbezpieczenie: 'dpd:PLN:500' })).toBe(500)
+      expect(ubezpieczenieBaseCourier(d('dpd_classic', 500, 2000), {})).toBe(LIMIT_UBEZPIECZENIA_DPD_PLN)
+      expect(ubezpieczenieBaseCourier(d('dpd_classic', 800), { bezplatneUbezpieczenie: 'dpd:PLN:0' })).toBeNull()
+      expect(ubezpieczenieBaseCourier(d('inpost', 800), { bezplatneUbezpieczenie: 'dpd:PLN:500' })).toBe(800)
+    })
+
     it('brak wartości towaru i pobrania: bez cover (bez zgadywania)', async () => {
       const a = bcAtrapa()
       await wlaczony(a).createShipment(dpd(), 'd5')

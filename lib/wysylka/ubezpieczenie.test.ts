@@ -1,4 +1,5 @@
-// Granice ubezpieczenia przesyłki (decyzja Miłosza 2026-12-18: do wartości towaru, DPD najwyżej 1000 zł w cenie przesyłki).
+// Granice ubezpieczenia przesyłki (decyzja Miłosza 2026-12-18: do wartości towaru, DPD najwyżej 1000 zł w cenie przesyłki;
+// 2026-12-20: limit obejmuje warianty dpd_…, pobranie ponad 1000 zł nadal 1000 zł, 0 zł = bez ubezpieczenia).
 // Czyste funkcje, bez bazy i bez adapterów; przypadki ogólne są w lib/adaptery/basecourier-zapis.test.ts.
 import { describe, expect, it } from 'vitest'
 import { czyUslugaDpd, darmoweUbezpieczenie, LIMIT_UBEZPIECZENIA_DPD_PLN, ubezpieczenieDoWartosci } from './ubezpieczenie'
@@ -39,10 +40,13 @@ describe('ubezpieczenieDoWartosci: granica DPD 1000 zł', () => {
     expect(ubezpieczenieDoWartosci(pln(1000.01), undefined, null)).toBe(1000.01)
   })
 
-  it('pobranie ponad granicę DPD też jest przycięte do 1000 zł (stan obecny, patrz raport)', () => {
+  it('pobranie ponad granicę DPD też jest przycięte do 1000 zł (decyzja Miłosza 2026-12-20), także w wariancie dpd_…', () => {
     expect(ubezpieczenieDoWartosci(pln(500, 1000), undefined, 'dpd')).toBe(1000)
     expect(ubezpieczenieDoWartosci(pln(500, 999.99), undefined, 'dpd')).toBe(999.99)
     expect(ubezpieczenieDoWartosci(pln(500, 1000.01), undefined, 'dpd')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(500, 2500), undefined, 'dpd')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(500, 2500), undefined, 'dpd_classic')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(500, 2500), 'dpd:PLN:abc', 'dpd_classic')).toBe(1000)
   })
 
   it('wpis dpd:PLN:… w bezplatneUbezpieczenie obniża granicę', () => {
@@ -69,9 +73,42 @@ describe('ubezpieczenieDoWartosci: granica DPD 1000 zł', () => {
     expect(ubezpieczenieDoWartosci(pln(1000.01), 'paczkomaty:PLN:2000', 'dpd')).toBe(1000)
   })
 
-  it('wpis szuka dokładnego kodu usługi: dpd:PLN:… nie dotyczy wariantu dpd_… (stan obecny, patrz raport)', () => {
-    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:500', 'dpd_classic')).toBe(800)
+  // decyzja Miłosza 2026-12-20: limit obejmuje całe DPD, także warianty usług dpd_…
+  it('wpis dpd:PLN:… obejmuje wariant dpd_… (niższa i wyższa granica)', () => {
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:500', 'dpd_classic')).toBe(500)
+    expect(ubezpieczenieDoWartosci(pln(499.99), 'dpd:PLN:500', 'dpd_classic')).toBe(499.99)
+    expect(ubezpieczenieDoWartosci(pln(100, 500.01), 'paczkomaty:PLN:100, dpd:PLN:500', 'dpd_pickup')).toBe(500)
+    expect(ubezpieczenieDoWartosci(pln(1500.51), 'dpd:PLN:1500.50', 'dpd_')).toBe(1500.5)
+    expect(ubezpieczenieDoWartosci(pln(1200), 'dpd:PLN:1500.50', 'dpd_classic')).toBe(1200)
+  })
+
+  it('wariant dpd_…: własny wpis dokładnego kodu ma pierwszeństwo przed dpd:PLN:…', () => {
     expect(ubezpieczenieDoWartosci(pln(800), 'dpd_classic:PLN:500', 'dpd_classic')).toBe(500)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:300, dpd_classic:PLN:500', 'dpd_classic')).toBe(500)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:300, dpd_classic:PLN:500', 'dpd')).toBe(300)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:300, dpd_classic:PLN:500', 'dpd_pickup')).toBe(300)
+  })
+
+  it('wariant dpd_… z wadliwym wpisem: wpis dpd:PLN:…, a bez niego domyślne 1000 zł', () => {
+    expect(ubezpieczenieDoWartosci(pln(1000.01), 'dpd_classic:PLN:abc', 'dpd_classic')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd_classic:PLN:abc, dpd:PLN:500', 'dpd_classic')).toBe(500)
+    expect(ubezpieczenieDoWartosci(pln(1000.01), 'dpd:PLN:500.123', 'dpd_classic')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(1000.01), 'dpd:PLN:500,dpd:PLN:600', 'dpd_classic')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(1000.01), 'dpd:EUR:500', 'dpd_classic')).toBe(1000)
+    expect(ubezpieczenieDoWartosci(pln(1000.01), 'paczkomaty:PLN:2000', 'dpd_classic')).toBe(1000)
+  })
+
+  it('wpis dpd:PLN:… nie dotyczy innych przewoźników', () => {
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:500', 'inpost')).toBe(800)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:500', 'dpdx')).toBe(800)
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:500', null)).toBe(800)
+  })
+
+  it('granica 0 zł albo kwota poniżej grosza: null (bez ubezpieczenia, pole nie idzie do przewoźnika)', () => {
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:0', 'dpd')).toBeNull()
+    expect(ubezpieczenieDoWartosci(pln(800), 'dpd:PLN:0.00', 'dpd_classic')).toBeNull()
+    expect(ubezpieczenieDoWartosci(pln(0.004), undefined, 'inpost')).toBeNull()
+    expect(ubezpieczenieDoWartosci(pln(0.01), undefined, 'inpost')).toBe(0.01)
   })
 
   it('zaokrąglenie do grosza przed i po granicy', () => {
