@@ -49,6 +49,22 @@ describe('profil paczki z planu KOMP-9', () => {
     expect(miesciSieWLimicie(profil, { length: 8, width: 25, height: 25 })).toBe(true)
     expect(miesciSieWLimicie(profil, { length: 24, width: 25, height: 8 })).toBe(false)
   })
+
+  it.each(['inpost.shipx.zapis.v1', 'basecourier.zapis.v1'])('%s: karton na granicy gabarytu C mieści się także po obróceniu', (klucz) => {
+    const graniczny = { ...profil, lengthCm: 64, widthCm: 38, heightCm: 41 }
+    expect(gabarytProfilu(graniczny, klucz, 'PACZKOMATY')).toBe('INPOST_C')
+    expect(gabarytProfilu({ ...graniczny, lengthCm: 38, widthCm: 41, heightCm: 64 }, klucz, 'PACZKOMATY')).toBe('INPOST_C')
+  })
+
+  it.each([
+    ['długość', 65, 38, 41],
+    ['szerokość', 64, 39, 41],
+    ['wysokość', 64, 38, 42],
+  ])('gabaryt C: %s większa o 1 cm wyklucza profil w obu modułach', (_bok, lengthCm, widthCm, heightCm) => {
+    const zaDuzy = { ...profil, lengthCm, widthCm, heightCm }
+    expect(gabarytProfilu(zaDuzy, 'inpost.shipx.zapis.v1', 'PACZKOMATY')).toBeNull()
+    expect(gabarytProfilu(zaDuzy, 'basecourier.zapis.v1', 'PACZKOMATY')).toBeNull()
+  })
 })
 
 it('zaokrągla wagę gabarytową w górę do pełnych kg i sortuje po objętości z paczkomatami na początku', () => {
