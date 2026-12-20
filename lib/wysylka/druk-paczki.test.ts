@@ -83,6 +83,31 @@ describe('aktualneZlecenieEtykiety: zlecenie konkretnej przesyłki', () => {
     const glowne = zKluczem(zlecenie('glowne', 'BLAD', minut(-5)), kluczAutomatycznejEtykiety(sid), zapas)
     expect(aktualneZlecenieEtykiety(sid, [glowne])?.id).toBe('zapas')
   })
+
+  it.each(['PRZYGOTOWANIE', 'OCZEKUJE'] as const)('zapasowe w stanie %s blokuje ponowny druk, a późniejsze ręczne ponowienie ma własny wynik', (status) => {
+    const zapas = zlecenie('zapas', status, minut(-2), minut(1))
+    const auto = zKluczem(zlecenie('auto', 'BLAD', minut(-10)), kluczAutomatycznejEtykiety(sid), zapas)
+    const wczesniejsze = zKluczem(zlecenie('wczesniejsze', 'OK', minut(-5)), prefiksRecznejEtykiety(sid) + '1')
+
+    // Liczy się czas zlecenia zapasowego, także gdy wcześniejszy ręczny wydruk ma już wynik OK.
+    for (const lista of [[auto, wczesniejsze], [wczesniejsze, auto]]) {
+      const aktualne = aktualneZlecenieEtykiety(sid, lista)
+      expect(aktualne).toEqual(zapas)
+      const paczka = { stan: 'UTWORZONA', etykieta: true, druk: { id: aktualne!.id, status: statusEtykiety(aktualne, teraz), decyzja: null } }
+      expect(mozliwePonowienieDruku(paczka, true)).toBe(false)
+
+      // Po wygaśnięciu operator nadal musi sprawdzić fizyczny wydruk i kolejkę Windows.
+      paczka.druk.status = statusEtykiety(aktualne, minut(1))
+      expect(paczka.druk.status).toBe('WYGASLO')
+      expect(mozliwePonowienieDruku(paczka, false)).toBe(false)
+      expect(mozliwePonowienieDruku(paczka, true)).toBe(true)
+    }
+
+    const ponowienie = zKluczem(zlecenie('ponowienie', 'BLAD', minut(2)), prefiksRecznejEtykiety(sid) + '2')
+    const aktualne = aktualneZlecenieEtykiety(sid, [ponowienie, auto, wczesniejsze])
+    expect(aktualne).toEqual(ponowienie)
+    expect(statusEtykiety(aktualne, minut(3))).toBe('BLAD')
+  })
 })
 
 describe('decyzjaDruku: decyzja operatora dla przesyłki', () => {
