@@ -55,6 +55,20 @@ describe('termin kolejki', () => {
     expect(terminKolejki(zam, [odbior], [], date('2026-03-30T12:05:00Z'))?.ostrzezenie).toBe(wynik?.ostrzezenie)
   })
 
+  it('przyjazd innego przewoźnika nie zamyka odbioru przed terminem Allegro', () => {
+    const now = date('2026-03-30T10:45:00Z')
+    const arrivedAt = date('2026-03-30T10:30:00Z')
+    const przyjazd = { carrier: 'DPD' as const, pickupDay: '2026-03-30', arrivedAt, actorName: 'Test' }
+    const harmonogramDpd: PickupScheduleT = { ...odbior, carrier: 'DPD', pickupMinute: 13 * 60 }
+
+    const wynik = terminKolejki(zam, [harmonogramDpd, odbior], [przyjazd], now)
+    expect(wynik).toMatchObject({ odbior: date('2026-03-30T12:00:00Z'), ostrzezenie: null, pilneOd: date('2026-03-30T11:00:00Z') })
+
+    const przyjazdAllegro = { ...przyjazd, carrier: 'ALLEGRO' as const, arrivedAt: date('2026-03-30T10:40:00Z') }
+    const poPrzyjezdzie = terminKolejki(zam, [harmonogramDpd, odbior], [przyjazd, przyjazdAllegro], now)
+    expect(poPrzyjezdzie).toMatchObject({ odbior: null, ostrzezenie: 'Brak dostępnego odbioru przed terminem Allegro', pilneOd: przyjazdAllegro.arrivedAt })
+  })
+
   it('bez harmonogramu zachowuje termin Allegro i pokazuje dzień bez godziny', () => {
     const now = date('2026-03-30T08:00:00Z')
     const wynik = terminKolejki({ ...zam, channelDispatchDue: '2026-03-31' }, [], [], now)
