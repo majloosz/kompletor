@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { API, AUTH, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, UA } from '@/tests/allegro-zapis-atrapa'
 import { BC_KEY, BC_LOGIN, BC_SANDBOX } from '@/tests/basecourier-atrapa'
 import { ALLEGRO_SECRETS as S } from '../adaptery/allegro'
-import { ALLEGRO_WYSYLAM_ZAPIS_KEY } from '../adaptery/allegro-wysylam-zapis'
+import { ALLEGRO_WYSYLAM_ZAPIS_KEY, NAJDLUZSZE_UTWORZENIE_MS } from '../adaptery/allegro-wysylam-zapis'
 import { BASE_COURIER_ZAPIS_KEY } from '../adaptery/basecourier-zapis'
 import { defaultRegistry } from '../adaptery/domyslne'
 import { INPOST_SHIPX_ZAPIS_KEY } from '../adaptery/inpost-zapis'
@@ -148,6 +148,19 @@ describe('panel pokazuje tylko dostępne działania', () => {
     const now = new Date('2026-12-19T12:00:00Z')
     expect(przewoznikOdszukuje('nieznany.modul.v1')).toBe(false)
     expect(pokazSprawdzUPrzewoznika({ adapterKey: 'nieznany.modul.v1', state: 'NIEJEDNOZNACZNA', updatedAt: now }, now)).toBe(false)
+  })
+
+  it.each([
+    [INPOST_SHIPX_ZAPIS_KEY, 4 * 60_000],
+    [ALLEGRO_WYSYLAM_ZAPIS_KEY, NAJDLUZSZE_UTWORZENIE_MS + 60_000],
+  ] as const)('%s: odszukanie dopiero 1 ms po progu zawieszenia tworzenia', (adapterKey, prog) => {
+    const updatedAt = new Date('2026-12-20T12:00:00Z')
+    const przesylka = { adapterKey, state: 'TWORZENIE' as const, updatedAt }
+
+    expect(progZawieszenia(adapterKey)).toBe(prog)
+    expect(pokazSprawdzUPrzewoznika(przesylka, new Date(updatedAt.getTime() + prog - 1))).toBe(false)
+    expect(pokazSprawdzUPrzewoznika(przesylka, new Date(updatedAt.getTime() + prog))).toBe(false)
+    expect(pokazSprawdzUPrzewoznika(przesylka, new Date(updatedAt.getTime() + prog + 1))).toBe(true)
   })
 
   it('Base Courier: anulowanie bez zgłoszenia gabarytu', () => {
