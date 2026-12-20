@@ -376,10 +376,13 @@ describe('przesyłka, faktura i KSeF z bazy', () => {
     expect(f).toMatchObject({ zrodlo: 'BAZA', przejscie: { ok: true, wartosc: { name: 'Testowa Spółka z o.o.', nip: NIP } } })
     expect(JSON.stringify(f)).not.toContain(EMAIL)
     expect(state.recipientCalls).toBe(calls)
-    const aktorzy = (await db.auditLog.findMany({ where: { entity: PODGLAD_AUDIT, entityId: id } })).map((w) => [w.actorId, (w.after as { cel: string }).cel])
+    // kolejność wpisów z bazy nie jest gwarantowana (oba mogą mieć ten sam createdAt): porównanie po aktorze
+    const aktorzy = (await db.auditLog.findMany({ where: { entity: PODGLAD_AUDIT, entityId: id } }))
+      .map((w) => [w.actorId, (w.after as { cel: string }).cel])
+      .sort(([x], [y]) => x!.localeCompare(y!))
     expect(aktorzy).toEqual([
-      ['system:wysylka', 'PRZESYLKA'],
       ['system:faktury', 'FAKTURA'],
+      ['system:wysylka', 'PRZESYLKA'],
     ])
   })
 

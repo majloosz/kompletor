@@ -71,7 +71,8 @@ async function zamowienie(db: PrismaClient, productIds: string[], p: { paymentSt
       createdAtChannel: T,
       lines: { create: productIds.map((productId, i) => ({ externalLineId: `L${i + 1}`, productId, qty: 1, unitPriceGross: 10 })) },
     },
-    include: { lines: true },
+    // kolejność pozycji jak w productIds (testy biorą lines[0] / [cyfrowa, fizyczna]); bez orderBy Postgres jej nie gwarantuje
+    include: { lines: { orderBy: { externalLineId: 'asc' } } },
   })
 }
 
