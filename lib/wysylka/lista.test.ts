@@ -38,6 +38,10 @@ describe('lista przesyłek: anulowalna (licznik „Anuluj przesyłki”)', () =>
     expect(anulowalnaNaLiscie(gotowa, { status })).toBe(false)
     expect(anulowalnaNaLiscie({ ...gotowa, extraNo: 1 }, { status })).toBe(true)
   })
+
+  it('dosyłka wysłanego zamówienia przekazana kurierowi: nieanulowalna', () => {
+    expect(anulowalnaNaLiscie({ ...gotowa, extraNo: 1, handedOverAt: new Date('2026-12-19T09:00:00Z') }, { status: 'WYSLANE' })).toBe(false)
+  })
 })
 
 describe('lista przesyłek: pomocnicze', () => {
