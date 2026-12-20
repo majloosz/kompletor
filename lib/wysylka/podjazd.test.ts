@@ -108,3 +108,82 @@ describe('wybór podjazdu', () => {
     expect(w.uwaga).toMatch(/harmonogram/)
   })
 })
+
+describe('granice okna podjazdu', () => {
+  const prop = { dni: ['2026-11-23', '2026-11-24'], odMin: 780, doMin: 900 }
+
+  it.each([
+    ['13:59', '2026-11-23', 840],
+    ['14:00', '2026-11-23', 840],
+    ['14:01', '2026-11-24', 780],
+  ] as const)('okno ruchome o %s: minimum 60 minut po zaokrągleniu początku', (hm, data, odMin) => {
+    expect(wybierzPodjazd(prop, null, null, o('2026-11-23', hm))).toEqual({
+      podjazd: { data, odMin, doMin: 900 }, uwaga: null,
+    })
+  })
+
+  it.each([
+    ['13:59', '2026-11-23'],
+    ['14:00', '2026-11-23'],
+    ['14:01', '2026-11-24'],
+  ] as const)('okno stałe o %s: minimum 60 minut bez przesuwania początku', (hm, data) => {
+    expect(wybierzPodjazd(prop, { odMin: 780, doMin: 900 }, null, o('2026-11-23', hm), true)).toEqual({
+      podjazd: { data, odMin: 780, doMin: 900 }, uwaga: null,
+    })
+  })
+
+  it('ruchome okno o końcu poza kwadransem odpada mimo 60 minut przed zaokrągleniem', () => {
+    const okno = { odMin: 780, doMin: 901 }
+    const teraz = o('2026-11-23', '14:01')
+    expect(wybierzPodjazd(prop, okno, null, teraz).podjazd).toEqual({ data: '2026-11-24', ...okno })
+    expect(wybierzPodjazd(prop, okno, null, teraz, true).podjazd).toEqual({ data: '2026-11-23', ...okno })
+  })
+
+  it('brak przyszłego zgodnego terminu: nie wybiera daty sprzed harmonogramu ani dzisiejszego za krótkiego okna', () => {
+    const api = { daty: ['2026-11-22', '2026-11-23'], odGodz: 8, doGodz: 17 }
+    expect(wybierzPodjazd(prop, null, api, o('2026-11-23', '14:01'))).toEqual({
+      podjazd: null,
+      uwaga: 'Przewoźnik nie podał terminu podjazdu zgodnego z harmonogramem firmy: przesyłka bez daty podjazdu, sprawdź podjazd w panelu przewoźnika.',
+    })
+  })
+
+  it('okno krótsze od 60 minut odpada dziś, ale przechodzi na następny dzień', () => {
+    const okno = { odMin: 780, doMin: 839 }
+    expect(wybierzPodjazd(prop, okno, null, o('2026-11-23', '12:00'))).toEqual({
+      podjazd: { data: '2026-11-24', ...okno }, uwaga: null,
+    })
+  })
+})
+
+describe('granice odczytu okna i terminów podjazdu', () => {
+  it('skrajne poprawne godziny i okno jednominutowe', () => {
+    expect(parseOknoPodjazdu('0:00-23:59')).toEqual({ odMin: 0, doMin: 1439 })
+    expect(parseOknoPodjazdu('23:58-23:59')).toEqual({ odMin: 1438, doMin: 1439 })
+  })
+
+  it.each(['00:00-00:00', '23:59-24:00', '12:60-13:00', '-1:00-10:00', '10:0-11:00'])('odrzuca niepoprawne okno %s', (okno) => {
+    expect(parseOknoPodjazdu(okno)).toBeNull()
+  })
+
+  it('godziny domyślne z API: 0 i 23 są poprawne, także jako tekst', () => {
+    const dates = { '2026-11-24': 'wt.', '2026-11-23': 'pon.' }
+    expect(parseTerminyPodjazdu({ data: { dates, start_default_hour: 0, end_default_hour: '23' } })).toEqual({
+      daty: ['2026-11-23', '2026-11-24'], odGodz: 0, doGodz: 23,
+    })
+  })
+
+  it.each([-1, 24, 8.5, NaN, Infinity, '24', '8.5', ' 8 ', true])('błędna godzina API %s nie usuwa poprawnych dat ani drugiej godziny', (godzina) => {
+    const dates = { '2026-11-23': 'pon.' }
+    expect(parseTerminyPodjazdu({ data: { dates, start_default_hour: godzina, end_default_hour: 16 } })).toEqual({
+      daty: ['2026-11-23'], odGodz: null, doGodz: 16,
+    })
+  })
+
+  it('odczyt dat z API sprawdza format, także dla nieistniejącego dnia kalendarza', () => {
+    const terminy = parseTerminyPodjazdu({ data: { dates: { '2026-2-30': 'zły format', '2026-02-30': 'nieistniejący dzień' }, start_default_hour: 8, end_default_hour: 16 } })
+    expect(terminy).toEqual({ daty: ['2026-02-30'], odGodz: 8, doGodz: 16 })
+    expect(wybierzPodjazd(null, null, terminy, o('2026-02-27', '09:00'))).toEqual({
+      podjazd: { data: '2026-02-30', odMin: 480, doMin: 960 }, uwaga: null,
+    })
+  })
+})
