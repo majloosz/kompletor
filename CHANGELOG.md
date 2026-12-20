@@ -55,6 +55,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Dokumentacja, testy i CI
 
+- **Opis masowego anulowania przesyłek** (2026-12-20, tylko dokumentacja): instrukcja [Przesyłki](docs/przesylki.md) opisuje warunki liczenia przesyłek do anulowania po PR #66, różnicę między zaznaczeniem wierszy i wszystkich pasujących oraz dodatkowe sprawdzenia na serwerze.
 - Diagnostyka i uzupełnianie punktu odbioru WooCommerce (2026-12-11, PR #7); instrukcja obiegu ZK w Pomocy (2026-12-12, `d9d86c1`).
 - Bramka PR w CI, osobna symulacja grudnia, pomiar czasów etapów (2026-12-09, `b367152`); stabilniejsze testy SMTP i zegara bazy (2026-12-08, `d028bdc`, `f534a3d`, `526f5e3`).
 - Checklista odbioru stanowiska i aktualny przepływ nadawania (2026-12-17, `c51731d`, `d4589e8`, PR #17): stany w pilotażu nadal obsługuje BaseLinker.
