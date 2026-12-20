@@ -76,6 +76,8 @@ Zacząć od testów 1.1. Równolegle przygotować stanowisko Windows z TODO. Poz
   - Fizyczny wydruk jest niesprawdzony (odbiór na stanowisku).
   - Do decyzji Miłosza: (a) czy nowe zlecenie druku tej etykiety ma dalej zdejmować odłożenie (dziś tak, bo tak działało pokazywanie decyzji); (b) czy przycisk „Wznów paczkę” ma zostać na karcie zamówienia i na stanowisku z uprawnieniem pakowania; (c) czy wstrzymanie numeru w kanale ma obejmować zamówienia poza obiegiem ZK (dziś tak, zgodnie z decyzją, ale tam „Wysłane” może przyjść z innej drogi, np. po przyjeździe kuriera); (d) sprzedaż rozpoczęta w Fakturowni przed odłożeniem kończy się (PA/FS powstaje), a czekają tylko PDF, „Wysłane” i numer.
 
+Test jednostkowy (20.12.2026): `lib/wysylka/druk-paczki.test.ts` sprawdza, że nowsze zlecenie na drukarce zapasowej ma pierwszeństwo przed wcześniejszym ręcznym wydrukiem z wynikiem OK i blokuje ponowienie w stanach PRZYGOTOWANIE oraz OCZEKUJE. Po wygaśnięciu wymaga sprawdzenia wydruku i kolejki Windows. Późniejsze ręczne ponowienie pokazuje własny wynik. Lokalnie 29 testów w tym pliku przeszło.
+
 **Odbiór.** Odłączyć drukarkę, wznowić pracę i sprawdzić wydruk zapasowy. Ponowienie korzysta z istniejącej etykiety. Nie powstaje nowa przesyłka ani sprzedaż. Przyjęcie do kolejki Windows nie potwierdza fizycznego wydruku.
 
 #### 1.3. C. Utrata połączenia podczas skanowania
