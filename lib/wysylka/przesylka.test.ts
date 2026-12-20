@@ -46,6 +46,47 @@ describe('gabaryt → wymiary', () => {
   })
 })
 
+describe('granice ustawień przesyłki', () => {
+  it.each([
+    ['defaultSideXCm', 'sideXCm'],
+    ['defaultSideYCm', 'sideYCm'],
+    ['defaultSideZCm', 'sideZCm'],
+    ['defaultWeightKg', 'weightKg'],
+  ] as const)('%s: wartości całkowite przy granicach 1 i 1000', (klucz, pole) => {
+    for (const n of [1, 2, 999, 1000, '1000']) {
+      const u = ustawieniaPrzesylki({ [klucz]: n })
+      expect(u[pole]).toBe(Number(n))
+      expect(u.problemy).toEqual([])
+    }
+    for (const n of [0, -1, 1001, '1001']) {
+      const u = ustawieniaPrzesylki({ [klucz]: n })
+      expect(u[pole]).toBeNull()
+      expect(u.problemy).toEqual([expect.objectContaining({ kod: 'ustawienie', poziom: 'BLAD', tekst: expect.stringContaining(klucz) })])
+    }
+  })
+
+  it('waga może mieć część ułamkową, boki muszą być całkowite', () => {
+    for (const n of [0.001, 999.999, 1000]) {
+      expect(ustawieniaPrzesylki({ defaultWeightKg: n })).toMatchObject({ weightKg: n, problemy: [] })
+    }
+    for (const n of [-0.001, 1000.001]) {
+      expect(ustawieniaPrzesylki({ defaultWeightKg: n })).toMatchObject({ weightKg: null, problemy: [expect.objectContaining({ kod: 'ustawienie', poziom: 'BLAD' })] })
+    }
+    expect(ustawieniaPrzesylki({ defaultSideXCm: 999.5, defaultSideYCm: 0.5, defaultSideZCm: '1.5' })).toMatchObject({ sideXCm: null, sideYCm: null, sideZCm: null, problemy: Array.from({ length: 3 }, () => expect.objectContaining({ kod: 'ustawienie', poziom: 'BLAD' })) })
+  })
+
+  it.each([undefined, null, ''])('puste ustawienie (%s) pozostaje nieustawione bez błędu', (v) => {
+    expect(ustawieniaPrzesylki({ defaultSideXCm: v, defaultSideYCm: v, defaultSideZCm: v, defaultWeightKg: v })).toEqual({ sideXCm: null, sideYCm: null, sideZCm: null, weightKg: null, problemy: [] })
+  })
+
+  it.each([NaN, Infinity, -Infinity, 'abc', ' ', false, {}, []])('błędna wartość wagi (%j) daje błąd i nie usuwa poprawnych wymiarów', (v) => {
+    expect(ustawieniaPrzesylki({ defaultSideXCm: 40, defaultSideYCm: 30, defaultSideZCm: 20, defaultWeightKg: v })).toEqual({
+      sideXCm: 40, sideYCm: 30, sideZCm: 20, weightKg: null,
+      problemy: [{ kod: 'ustawienie', poziom: 'BLAD', tekst: 'Zła wartość ustawienia defaultWeightKg: popraw konfigurację przewoźnika.' }],
+    })
+  })
+})
+
 describe('przewoźnik → courier_code', () => {
   it('domyślne i nadpisanie z reguły', () => {
     expect(kodKuriera('PACZKOMATY')).toBe('paczkomaty')
