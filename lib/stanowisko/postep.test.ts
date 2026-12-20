@@ -53,6 +53,36 @@ describe('postepPoOperacji: zapis liczników na serwerze', () => {
   })
 })
 
+describe('postepPoOperacji i odtworzIlosci: granica ilości do zebrania', () => {
+  it('licznik równy ilości do zebrania jest zapisywany, o 1 większy odpada w całości (bez przycinania), reszta zostaje', () => {
+    expect(postepPoOperacji(PUSTY_POSTEP, limity, zapisz('op1', null, { a: 3, b: 2 }))?.zebrane).toEqual({ a: 3, b: 2 })
+    const w = postepPoOperacji(PUSTY_POSTEP, limity, zapisz('op1', null, { a: 3, b: 3 }))
+    expect(w?.zebrane).toEqual({ a: 3 })
+    expect(w?.ostatniKlucz).toBe('a')
+    expect(postepPoOperacji(PUSTY_POSTEP, limity, zapisz('op1', null, { a: 1, b: 1 }))?.zebrane).toEqual({ a: 1, b: 1 })
+  })
+
+  it('odrzuca zapis, gdy okno zna dodatkową pozycję do zebrania', () => {
+    expect(postepPoOperacji(PUSTY_POSTEP, limity, zapisz('op1', null, { a: 1 }, { a: 3, b: 2, c: 1 }))).toBeNull()
+  })
+
+  it('„Cofnij” pełnej pozycji do zera: pozycja znika z zapisu, pasek pokazuje ją z 0 sztuk, sumy bez niej', () => {
+    const pelna: PostepPakowania = { wersja: 'op1', ostatnia: 'op1', ostatniKlucz: 'b', zebrane: { a: 3, b: 2 }, limity }
+    const po = postepPoOperacji(pelna, limity, zapisz('op2', 'op1', { a: 3, b: 0 }))!
+    expect(po).toEqual({ wersja: 'op2', ostatnia: 'op2', ostatniKlucz: 'b', zebrane: { a: 3 }, limity })
+    expect(ostatniaPotwierdzona(pozycje, po)).toEqual({ pozycja: pozycje[1], ilosc: 0, pozycji: 1 })
+    expect(laczniePotwierdzone(pozycje, po)).toEqual({ szt: 3, g: 0 })
+  })
+
+  it('odtworzenie przy otwarciu: licznik równy ilości do zebrania wraca, większy (niespójny zapis) nie; zmiana ilości jednej pozycji nie rusza drugiej', () => {
+    const zapis = { zebrane: { a: 3, b: 3 }, limity }
+    expect(odtworzIlosci(zapis, limity)).toEqual({ a: 3 })
+    expect(odtworzIlosci({ zebrane: { a: 3, b: 2 }, limity }, limity)).toEqual({ a: 3, b: 2 })
+    expect(odtworzIlosci({ zebrane: { a: 3, b: 2 }, limity }, { a: 3, b: 1 })).toEqual({ a: 3 })
+    expect(odtworzIlosci({ zebrane: { a: 3, b: 2 }, limity }, { a: 3, b: 3 })).toEqual({ a: 3 })
+  })
+})
+
 describe('postepPoOperacji: odczyt po powrocie sieci', () => {
   const potwierdzony: PostepPakowania = { wersja: 'op1', ostatnia: 'op1', ostatniKlucz: 'a', zebrane: { a: 1 }, limity }
 

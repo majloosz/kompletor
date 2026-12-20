@@ -1,6 +1,7 @@
 // Decyzja 4a (19.12.2026, plan obiegu zamówień 1.3): „Cofnij”/„Wyczyść” przy przerwie połączenia — czyste reguły zapisu po powrocie
 // sieci. Ekran: stanowisko-ostrzezenie.test.ts („„Cofnij” i „Wyczyść” przy przerwie połączenia”).
 import { describe, expect, it } from 'vitest'
+import { postepPoOperacji, type PostepPakowania } from './postep'
 import { brakiDoWyslania, dopiszZmiane, dotkniete, opisZmian, zebraneDoZapisu } from './zmiany-offline'
 
 describe('dopiszZmiane', () => {
@@ -39,6 +40,29 @@ describe('zebraneDoZapisu', () => {
   })
   it('serwer ma już docelowy stan (zapis dotarł mimo braku odpowiedzi): null, nic nie wysyłamy', () => {
     expect(zebraneDoZapisu(dopiszZmiane(null, 'd1', 'Cofnij', { a: 0 }), { zebrane: { b: 1 } }, limity)).toBeNull()
+  })
+})
+
+describe('zebraneDoZapisu + postepPoOperacji: zapis po przerwie przy granicy ilości do zebrania', () => {
+  const limity = { a: 3, b: 2 }
+
+  it('licznik równy ilości do zebrania nie jest przycinany, większy jest przycinany dokładnie do niej', () => {
+    expect(zebraneDoZapisu(dopiszZmiane(null, 'd1', 'Cofnij', { a: 3 }), { zebrane: { a: 1 } }, limity)).toEqual({ a: 3 })
+    expect(zebraneDoZapisu(dopiszZmiane(null, 'd1', 'Cofnij', { a: 4 }), { zebrane: { a: 1 } }, limity)).toEqual({ a: 3 })
+    expect(zebraneDoZapisu(dopiszZmiane(null, 'd1', 'Cofnij', { a: 4 }), { zebrane: { a: 3 } }, limity)).toBeNull()
+  })
+
+  it('serwer przyjmuje przycięty stan w całości, a kolejne sprawdzenie połączenia niczego nie wysyła', () => {
+    const naSerwerze: PostepPakowania = { wersja: 'op1', ostatnia: 'op1', ostatniKlucz: 'a', zebrane: { a: 1, b: 2 }, limity }
+    const q = dopiszZmiane(null, 'd1', 'Cofnij', { a: 4, b: 0 })
+    const cel = zebraneDoZapisu(q, naSerwerze, limity)
+    expect(cel).toEqual({ a: 3 })
+    const zapis = { typ: 'zapisz' as const, id: 'op2', wersja: 'op1', zebrane: cel!, limity }
+    const po = postepPoOperacji(naSerwerze, limity, zapis)!
+    expect(po.zebrane).toEqual({ a: 3 })
+    expect(po.wersja).toBe('op2')
+    expect(zebraneDoZapisu(q, po, limity)).toBeNull()
+    expect(postepPoOperacji(po, limity, zapis)).toBeNull()
   })
 })
 
