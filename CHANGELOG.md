@@ -55,6 +55,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Dokumentacja, testy i CI
 
+- **Testy granicy oczekiwania na nadanie i etykietę** (2026-12-20, tylko testy i dokumentacja): `lib/panel/sprawy-obiegu.test.ts` sprawdza pojawienie się sprawy po 4 minutach, natychmiast po błędzie pobrania etykiety oraz jej zniknięcie po skutecznym pobraniu. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.5.
 - **Test terminu Allegro przy odbiorze innego przewoźnika** (2026-12-20, tylko testy i dokumentacja): `lib/pakowanie/termin-kolejki.test.ts` sprawdza, że przyjazd DPD nie zamyka odbioru Allegro, a ostrzeżenie i początek pilności wynikają z przyjazdu właściwego przewoźnika. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.4.
 - **Test ponownej przerwy sieci podczas odzyskiwania „Wyczyść”** (2026-12-20, tylko testy i dokumentacja): `stanowisko-ostrzezenie.test.ts` sprawdza pakowanie próbne po częściowym zapisie zmian offline (brak już zdjęty, odpowiedź na zapis liczników utracona). Kolejka pozostaje do kolejnego sprawdzenia połączenia, a odzyskanie nie powtarza zdjęcia braku ani zapisanego już zerowania liczników. Lokalnie 71 testów jednostkowych przeszło. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.3.
 - **Opis masowego anulowania przesyłek** (2026-12-20, tylko dokumentacja): instrukcja [Przesyłki](docs/przesylki.md) opisuje warunki liczenia przesyłek do anulowania po PR #66, różnicę między zaznaczeniem wierszy i wszystkich pasujących oraz dodatkowe sprawdzenia na serwerze.
