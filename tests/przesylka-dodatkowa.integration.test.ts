@@ -239,7 +239,8 @@ describe('niejasna dodatkowa przesyłka: wyjście w oknie „Dodaj przesyłkę�
     expect(b.doSprawdzenia!.rozstrzygniecie.wskazowka).toContain(s.reference)
     const a = await db.alert.findFirstOrThrow({ where: { kind: ALERT_PRZESYLKI, closedAt: null } })
     expect(a.message).toContain('dodatkowa przesyłka nr 1')
-    expect(a.message).toContain('w oknie „Dodaj przesyłkę”')
+    expect(a.message).toContain(`Sprawdź w panelu przewoźnika po referencji ${s.reference}, potem kliknij „Rozstrzygnij ręcznie” w oknie „Dodaj przesyłkę”`)
+    expect(a.message).not.toContain('Sprawdź u przewoźnika')
     // widok przesyłki na karcie zostaje przy głównej
     expect((await widokPrzesylki(db, id))!.doSprawdzenia).toBe(false)
   })

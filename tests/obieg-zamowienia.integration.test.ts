@@ -367,10 +367,10 @@ describe('Pełny obieg zamówienia ZK', () => {
       ? await utworzPrzesylkeAkcja(orderId, 'profil_test', [], druk.id)
       : await nadaj(orderId, druk.id)
     if (utrataOdpowiedziNadania) {
-      const blad = expect.stringContaining('Nie wiadomo, czy przesyłka powstała u przewoźnika')
+      const niejasna = await paczka()
+      const blad = `Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie twórz jej drugi raz: sprawdź ją w panelu przewoźnika po referencji ${niejasna.reference} i użyj „Rozstrzygnij ręcznie”.`
       expect(pierwszeNadanie).toMatchObject({ blad })
       expect(pierwszeNadanie.druk ?? null).toBeNull()
-      const niejasna = await paczka()
       identyfikatory.shipmentId = niejasna.id
       expect(niejasna).toMatchObject({ state: 'NIEJEDNOZNACZNA', failureKind: 'NIEJEDNOZNACZNY', externalRef: null, trackingNumber: null, labelCiphertext: null, labelFetchedAt: null })
       expect(bc.zamowienia).toHaveLength(1)

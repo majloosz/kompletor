@@ -690,10 +690,18 @@ const jestOrlen = (adapterKey: string) => adapterKey.startsWith('orlenpaczka.')
 const gdzieRozstrzygnac = (s: Pick<Shipment, 'extraNo'>) => (s.extraNo > 0 ? 'w oknie „Dodaj przesyłkę” na karcie zamówienia' : 'na karcie zamówienia')
 const jakaPrzesylka = (s: Pick<Shipment, 'extraNo'>) => (s.extraNo > 0 ? `dodatkowa przesyłka nr ${s.extraNo}` : 'przesyłka')
 
-const KOMUNIKAT_ALERTU = (s: Shipment) =>
+export const komunikatAlertuNadania = (s: Pick<Shipment, 'adapterKey' | 'reference' | 'extraNo'>, registry?: AdapterRegistry) =>
   jestOrlen(s.adapterKey)
     ? `Nie wiadomo, czy ${s.extraNo > 0 ? `dodatkowa paczka nr ${s.extraNo}` : 'paczka'} Orlen Paczki powstała (referencja ${s.reference}). ${ORLEN_GDZIE_SPRAWDZIC}${s.extraNo > 0 ? ' Przycisk jest w oknie „Dodaj przesyłkę” na karcie zamówienia.' : ''} Nie twórz przesyłki drugi raz.`
-    : `Nie wiadomo, czy ${jakaPrzesylka(s)} powstała u przewoźnika (${s.adapterKey}). Sprawdź w panelu przewoźnika po referencji ${s.reference}, potem kliknij „Sprawdź u przewoźnika” albo „Rozstrzygnij ręcznie” ${gdzieRozstrzygnac(s)}. Nie twórz przesyłki drugi raz.`
+    : `Nie wiadomo, czy ${jakaPrzesylka(s)} powstała u przewoźnika (${s.adapterKey}). Sprawdź w panelu przewoźnika po referencji ${s.reference}, potem kliknij ${przewoznikOdszukuje(s.adapterKey, registry) ? '„Sprawdź u przewoźnika” albo ' : ''}„Rozstrzygnij ręcznie” ${gdzieRozstrzygnac(s)}. Nie twórz przesyłki drugi raz.`
+
+/** Komunikat po utworzeniu przesyłki z wynikiem niejednoznacznym (także przy ponownym kliknięciu). */
+export function komunikatNiejasnegoNadania(s: Pick<Shipment, 'adapterKey' | 'reference' | 'extraNo'>): string {
+  const dodatkowa = s.extraNo > 0
+  const poczatek = `Nie wiadomo, czy przesyłka powstała u przewoźnika. Nie ${dodatkowa ? 'dodawaj' : 'twórz'} jej drugi raz:`
+  if (przewoznikOdszukuje(s.adapterKey)) return `${poczatek} kliknij „Sprawdź u przewoźnika”${dodatkowa ? ' w tym oknie' : ''}.`
+  return `${poczatek} sprawdź ją w panelu przewoźnika po referencji ${s.reference} i użyj „Rozstrzygnij ręcznie”${dodatkowa ? ' w tym oknie' : ''}.`
+}
 
 const zamknijAlert = (db: Db | Tx, shipmentId: string, now: Date) => db.alert.updateMany({ where: { dedupeKey: `przesylka:${shipmentId}`, closedAt: null }, data: { closedAt: now } })
 
@@ -703,7 +711,7 @@ async function zapiszWynik(db: Db, s: Shipment, adapter: ChannelAdapter & Shipme
     // stan i alert w jednej transakcji: przesyłka NIEJEDNOZNACZNA nigdy bez alertu
     const zmieniono = await runTx(db, async (tx) => {
       const u = await tx.shipment.updateMany({ where: { id: s.id, state: 'TWORZENIE' }, data: { state: 'NIEJEDNOZNACZNA', failureKind: out.kind, lastError: krotko(out.message) } })
-      if (u.count) await alert(tx, ALERT_PRZESYLKI, s.orderId, KOMUNIKAT_ALERTU(s), `przesylka:${s.id}`)
+      if (u.count) await alert(tx, ALERT_PRZESYLKI, s.orderId, komunikatAlertuNadania(s, o.deps.registry), `przesylka:${s.id}`)
       return u.count > 0
     })
     const w = await db.shipment.findUniqueOrThrow({ where: { id: s.id } })
@@ -1176,7 +1184,7 @@ export async function sprawdzPrzesylke(db: Db, shipmentId: string, o: { userId: 
     // alert w tej samej transakcji co zmiana stanu (dedupe: alert już otwartej NIEJEDNOZNACZNEJ zostaje jeden)
     const zmieniono = await runTx(db, async (tx) => {
       const u = await tx.shipment.updateMany({ where: { id: s.id, state: { in: NIEROZSTRZYGNIETE } }, data: { state: 'NIEJEDNOZNACZNA', lastError: m } })
-      if (u.count && s.state === 'TWORZENIE') await alert(tx, ALERT_PRZESYLKI, s.orderId, KOMUNIKAT_ALERTU(s), `przesylka:${s.id}`)
+      if (u.count && s.state === 'TWORZENIE') await alert(tx, ALERT_PRZESYLKI, s.orderId, komunikatAlertuNadania(s, deps.registry), `przesylka:${s.id}`)
       return u.count > 0
     })
     if (!zmieniono) return wynikSprawdzenia(wynikIstniejacej(await db.shipment.findUniqueOrThrow({ where: { id: s.id } })))

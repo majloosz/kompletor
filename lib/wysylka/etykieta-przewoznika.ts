@@ -11,6 +11,7 @@ import { odszyfrujEtykiete } from '@/lib/klienci/etykieta'
 import { BladSzyfruKlienta, KOMUNIKAT_BRAK_KLUCZA } from '@/lib/klienci/szyfr'
 import { CARRIER_LABEL } from '@/lib/panel/format'
 import type { Env } from '@/lib/sekrety'
+import { przewoznikOdszukuje } from './nadanie'
 import { jestRodzajDodatkowej, NAZWA_RODZAJU } from './dodatkowa'
 
 /** Etykieta utworzonej przesyłki zamówienia; null = zamówienie nie ma żadnej przesyłki aktywnej (wtedy atrapa). */
@@ -46,7 +47,12 @@ export function opisEtykiety(s: Pick<Shipment, 'carrier' | 'trackingNumber' | 'e
 
 async function etykietaZWiersza(db: PrismaClient, s: Shipment, env: Env): Promise<EtykietaDoDruku> {
   if (s.state === 'TWORZENIE') throw new BladDruku('Przesyłka właśnie powstaje u przewoźnika: odśwież kartę za chwilę.', 409)
-  if (s.state === 'NIEJEDNOZNACZNA') throw new BladDruku('Nie wiadomo, czy przesyłka powstała: najpierw „Sprawdź u przewoźnika” na karcie zamówienia.', 409)
+  if (s.state === 'NIEJEDNOZNACZNA') throw new BladDruku(
+    przewoznikOdszukuje(s.adapterKey)
+      ? 'Nie wiadomo, czy przesyłka powstała: najpierw „Sprawdź u przewoźnika” na karcie zamówienia.'
+      : `Nie wiadomo, czy przesyłka powstała: sprawdź ją w panelu przewoźnika po referencji ${s.reference} i użyj „Rozstrzygnij ręcznie” ${s.extraNo > 0 ? 'w oknie „Dodaj przesyłkę” na karcie zamówienia' : 'na karcie zamówienia'}.`,
+    409,
+  )
   if (!s.labelCiphertext || !s.labelIv || !s.labelAuthTag || s.labelKeyVersion === null || !s.labelFormat)
     throw new BladDruku(
       s.extraNo > 0
