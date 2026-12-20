@@ -169,6 +169,25 @@ describe('sprawy obiegu: przyczyna, czas oczekiwania i ostatni potwierdzony etap
     })
   })
 
+  it('nadanie: niepotwierdzone tworzenie staje się sprawą dokładnie po czasie na przebieg', () => {
+    const tworzenie: PrzesylkaSprawy = { ...paczka, state: 'TWORZENIE', trackingNumber: null, labelFetchedAt: null }
+    const prog = new Date(od.getTime() + CZAS_NA_PRZEBIEG_MS)
+    expect(sprawaPrzesylki(tworzenie, new Date(prog.getTime() - 1))).toBeNull()
+    expect(sprawaPrzesylki(tworzenie, prog)).toEqual({
+      rodzaj: 'nadanie', powod: 'Brak potwierdzenia, czy przewoźnik utworzył przesyłkę.', etap: 'Rozpoczęte nadanie', od,
+    })
+  })
+
+  it('nadanie: numer bez etykiety staje się sprawą po czasie lub od razu po błędzie pobrania', () => {
+    const bezEtykiety = { ...paczka, labelFetchedAt: null }
+    const prog = new Date(od.getTime() + CZAS_NA_PRZEBIEG_MS)
+    const sprawa = { rodzaj: 'nadanie', powod: 'Przesyłka ma numer i czeka na etykietę.', etap: 'Przesyłka utworzona u przewoźnika', od }
+    expect(sprawaPrzesylki(bezEtykiety, new Date(prog.getTime() - 1))).toBeNull()
+    expect(sprawaPrzesylki(bezEtykiety, prog)).toEqual(sprawa)
+    expect(sprawaPrzesylki({ ...bezEtykiety, labelError: 'Etykieta jeszcze niedostępna' }, swiezo)).toEqual(sprawa)
+    expect(sprawaPrzesylki({ ...bezEtykiety, labelFetchedAt: now }, now)).toBeNull()
+  })
+
   it('druk: tylko przy dostępnej etykiecie; czas od odłożenia, zgłoszenia błędu albo wygaśnięcia; paczka dodatkowa w opisie', () => {
     expect(sprawaDruku({ ...paczka, labelFetchedAt: null }, zlecenie, od, now)).toBeNull()
     const odlozono = new Date(od.getTime() + 3 * 60_000)
