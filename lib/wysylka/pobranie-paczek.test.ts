@@ -87,6 +87,88 @@ describe('kwotyPobraniaPaczek', () => {
     expect(w.powod).toMatch(/nie pokrywają się/)
   })
 
+  describe('granice kwot pobrania', () => {
+    const rodzina = (): RodzinaPaczek => ({
+      glowne: { id: 'g', totalGross: 110, kosztWysylki: 10, pozycje: [poz(2, 5000, { qtyOdrzucone: 1 })] },
+      dodatkowe: [{ id: 'd', pozycje: [poz(1, 5000)] }],
+    })
+
+    it.each([
+      [109.01, 5901], // rabat 0,99 zł (0,99%)
+      [109, 5900], // rabat 1 zł (1%)
+    ])('przy kwocie zamówienia %s zł zachowuje cenę paczki dodatkowej i sumę pobrań', (totalGross, glowneGr) => {
+      const r = rodzina()
+      r.glowne.totalGross = totalGross
+      expect(kwoty(r)).toEqual(new Map([['d', 5000], ['g', glowneGr]]))
+    })
+
+    it('rabat 1,01% przekracza próg pewności o grosz', () => {
+      const r = rodzina()
+      r.glowne.totalGross = 108.99
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/rabat na całe zamówienie/) })
+    })
+
+    it.each([4999, 5001])('odmawia, gdy przeniesiona pozycja jest warta %i gr zamiast 5000 gr', (cenaBruttoGr) => {
+      const r = rodzina()
+      r.dodatkowe = [{ id: 'd', pozycje: [poz(1, cenaBruttoGr)] }]
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/nie pokrywają się/) })
+    })
+
+    it('przy dokładnej zgodności wartości przeniesionej pozycji dzieli pełną kwotę', () => {
+      expect(kwoty(rodzina())).toEqual(new Map([['d', 5000], ['g', 6000]]))
+    })
+
+    it('grosz pozostały dla paczki głównej wystarcza do wyliczenia pobrania', () => {
+      const r = rodzina()
+      r.glowne = { ...r.glowne, totalGross: 100.01, kosztWysylki: 0, pozycje: [poz(2, 5000, { qtyOdrzucone: 2 })] }
+      r.dodatkowe = [{ id: 'd', pozycje: [poz(2, 5000)] }]
+      expect(kwoty(r)).toEqual(new Map([['d', 10000], ['g', 1]]))
+    })
+
+    it.each([100, 99.99])('odmawia, gdy po odjęciu 100 zł dla paczki dodatkowej od %s zł reszta nie jest dodatnia', (totalGross) => {
+      const r = rodzina()
+      r.glowne = { ...r.glowne, totalGross, kosztWysylki: 0, pozycje: [poz(2, 5000, { qtyOdrzucone: 2 })] }
+      r.dodatkowe = [{ id: 'd', pozycje: [poz(2, 5000)] }]
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: 'paczki dodatkowe są warte tyle co całe zamówienie' })
+    })
+
+    it.each([0, -0.01, NaN, Infinity])('odmawia dla kwoty zamówienia %s', (totalGross) => {
+      const r = rodzina()
+      r.glowne.totalGross = totalGross
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: 'brak kwoty zamówienia' })
+    })
+
+    it.each([NaN, Infinity])('odmawia dla niepoprawnego kosztu wysyłki %s', (kosztWysylki) => {
+      const r = rodzina()
+      r.glowne.kosztWysylki = kosztWysylki
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/kanał nie podał kosztu wysyłki/) })
+    })
+
+    it('stosuje pierwszą przyczynę odmowy przy kilku jednoczesnych problemach', () => {
+      const r = rodzina()
+      r.glowne = { ...r.glowne, totalGross: 0, kosztWysylki: null, pozycje: [poz(2, 5000, { qtyOdrzucone: 1, pokryte: 1 })] }
+      r.dodatkowe = [{ id: 'd', pozycje: [poz(1, 4999, { qtyOdrzucone: 1 })] }]
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: 'brak kwoty zamówienia' })
+      r.glowne.totalGross = 108.99
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/kanał nie podał kosztu wysyłki/) })
+      r.glowne.kosztWysylki = 10
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/zamieniony produkt/) })
+      r.glowne.pozycje = [poz(2, 5000, { qtyOdrzucone: 1 })]
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/rabat na całe zamówienie/) })
+      r.glowne.totalGross = 110
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/paczka dodatkowa ma odrzucone/) })
+      r.dodatkowe = [{ id: 'd', pozycje: [poz(1, 4999)] }]
+      expect(kwotyPobraniaPaczek(r)).toEqual({ kwotyGr: null, powod: expect.stringMatching(/nie pokrywają się/) })
+    })
+
+    it('obecna reguła wylicza zerowe pobranie dla pustej paczki dodatkowej', () => {
+      const r = rodzina()
+      r.glowne.pozycje = [poz(2, 5000)]
+      r.dodatkowe = [{ id: 'd', pozycje: [] }]
+      expect(kwoty(r)).toEqual(new Map([['d', 0], ['g', 11000]]))
+    })
+  })
+
   it('test losowy: suma pobrań paczek = kwota zamówienia co do grosza', () => {
     let ziarno = 93
     const los = (n: number) => {
