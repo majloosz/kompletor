@@ -69,6 +69,22 @@ describe('granice filtra „Kwota od – do”', () => {
     expect(kwotaZAdresu('0,001')).toBeUndefined()
   })
 
+  it('odrzuca śmieci także za dawnym limitem 40 znaków', () => {
+    expect(kwotaZAdresu('12,34' + ' '.repeat(35) + 'x')).toBeUndefined()
+  })
+
+  it('przyjmuje maksymalną kwotę z walutą i spacjami przy limicie 64 znaków', () => {
+    const kwota = ' '.repeat(23) + '99 999 999,99 PLN.' + ' '.repeat(23)
+    expect(kwota).toHaveLength(64)
+    expect(kwotaZAdresu(kwota)).toBe('99999999.99')
+    expect(kwotaZAdresu(' 99 999 999,99 zł ')).toBe('99999999.99')
+    expect(kwotaZAdresu(kwota + ' ')).toBeUndefined()
+  })
+
+  it('odrzuca absurdalnie długi parametr nawet z poprawną kwotą na początku', () => {
+    expect(kwotaZAdresu('12,34' + ' '.repeat(10_000))).toBeUndefined()
+  })
+
   it('uwzględnia zero jako samodzielną dolną i górną granicę', () => {
     expect(warunekZakresuKwot('0.00', undefined)).toEqual({ totalGross: { gte: '0.00' } })
     expect(warunekZakresuKwot(undefined, '0.00')).toEqual({ totalGross: { lte: '0.00' } })

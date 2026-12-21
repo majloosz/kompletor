@@ -40,8 +40,9 @@ export function warunekKwotyZFrazy(fraza: string): Prisma.OrderWhereInput | null
 
 /** Parametr adresu `kwota_od` / `kwota_do` → „201.62” albo undefined (śmieci odrzucone). */
 export function kwotaZAdresu(v: string | undefined): string | undefined {
-  if (!v) return undefined
-  const k = groszeZ(v.slice(0, 40))
+  // „99 999 999,99 PLN.” ma 18 znaków, 64 zostawia zapas na dodatkowe spacje.
+  if (!v || v.length > 64) return undefined
+  const k = groszeZ(v)
   return k ? zapis(k.grosze) : undefined
 }
 

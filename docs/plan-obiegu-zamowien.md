@@ -149,6 +149,8 @@ Testy granic alertów nad listą zamówień (21.12.2026): nowy `lib/panel/alerty
 
 Testy granic wyszukiwania zamówień po kwocie i filtra „Kwota od – do” (21.12.2026): `lib/panel/kwota-szukania-granice.test.ts` sprawdza maksymalną kwotę 99 999 999,99 i o grosz większą, grupowanie tysięcy, zero, jeden grosz i odrzucenie ułamków grosza. Wyszukiwanie całych złotych ma wyłączoną górną granicę, a z groszami porównuje dokładną kwotę. Filtr normalizuje skrajne wartości z adresu, uwzględnia zero, obie granice włącznie i zamienia odwrócone granice oddalone o grosz. Obserwacja: `kwotaZAdresu` ucina parametr do 40 znaków przed walidacją. Np. `12,34` z 35 spacjami i literą `x` na końcu przejdzie jako 12,34, mimo że pełna wartość jest niepoprawna. Możliwe pominięcie błędnej końcówki parametru adresu, bez testu utrwalającego to zachowanie. Tylko testy i dokumentacja.
 
+Poprawka obserwacji z PR #100 (21.12.2026): `kwotaZAdresu` odrzuca w całości parametr dłuższy niż 64 znaki, a krótsze i równe limitowi waliduje w pełnym brzmieniu. Najdłuższy standardowy zapis „99 999 999,99 PLN.” ma 18 znaków, więc limit zostawia zapas na spacje. Testy w `lib/panel/kwota-szukania-granice.test.ts` sprawdzają śmieci za dawną granicą 40 znaków, maksymalną kwotę przy limicie 64 znaków oraz odrzucenie parametru długości 65 znaków i absurdalnie długiego parametru.
+
 **Odbiór.** Wywołać każdy problem z 1.1. Operator znajduje zamówienie także po zmianie statusu. Po naprawie znika wyłącznie rozwiązany problem. Magazynier widzi tylko dostępne mu dane i czynności.
 
 ### Etap 2. Usprawnienia nadawania po pilotażu
