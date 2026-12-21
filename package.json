@@ -93,5 +93,8 @@
     "typescript": "5.9.3",
     "vite-tsconfig-paths": "5.1.4",
     "vitest": "3.2.7"
+  },
+  "overrides": {
+    "mysql2": "3.27.0"
   }
 }
