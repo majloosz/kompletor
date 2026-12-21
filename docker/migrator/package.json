@@ -5,5 +5,8 @@
   "dependencies": {
     "dotenv": "17.4.2",
     "prisma": "7.10.1"
+  },
+  "overrides": {
+    "mysql2": "3.27.0"
   }
 }
