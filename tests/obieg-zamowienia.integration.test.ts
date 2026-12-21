@@ -337,6 +337,11 @@ async function brakTowaruPoRes() {
   const brak = await zapiszBrak(dane.drillId, klucz, 1)
   expect(brak).toMatchObject({ ok: true, wynik: { ilosc: 1, doZebrania: [{ klucz, ilosc: 1 }] } })
   expect(await db.order.findUniqueOrThrow({ where: { id: obieg.orderId } })).toMatchObject({ status: 'ZBIERANIE', companyStatus: 'BLAD' })
+  // „Nie ma na półce” (spec 4.4, `markMissingInTx`): sztuki fizycznie nie ma, więc ruch STOCK_MISSING (MANUAL, −1)
+  // obniża stan fizyczny razem z rezerwacją (10 → 9, 2 → 1); to jedyny spadek stanu przed wydaniem (WZ)
+  expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 1, pendingDelta: -1 })
+  expect(await db.pendingMovement.findMany({ where: { orderId: obieg.orderId }, select: { type: true, delta: true, state: true } }))
+    .toEqual([{ type: 'STOCK_MISSING', delta: -1, state: 'MANUAL' }])
   return { obieg, resId, dane, klucz, przed }
 }
 
@@ -1055,7 +1060,8 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await changeLineQty(db, orderId, linia.id, 1, { actorId: `user:${userId}` })).toEqual({ reserved: 0, short: 0 })
     expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'CANCELLED', qtyBase: 1 }])
     expect(await db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { qtyBase: true } })).toEqual([{ qtyBase: 1 }])
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 1 })
+    // zmiana ilości zamyka brak i nie rusza stanu fizycznego: 9 jak po „nie ma na półce”
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 1, pendingDelta: -1 })
 
     // przed przebiegiem Fakturowni RES jest jeszcze na 2 szt.: pakowanie czeka, „Błąd” zostaje
     expect(await stanObieguZk(db, orderId)).toMatchObject({ stan: 'OCZEKUJE', powod: expect.stringMatching(/różnią się od potwierdzonego RES/) })
@@ -1112,7 +1118,9 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(nowyResId).not.toBe(resId)
     identyfikatory.resId = nowyResId
     expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: przed })
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 1 })
+    // korekta ilości i RES nie ruszają stanu fizycznego: zostaje 9 po „nie ma na półce” (10 − 1), rezerwacja 1 szt.
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 1, pendingDelta: -1 })
+    expect(await obieg.wydane()).toEqual([])
 
     // magazyn: nowa karta, okno z 1 szt., „Spakowano” 1 szt.
     const { dane, klucz } = await otworzNaStanowisku(obieg, 1)
@@ -1171,7 +1179,10 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
     expect(await obieg.wydane()).toEqual(rozchody)
     expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 0 })
+    // 10 − 1 („nie ma na półce”, STOCK_MISSING czeka na biuro) − 1 (WZ, jeden rozchód) = 8; korekta ilości i RES bez ruchu
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0, pendingDelta: -1 })
+    expect(await db.pendingMovement.findMany({ where: { orderId }, select: { type: true, delta: true, state: true } }))
+      .toEqual([{ type: 'STOCK_MISSING', delta: -1, state: 'MANUAL' }])
     await expectInvariants(db)
     zapiszWynikProby('Częściowa paczka', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
