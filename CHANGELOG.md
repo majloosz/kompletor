@@ -60,6 +60,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Dokumentacja, testy i CI
 
+- **Test granicy przekazania paczki kurierowi w kolejce** (2026-12-21, tylko testy i dokumentacja): `lib/pakowanie/pakowanie.test.ts` sprawdza spakowanie 1 ms przed „Przyjechał”, w tej samej chwili i 1 ms później, zamówienie cofnięte do zbierania oraz widoczność zamówień i liczniki grupy przewoźnika. Opis w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.4.
 - **Testy granic wyboru terminu podjazdu** (2026-12-21, tylko testy i dokumentacja): `lib/wysylka/podjazd.test.ts` sprawdza minimum 60 minut do końca okna, zaokrąglanie początku do kwadransa, stałe przedziały, brak dostępnej daty oraz granice odczytu godzin i dat przewoźnika. Opis i pytania do decyzji w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 3.1.
 - **Testy granic domyślnych parametrów przesyłki** (2026-12-20, tylko testy i dokumentacja): `lib/wysylka/przesylka.test.ts` sprawdza `ustawieniaPrzesylki` przy granicach wymiarów 1–1000 cm i wagi do 1000 kg, ułamki, puste i błędne wartości konfiguracji. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 3.1.
 - **Testy granic pobrania przy podziale zamówienia** (2026-12-20, tylko testy i dokumentacja): `lib/wysylka/pobranie-paczek.test.ts` sprawdza próg rabatu 1%, zgodność wartości przeniesionych pozycji co do grosza, dodatnią resztę pobrania paczki głównej, błędne kwoty oraz pierwszeństwo odmów. Opis i pytanie dotyczące pustej paczki dodatkowej w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.1.

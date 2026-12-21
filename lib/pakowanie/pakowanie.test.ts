@@ -234,6 +234,30 @@ describe('kolejka pakowania', () => {
     expect(handedOver(before, null)).toBe(false)
   })
 
+  it.each([
+    { roznica: -1, przekazane: true },
+    { roznica: 0, przekazane: true },
+    { roznica: 1, przekazane: false },
+  ])('spakowanie względem „Przyjechał”: $roznica ms, przekazane: $przekazane', ({ roznica, przekazane }) => {
+    const przyjazd = arrived('DPD', '2026-10-27', '2026-10-27T12:10:00Z')
+    const paczka = o('DPD', { status: 'SPAKOWANE', packedAt: new Date(przyjazd.arrivedAt.getTime() + roznica) })
+    expect(handedOver(paczka, przyjazd)).toBe(przekazane)
+
+    const [grupa] = buildQueue([paczka], [DPD], [przyjazd], at('2026-10-27T12:11:00Z'))
+    expect(grupa!.orders.map((x) => x.id)).toEqual(przekazane ? [] : [paczka.id])
+    expect(grupa).toMatchObject({ toPack: 0, packed: przekazane ? 0 : 1, handedOver: przekazane ? 1 : 0 })
+  })
+
+  it('zamówienie cofnięte do zbierania pozostaje w kolejce mimo wcześniejszej daty spakowania', () => {
+    const przyjazd = arrived('DPD', '2026-10-27', '2026-10-27T12:10:00Z')
+    const paczka = o('DPD', { status: 'ZBIERANIE', packedAt: new Date(przyjazd.arrivedAt.getTime() - 1) })
+    expect(handedOver(paczka, przyjazd)).toBe(false)
+
+    const [grupa] = buildQueue([paczka], [DPD], [przyjazd], at('2026-10-27T12:11:00Z'))
+    expect(grupa!.orders.map((x) => x.id)).toEqual([paczka.id])
+    expect(grupa).toMatchObject({ toPack: 1, packed: 0, handedOver: 0 })
+  })
+
   it('pilny kurier: mniej niż godzina do odjazdu albo po czasie i są zamówienia do spakowania', () => {
     expect(isUrgent({ minutesLeft: 59, toPack: 1 })).toBe(true)
     expect(isUrgent({ minutesLeft: -5, toPack: 1 })).toBe(true)
