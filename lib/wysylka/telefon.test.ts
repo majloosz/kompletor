@@ -107,3 +107,113 @@ describe('telefon wymagany przed nadaniem', () => {
     for (const kraj of [null, '', 'PL', 'pl']) expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '600 100 20', kraj })).toBeNull()
   })
 })
+
+// granice odczytu i oceny telefonu przed nadaniem (2026-12-21, tylko testy: dokumentują obecne działanie)
+describe('granice telefonu przed nadaniem', () => {
+  const DOWOLNY = { format: 'DOWOLNY' } as const
+  const PL = { format: 'PL' } as const
+
+  it('numer zagraniczny z „+”: 8 i 15 cyfr przechodzi, 7 i 16 nie', () => {
+    expect(telefonZPrefiksem('+12345678')).toBe('+12345678')
+    expect(telefonZPrefiksem('+123456789012345')).toBe('+123456789012345')
+    expect(telefonZPrefiksem('+1234567')).toBeNull()
+    expect(telefonZPrefiksem('+1234567890123456')).toBeNull()
+  })
+
+  it('numer zagraniczny z „00”: te same granice 8–15 cyfr, „0” po „00” odpada', () => {
+    expect(telefonZPrefiksem('0012345678')).toBe('+12345678')
+    expect(telefonZPrefiksem('00123456789012345')).toBe('+123456789012345')
+    expect(telefonZPrefiksem('001234567')).toBeNull()
+    expect(telefonZPrefiksem('001234567890123456')).toBeNull()
+    expect(telefonZPrefiksem('000123456789')).toBeNull()
+  })
+
+  it('prefiks 48 zawsze oznacza numer polski: dokładnie 9 cyfr po nim, bez zagranicznej furtki', () => {
+    expect(odczytajTelefon('+48 100 000 000')).toEqual({ prefiks: '48', krajowyPL: '100000000', miedzynarodowy: '+48100000000' })
+    expect(odczytajTelefon('+48 999 999 999')).toEqual({ prefiks: '48', krajowyPL: '999999999', miedzynarodowy: '+48999999999' })
+    // 10 i 12 cyfr z prefiksem 48 mieszczą się w 8–15, ale nie są czytane jako numer zagraniczny
+    expect(odczytajTelefon('+4860010020')).toBeNull()
+    expect(odczytajTelefon('+486001002000')).toBeNull()
+    expect(odczytajTelefon('0048060010020')).toBeNull()
+  })
+
+  it('numer krajowy bez prefiksu: 9 cyfr od 1 do 9 na początku, „0” na początku odpada', () => {
+    expect(telefonZPrefiksem('100000000')).toBe('+48100000000')
+    expect(telefonZPrefiksem('999999999')).toBe('+48999999999')
+    expect(telefonZPrefiksem('060010020')).toBeNull()
+    expect(telefonZPrefiksem('48060010020')).toBeNull()
+    expect(telefonZPrefiksem('4860010020')).toBeNull()
+    expect(telefonZPrefiksem('486001002000')).toBeNull()
+  })
+
+  it('9 cyfr zaczynających się od 48 to numer krajowy, a 11 cyfr od 48 to ten sam numer z prefiksem', () => {
+    expect(odczytajTelefon('486001002')).toEqual({ prefiks: '48', krajowyPL: '486001002', miedzynarodowy: '+48486001002' })
+    expect(telefonZPrefiksem('48486001002')).toBe('+48486001002')
+  })
+
+  it('separatory: spacje (także tabulator i nowy wiersz), myślnik, nawias okrągły, kropka i ukośnik znikają; inne znaki dają null', () => {
+    expect(telefonZPrefiksem('600\t100\n200')).toBe('+48600100200')
+    expect(telefonZPrefiksem('600/100.200')).toBe('+48600100200')
+    for (const t of ['600_100_200', '600,100,200', '[600]100200', '600+100200', '+48 600 100 200#'])
+      expect(telefonZPrefiksem(t), t).toBeNull()
+  })
+
+  it('kraj domyślny: pusty i same spacje działają jak PL, kod trzyliterowy „POL” nie', () => {
+    expect(telefonZPrefiksem('601123456', { krajDomyslny: '' })).toBe('+48601123456')
+    expect(telefonZPrefiksem('601123456', { krajDomyslny: '   ' })).toBe('+48601123456')
+    expect(telefonZPrefiksem('601123456', { krajDomyslny: 'POL' })).toBeNull()
+    expect(telefonZPrefiksem('48601123456', { krajDomyslny: 'POL' })).toBeNull()
+    // numer z „+” nie zależy od kraju
+    expect(telefonZPrefiksem('+48 601 123 456', { krajDomyslny: 'POL' })).toBe('+48601123456')
+  })
+
+  it('BRAK albo ZLY: „+” lub „00” z najwyżej 3 cyframi to brak numeru, od 4 cyfr numer nieczytelny', () => {
+    for (const t of ['+4', '+420', '00', '000', '00420', '+ 48', '+-'])
+      expect(ocenaTelefonu(t, 'PL', DOWOLNY), t).toBe('BRAK')
+    for (const t of ['+4201', '004201', '420', '++'])
+      expect(ocenaTelefonu(t, 'PL', DOWOLNY), t).toBe('ZLY')
+  })
+
+  it('format PL: polski numer z „+48” przechodzi przy kraju innym niż PL; bez prefiksu przy innym kraju to ZLY, nie NIE_PL', () => {
+    expect(ocenaTelefonu('+48 600 100 200', 'DE', PL)).toBe('OK')
+    expect(ocenaTelefonu('600100200', 'DE', PL)).toBe('ZLY')
+    expect(ocenaTelefonu('+420 601 123 456', 'CZ', PL)).toBe('NIE_PL')
+    expect(ocenaTelefonu('+420 601 123 456', 'CZ', DOWOLNY)).toBe('OK')
+    expect(ocenaTelefonu('+49 151 12345678', null, PL)).toBe('NIE_PL')
+  })
+
+  it('wymóg z klucza bez kropki i z pustym pierwszym członem', () => {
+    expect(wymogTelefonu('inpost')).toMatchObject({ format: 'PL', modul: 'InPost' })
+    expect(wymogTelefonu('basecourier')).toMatchObject({ format: 'DOWOLNY', modul: 'Base Courier' })
+    expect(wymogTelefonu('.inpost.v1')).toBeNull()
+    expect(wymogTelefonu('inpostx.shipx.v1')).toBeNull()
+  })
+
+  it('nazwa usługi w komunikacie: bez przewoźnika sama nazwa modułu, nazwa zawierająca moduł bez „przez”', () => {
+    expect(problemTelefonu('basecourier.zapis.v1', '', { telefon: null, kraj: 'PL' })!.tekst).toContain('(wymagany dla Base Courier)')
+    expect(problemTelefonu('inpost.shipx.zapis.v1', 'inpost Paczkomaty', { telefon: '', kraj: 'PL' })!.tekst).toContain('(wymagany dla inpost Paczkomaty)')
+    expect(problemTelefonu('pocztapolska.enadawca.zapis.v1', 'Pocztex', { telefon: '600 100 20', kraj: 'PL' })!.tekst).toContain('wymagany dla Pocztex przez Poczta Polska,')
+    expect(problemTelefonu('orlenpaczka.zapis.v1', 'Orlen Paczka', { telefon: '+49 151 12345678', kraj: null })!.tekst).toMatch(/^Numer telefonu klienta nie jest polskim numerem/)
+  })
+
+  it('moduł z wymogiem i odbiorca za granicą: bez cichego +48, numer z prefiksem przechodzi', () => {
+    const zly = problemTelefonu('basecourier.zapis.v1', 'Kurier', { telefon: '601123456', kraj: 'CZ' })
+    expect(zly).toMatchObject({ kod: KOD_PROBLEMU_TELEFONU, poziom: 'BLAD' })
+    expect(zly!.tekst).toMatch(/niepełny albo nieczytelny/)
+    expect(zly!.tekst).not.toContain('601123456')
+    expect(problemTelefonu('basecourier.zapis.v1', 'Kurier', { telefon: '+420 601 123 456', kraj: 'CZ' })).toBeNull()
+    expect(problemTelefonu('inpost.shipx.zapis.v1', 'InPost kurier', { telefon: '+48 600 100 200', kraj: 'DE' })).toBeNull()
+  })
+
+  it('DPD za granicą: klucz bez kropki, kraj ze spacjami i małymi literami; granica BRAK/ZLY decyduje o błędzie', () => {
+    expect(problemTelefonu('dpd', 'DPD', { telefon: '600100200', kraj: 'DE' })).toMatchObject({ kod: KOD_PROBLEMU_TELEFONU, poziom: 'BLAD' })
+    expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '600100200', kraj: ' de ' })).toMatchObject({ poziom: 'BLAD' })
+    // sam „+” z 1–3 cyframi to brak numeru: bez numeru DPD nadaje
+    expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '+4', kraj: 'DE' })).toBeNull()
+    expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '+420', kraj: 'CZ' })).toBeNull()
+    expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '+4201', kraj: 'CZ' })).toMatchObject({ poziom: 'BLAD' })
+    // kraj z samych spacji = PL, inna rodzina modułu = bez reguły DPD
+    expect(problemTelefonu('dpd.services.zapis.v1', 'DPD', { telefon: '600 100 20', kraj: '   ' })).toBeNull()
+    expect(problemTelefonu('dpdx.v1', 'DPD', { telefon: '600100200', kraj: 'DE' })).toBeNull()
+  })
+})
