@@ -234,6 +234,30 @@ describe('kolejka pakowania', () => {
     expect(handedOver(before, null)).toBe(false)
   })
 
+  it.each([
+    { roznica: -1, przekazane: true },
+    { roznica: 0, przekazane: true },
+    { roznica: 1, przekazane: false },
+  ])('spakowanie względem „Przyjechał”: $roznica ms, przekazane: $przekazane', ({ roznica, przekazane }) => {
+    const przyjazd = arrived('DPD', '2026-10-27', '2026-10-27T12:10:00Z')
+    const paczka = o('DPD', { status: 'SPAKOWANE', packedAt: new Date(przyjazd.arrivedAt.getTime() + roznica) })
+    expect(handedOver(paczka, przyjazd)).toBe(przekazane)
+
+    const [grupa] = buildQueue([paczka], [DPD], [przyjazd], at('2026-10-27T12:11:00Z'))
+    expect(grupa!.orders.map((x) => x.id)).toEqual(przekazane ? [] : [paczka.id])
+    expect(grupa).toMatchObject({ toPack: 0, packed: przekazane ? 0 : 1, handedOver: przekazane ? 1 : 0 })
+  })
+
+  it('zamówienie cofnięte do zbierania pozostaje w kolejce mimo wcześniejszej daty spakowania', () => {
+    const przyjazd = arrived('DPD', '2026-10-27', '2026-10-27T12:10:00Z')
+    const paczka = o('DPD', { status: 'ZBIERANIE', packedAt: new Date(przyjazd.arrivedAt.getTime() - 1) })
+    expect(handedOver(paczka, przyjazd)).toBe(false)
+
+    const [grupa] = buildQueue([paczka], [DPD], [przyjazd], at('2026-10-27T12:11:00Z'))
+    expect(grupa!.orders.map((x) => x.id)).toEqual([paczka.id])
+    expect(grupa).toMatchObject({ toPack: 1, packed: 0, handedOver: 0 })
+  })
+
   it('pilny kurier: mniej niż godzina do odjazdu albo po czasie i są zamówienia do spakowania', () => {
     expect(isUrgent({ minutesLeft: 59, toPack: 1 })).toBe(true)
     expect(isUrgent({ minutesLeft: -5, toPack: 1 })).toBe(true)
@@ -254,6 +278,74 @@ describe('kolejka pakowania', () => {
     // liczby grupy z całej grupy, nie ze strony
     expect(p2.groups[0]!.toPack).toBe(3)
     expect(pageOfQueue(g, 99, 2).groups.map((x) => x.carrier)).toEqual(['PACZKOMATY'])
+  })
+
+  // Granice (21.12.2026): odbiór DPD 27.10 o 13:00 CET = 12:00Z; minuty do odjazdu liczone w dół (minutesUntil).
+  const ODBIOR_DPD = at('2026-10-27T12:00:00Z').getTime()
+  it.each([
+    { opis: '60 min przed odbiorem', roznica: -60 * 60_000, minuty: 60, pilny: false, tekst: 'do odjazdu 1:00' },
+    { opis: '60 min przed odbiorem minus 1 ms', roznica: -60 * 60_000 + 1, minuty: 59, pilny: true, tekst: 'do odjazdu 0:59' },
+    { opis: '1 ms przed odbiorem', roznica: -1, minuty: 0, pilny: true, tekst: 'do odjazdu 0:00' },
+    { opis: 'dokładnie o godzinie odbioru', roznica: 0, minuty: 0, pilny: true, tekst: 'do odjazdu 0:00' },
+    { opis: '1 ms po odbiorze bez „Przyjechał”', roznica: 1, minuty: -1, pilny: true, tekst: 'po czasie 0:01' },
+  ])('pilny kurier: $opis → $minuty min, pilny: $pilny', ({ roznica, minuty, pilny, tekst }) => {
+    const now = new Date(ODBIOR_DPD + roznica)
+    const grupa = buildQueue([o('DPD')], [DPD], [], now).find((x) => x.carrier === 'DPD')!
+    // bez „Przyjechał” odbiór zostaje dzisiejszy także po czasie
+    expect(grupa.pickup!.at.getTime()).toBe(ODBIOR_DPD)
+    expect(grupa.minutesLeft).toBe(minuty)
+    expect(countdownText(grupa.minutesLeft!)).toBe(tekst)
+    expect(isUrgent(grupa)).toBe(pilny)
+  })
+
+  it('pilny kurier: próg 60 min wyłączny, bez zamówień do spakowania nigdy pilny', () => {
+    expect(isUrgent({ minutesLeft: 60, toPack: 1 })).toBe(false)
+    expect(isUrgent({ minutesLeft: 0, toPack: 1 })).toBe(true)
+    expect(isUrgent({ minutesLeft: -1, toPack: 0 })).toBe(false)
+    // spakowane czekające na kuriera nie robią grupy pilnej, nawet po czasie
+    const spakowane = o('DPD', { status: 'SPAKOWANE', packedAt: at('2026-10-27T11:00:00Z') })
+    const [grupa] = buildQueue([spakowane], [DPD], [], new Date(ODBIOR_DPD + 1))
+    expect(grupa).toMatchObject({ minutesLeft: -1, toPack: 0, packed: 1 })
+    expect(isUrgent(grupa!)).toBe(false)
+    // przewoźnik bez harmonogramu nie ma odliczania
+    const [bez] = buildQueue([o('OSOBISTY')], [], [], new Date(ODBIOR_DPD))
+    expect(bez).toMatchObject({ carrier: 'OSOBISTY', pickup: null, minutesLeft: null, toPack: 1 })
+    expect(isUrgent(bez!)).toBe(false)
+  })
+
+  it('strona kolejki: liczba stron na granicy rozmiaru strony (size, size + 1), pusta kolejka ma 1 stronę', () => {
+    const dpd = (ile: number) => Array.from({ length: ile }, () => o('DPD'))
+    const rowno = pageOfQueue(buildQueue(dpd(4), [DPD], [], at('2026-10-27T10:00:00Z')), 2, 2)
+    expect(rowno).toMatchObject({ pages: 2, total: 4 })
+    expect(rowno.groups.map((x) => x.orders.length)).toEqual([2])
+    const nadmiar = buildQueue(dpd(5), [DPD], [], at('2026-10-27T10:00:00Z'))
+    expect(pageOfQueue(nadmiar, 1, 4)).toMatchObject({ pages: 2, total: 5 })
+    expect(pageOfQueue(nadmiar, 2, 4).groups.map((x) => x.orders.map((z) => z.id))).toEqual([[nadmiar[0]!.orders[4]!.id]])
+    // pusta kolejka: jedna strona z paskiem kuriera (grupa bez zamówień)
+    const pusta = pageOfQueue(buildQueue([], [DPD], [], at('2026-10-27T10:00:00Z')), 1, 2)
+    expect(pusta).toMatchObject({ pages: 1, total: 0 })
+    expect(pusta.groups.map((x) => [x.carrier, x.orders.length])).toEqual([['DPD', 0]])
+    expect(pageOfQueue([], 1, 2)).toEqual({ groups: [], pages: 1, total: 0 })
+  })
+
+  it('strona kolejki: numer 0 i ujemny to pierwsza strona; za duży to ostatnia, bez pustych grup', () => {
+    const g = buildQueue([o('DPD'), o('DPD'), o('DPD')], schedules, [], at('2026-10-27T10:00:00Z'))
+    const pierwsza = pageOfQueue(g, 1, 2)
+    expect(pageOfQueue(g, 0, 2)).toEqual(pierwsza)
+    expect(pageOfQueue(g, -3, 2)).toEqual(pierwsza)
+    // puste grupy (InPost, Allegro z harmonogramem) tylko na pierwszej stronie
+    expect(pierwsza.groups.map((x) => [x.carrier, x.orders.length])).toEqual([['DPD', 2], ['PACZKOMATY', 0], ['ALLEGRO', 0]])
+    expect(pageOfQueue(g, 3, 2).groups.map((x) => [x.carrier, x.orders.length])).toEqual([['DPD', 1]])
+  })
+
+  it('strona kolejki: granica grupy dokładnie na końcu strony nie daje pustego wycinka', () => {
+    const orders = [o('DPD'), o('DPD'), o('PACZKOMATY'), o('PACZKOMATY')]
+    const g = buildQueue(orders, [DPD, INPOST], [], at('2026-10-27T10:00:00Z'))
+    expect(pageOfQueue(g, 1, 2).groups.map((x) => [x.carrier, x.orders.length])).toEqual([['DPD', 2]])
+    expect(pageOfQueue(g, 2, 2).groups.map((x) => [x.carrier, x.orders.length])).toEqual([['PACZKOMATY', 2]])
+    // granica o 1 dalej: InPost dzieli się między strony
+    expect(pageOfQueue(g, 1, 3).groups.map((x) => [x.carrier, x.orders.length])).toEqual([['DPD', 2], ['PACZKOMATY', 1]])
+    expect(pageOfQueue(g, 2, 3).groups.map((x) => [x.carrier, x.orders.length])).toEqual([['PACZKOMATY', 1]])
   })
 })
 

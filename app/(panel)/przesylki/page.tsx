@@ -27,7 +27,7 @@ import {
 } from '@/lib/wysylka/lista'
 import { ostatnieAkcjePrzesylek, powodKontaWylaczonego } from '@/lib/wysylka/masowo'
 import { powodEtykietyPrzesylki } from '@/lib/wysylka/masowo-progi'
-import { przewoznikAnuluje, RECZNA_KEY } from '@/lib/wysylka/nadanie'
+import { RECZNA_KEY } from '@/lib/wysylka/nadanie'
 import { TON_DROGI } from '@/lib/wysylka/droga-paczki'
 import { NumerNadania } from '../_komponenty/numer-nadania'
 import { PostepAkcji } from '../zamowienia/_lista/postep-akcji'
@@ -82,7 +82,8 @@ export default async function Przesylki({ searchParams }: Props) {
     akcjeWierszy[s.id] = {
       wylaczone,
       etykieta: s.etykieta && s.stan === 'UTWORZONA',
-      anulowalna: s.stan === 'UTWORZONA' && przewoznikAnuluje(adapterKey!),
+      // ta sama reguła co serwer przy anulowaniu (lib/wysylka/lista.ts, `anulowalnaNaLiscie`)
+      anulowalna: s.anulowalna,
       konto: s.konto.klucz,
     }
     const powodEtykiety = powodEtykietyPrzesylki({ mozeMagazyn, wylaczone, stan: s.stan, etykieta: s.etykieta, dodatkowa: !!s.dodatkowa, reczna: adapterKey === RECZNA_KEY })

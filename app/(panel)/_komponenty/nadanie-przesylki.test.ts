@@ -148,7 +148,10 @@ describe('powód nieudanej próby z godziną, oznaczony jako poprzednia próba',
 })
 
 describe('przesyłka do sprawdzenia: „Rozstrzygnij ręcznie” widoczne jako akcja', () => {
-  const przesylka = { id: 's2', stan: 'DO_SPRAWDZENIA', przewoznik: 'BASECOURIER', gabaryt: null, numer: null, etykieta: false, etykietaBlad: null, blad: 'HTTP 400', uwaga: null, moznaAnulowac: false, doSprawdzenia: true, referencja: 'r', rozstrzygniecie: { etykietaNumeru: 'Numer przesyłki', wskazowka: 'w' }, utworzono: new Date(), proba: 1, uKuriera: null } as const
+  // moduł z `reference.find` (np. InPost ShipX): `moznaSprawdzic` z `pokazSprawdzUPrzewoznika`
+  const przesylka = { id: 's2', stan: 'DO_SPRAWDZENIA', przewoznik: 'INPOST', gabaryt: null, numer: null, etykieta: false, etykietaBlad: null, blad: 'HTTP 400', uwaga: null, moznaAnulowac: false, doSprawdzenia: true, moznaSprawdzic: true, referencja: 'r', rozstrzygniecie: { etykietaNumeru: 'Numer przesyłki', wskazowka: 'w' }, utworzono: new Date(), proba: 1, uKuriera: null } as const
+  // Base Courier: moduł bez `reference.find`, serwer zawsze odmawia odszukania
+  const bezOdszukania = { ...przesylka, przewoznik: 'BASECOURIER', moznaSprawdzic: false, referencja: 'KMP-ref-1' } as const
 
   it('sekcja jest rozwinięta od razu: wybór wariantu i przycisk zapisu widać bez klikania', () => {
     const t = render(stan({ przesylka: przesylka as unknown as StanNadania['przesylka'], mozeRozstrzygnac: true }))
@@ -160,6 +163,23 @@ describe('przesyłka do sprawdzenia: „Rozstrzygnij ręcznie” widoczne jako a
   it('bez uprawnienia do rozstrzygania sekcji nie ma', () => {
     const t = render(stan({ przesylka: przesylka as unknown as StanNadania['przesylka'], mozeRozstrzygnac: false }))
     expect(t).not.toContain('Rozstrzygnij ręcznie')
+    expect(t).toContain('Sprawdź u przewoźnika')
+  })
+
+  it('moduł bez odszukania po referencji (Base Courier): bez „Sprawdź u przewoźnika”, „Rozstrzygnij ręcznie” zostaje', () => {
+    const t = render(stan({ przesylka: bezOdszukania as unknown as StanNadania['przesylka'], mozeRozstrzygnac: true }))
+    expect(t).not.toContain('Sprawdź u przewoźnika')
+    expect(t).toMatch(/<details class="ui-zaawansowane" open="">\s*<summary>Rozstrzygnij ręcznie/)
+    expect(t).toContain('Zapisz rozstrzygnięcie')
+    expect(t).toContain('nie pozwala odszukać przesyłki po referencji')
+    expect(t).toContain('KMP-ref-1')
+  })
+
+  it('moduł bez odszukania i bez uprawnienia: wskazówka, kogo poprosić, zamiast pustej karty', () => {
+    const t = render(stan({ przesylka: bezOdszukania as unknown as StanNadania['przesylka'], mozeRozstrzygnac: false }))
+    expect(t).not.toContain('Sprawdź u przewoźnika')
+    expect(t).not.toContain('Zapisz rozstrzygnięcie')
+    expect(t).toContain('poproś osobę z uprawnieniem do rozstrzygania przesyłek')
   })
 })
 

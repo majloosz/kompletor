@@ -60,6 +60,49 @@ describe('krokCzytnika', () => {
   })
 })
 
+describe('granice rozpoznania skanu przez krokCzytnika', () => {
+  it.each([
+    ['ABC', null],
+    ['ABCD', 'ABCD'],
+    ['ABCDE', 'ABCDE'],
+  ])('minimum 4 znaki: %s → %s', (tekst, oczekiwany) => {
+    expect(wpisz(tekst, 10)).toBe(oczekiwany)
+  })
+
+  it.each([
+    [59, 'ABCD'],
+    [60, null],
+    [61, null],
+  ])('średni odstęp %i ms przy progu 60 ms', (odstep, oczekiwany) => {
+    expect(wpisz('ABCD', odstep)).toBe(oczekiwany)
+  })
+
+  it.each([119, 120, 121])('przerwa %i ms między znakami', (przerwa) => {
+    let b = PUSTY_BUFOR
+    for (const [key, teraz] of [['A', 1000], ['B', 1010], ['C', 1010 + przerwa], ['D', 1020 + przerwa]] as const) {
+      b = krokCzytnika(b, { key, teraz, wPoluTekstowym: false }).bufor
+    }
+    expect(b.t).toBe(przerwa <= 120 ? 'ABCD' : 'CD')
+    expect(b.start).toBe(przerwa <= 120 ? 1000 : 1010 + przerwa)
+    const wynik = krokCzytnika(b, { key: 'Enter', teraz: 1030 + przerwa, wPoluTekstowym: false })
+    expect(wynik).toEqual({ bufor: PUSTY_BUFOR, skan: przerwa <= 120 ? 'ABCD' : null })
+  })
+
+  it.each([119, 120, 121])('Enter %i ms po ostatnim znaku', (przerwa) => {
+    let b = PUSTY_BUFOR
+    for (const [i, key] of [...'ABCD'].entries()) {
+      b = krokCzytnika(b, { key, teraz: 1000 + i * 10, wPoluTekstowym: false }).bufor
+    }
+    expect(krokCzytnika(b, { key: 'Enter', teraz: 1030 + przerwa, wPoluTekstowym: false }))
+      .toEqual({ bufor: PUSTY_BUFOR, skan: przerwa <= 120 ? 'ABCD' : null })
+  })
+
+  it('obecne zachowanie: pierwszy znak dokładnie 120 ms od początku zegara zawyża średni odstęp', () => {
+    expect(wpisz('ABCD', 30, null, 120)).toBeNull()
+    expect(wpisz('ABCD', 30, null, 121)).toBe('ABCD')
+  })
+})
+
 describe('poEsc', () => {
   it('najpierw okienko, potem gabaryt, na końcu zamknięcie okna', () => {
     expect(poEsc({ dialog: { etap: 'wyczysc' }, krok: 'gabaryt' })).toBe('dialog')

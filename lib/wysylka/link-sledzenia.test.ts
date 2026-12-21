@@ -95,6 +95,100 @@ describe('linkSledzeniaDoMaila (mail „Faktura”)', () => {
   })
 })
 
+// Granice numeru nadania w linku śledzenia (21.12.2026): opisują obecne działanie, bez zmiany kodu.
+describe('granice numeru w linku śledzenia', () => {
+  const DPD_ADRES = 'https://tracktrace.dpd.com.pl/parcelDetails?typ=1&p1='
+
+  it('numerDoAdresu: 5 znaków odpada, 6 i 40 przechodzą, 41 odpada', () => {
+    expect(numerDoAdresu('12345')).toBeNull()
+    expect(numerDoAdresu('123456')).toBe('123456')
+    expect(numerDoAdresu('A'.repeat(40))).toBe('A'.repeat(40))
+    expect(numerDoAdresu('A'.repeat(41))).toBeNull()
+  })
+
+  it('numerDoAdresu: długość liczona po usunięciu wszystkich białych znaków (także tabulacji i nowej linii)', () => {
+    expect(numerDoAdresu(' 12345 ')).toBeNull()
+    expect(numerDoAdresu('1 2 3 4 5')).toBeNull()
+    expect(numerDoAdresu('12 34 56')).toBe('123456')
+    expect(numerDoAdresu('12\t34\n56')).toBe('123456')
+    expect(numerDoAdresu(` ${'A'.repeat(20)} ${'A'.repeat(20)} `)).toBe('A'.repeat(40))
+    expect(numerDoAdresu(`${'A'.repeat(20)} ${'A'.repeat(21)}`)).toBeNull()
+  })
+
+  it('numerDoAdresu: pusty, same spacje i znaki spoza liter, cyfr i myślnika = null', () => {
+    expect(numerDoAdresu('')).toBeNull()
+    expect(numerDoAdresu('      ')).toBeNull()
+    expect(numerDoAdresu(null)).toBeNull()
+    expect(numerDoAdresu('123456_')).toBeNull()
+    expect(numerDoAdresu('123456.')).toBeNull()
+    expect(numerDoAdresu('123456?')).toBeNull()
+    expect(numerDoAdresu('123456#')).toBeNull()
+  })
+
+  it('numerDoAdresu: same myślniki i małe litery przechodzą (obecne działanie)', () => {
+    expect(numerDoAdresu('------')).toBe('------')
+    expect(numerDoAdresu('-----')).toBeNull()
+    expect(numerDoAdresu('abcdef')).toBe('abcdef')
+    expect(linkSledzenia('DPD', '------', DPD_ZAPIS_KEY)).toBe(`${DPD_ADRES}------`)
+  })
+
+  it('linkSledzenia: granice 6 i 40 znaków w module przewoźnika', () => {
+    expect(linkSledzenia('DPD', '12345', DPD_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzenia('DPD', '123456', DPD_ZAPIS_KEY)).toBe(`${DPD_ADRES}123456`)
+    expect(linkSledzenia('GLS', 'a'.repeat(40), GLS_ZAPIS_KEY)).toBe(`https://gls-group.com/PL/pl/sledzenie-paczek?match=${'a'.repeat(40)}`)
+    expect(linkSledzenia('PACZKOMATY', '6'.repeat(40), INPOST_SHIPX_ZAPIS_KEY)).toBe(`https://inpost.pl/sledzenie-przesylek?number=${'6'.repeat(40)}`)
+    expect(linkSledzenia('PACZKOMATY', '6'.repeat(41), INPOST_SHIPX_ZAPIS_KEY)).toBeNull()
+  })
+
+  it('linkSledzeniaDoMaila: 5 znaków odpada, 6 i 40 przechodzą, 41 odpada', () => {
+    expect(linkSledzeniaDoMaila('DPD', '12345')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', '123456')).toBe(`${DPD_ADRES}123456`)
+    expect(linkSledzeniaDoMaila('PACZKOMATY', '6'.repeat(40))).toBe(`https://inpost.pl/sledzenie-przesylek?number=${'6'.repeat(40)}`)
+    expect(linkSledzeniaDoMaila('PACZKOMATY', '6'.repeat(41))).toBeNull()
+  })
+
+  it('linkSledzeniaDoMaila: tylko spacje na brzegach są usuwane; spacja w środku i myślnik dają null', () => {
+    expect(linkSledzeniaDoMaila('DPD', ' 123456 ')).toBe(`${DPD_ADRES}123456`)
+    expect(linkSledzeniaDoMaila('DPD', '\t123456\n')).toBe(`${DPD_ADRES}123456`)
+    expect(linkSledzeniaDoMaila('DPD', ` ${'1'.repeat(40)} `)).toBe(`${DPD_ADRES}${'1'.repeat(40)}`)
+    expect(linkSledzeniaDoMaila('DPD', ' 12345 ')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', '123 456')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', 'PX-0000000001PL')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', '      ')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', '')).toBeNull()
+    expect(linkSledzeniaDoMaila('DPD', undefined)).toBeNull()
+  })
+
+  it('linkSledzeniaDoMaila: przewoźnik dokładnie wielkimi literami; nieznany, pusty albo brak = null', () => {
+    expect(linkSledzeniaDoMaila('INPOST_KURIER', '520000000000000000000002')).toBe('https://inpost.pl/sledzenie-przesylek?number=520000000000000000000002')
+    expect(linkSledzeniaDoMaila('DPD_EMPIK', '0000123456789A')).toBe(`${DPD_ADRES}0000123456789A`)
+    expect(linkSledzeniaDoMaila('dpd', '0000123456789A')).toBeNull()
+    expect(linkSledzeniaDoMaila('paczkomaty', '620999667762053436691541')).toBeNull()
+    expect(linkSledzeniaDoMaila('POCZTA_POLSKA', '0000123456789A')).toBeNull()
+    expect(linkSledzeniaDoMaila('ORLEN_PACZKA', '0000123456789A')).toBeNull()
+    expect(linkSledzeniaDoMaila('', '0000123456789A')).toBeNull()
+    expect(linkSledzeniaDoMaila(null, '0000123456789A')).toBeNull()
+    expect(linkSledzeniaDoMaila(undefined, '0000123456789A')).toBeNull()
+  })
+
+  it('linkSledzeniaPanelu: spacja w środku i myślnik działają tylko przy module przewoźnika, nie przy pośredniku (obecne działanie)', () => {
+    expect(linkSledzeniaPanelu('DPD', '123 456', DPD_ZAPIS_KEY)).toBe(`${DPD_ADRES}123456`)
+    expect(linkSledzeniaPanelu('DPD', '123 456', BASE_COURIER_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzeniaPanelu('DPD', 'PX-000001', DPD_ZAPIS_KEY)).toBe(`${DPD_ADRES}PX-000001`)
+    expect(linkSledzeniaPanelu('DPD', 'PX-000001', BASE_COURIER_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzeniaPanelu('DPD', '12345', DPD_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzeniaPanelu('DPD', '12345', BASE_COURIER_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzeniaPanelu('DPD', 'A'.repeat(40), BASE_COURIER_ZAPIS_KEY)).toBe(`${DPD_ADRES}${'A'.repeat(40)}`)
+    expect(linkSledzeniaPanelu('DPD', 'A'.repeat(41), BASE_COURIER_ZAPIS_KEY)).toBeNull()
+  })
+
+  it('linkSledzeniaPanelu: przesyłka ALLEGRO dostaje stronę śledzenia Allegro z reguły maila (obecne działanie)', () => {
+    expect(linkSledzenia('ALLEGRO', 'ALE0000000E5D200', ALLEGRO_WYSYLAM_ZAPIS_KEY)).toBeNull()
+    expect(linkSledzeniaPanelu('ALLEGRO', 'ALE0000000E5D200', ALLEGRO_WYSYLAM_ZAPIS_KEY)).toBe('https://allegro.pl/allegrodelivery/sledzenie-paczki?numer=ALE0000000E5D200')
+    expect(linkSledzeniaPanelu('ALLEGRO', 'ALE-0000000E5D200', ALLEGRO_WYSYLAM_ZAPIS_KEY)).toBeNull()
+  })
+})
+
 describe('numerDoMaila', () => {
   it('zastępuje id z kanału numerem ze sklepu, przedrostek zostaje', () => {
     expect(numerDoMaila('SD 122718', { externalId: '122718', channelNumber: '159076' })).toBe('SD 159076')
