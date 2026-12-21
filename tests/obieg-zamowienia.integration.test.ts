@@ -19,6 +19,8 @@ import { BRAK_TOWARU_ZK, OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK, POWOD_BRAKU_TOWARU_ZK
 import { NADANIE_CZEKA_NA_DOKUMENT, przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { nadanieCzekaNaDokument } from '@/lib/fakturownia/statusy-obiegu'
 import { requirePermission } from '@/lib/panel/kontekst'
+import { rozliczenie, zapiszPlatnosc } from '@/lib/karta/platnosci'
+import { dzienWystawienia } from '@/lib/dokumenty/platnosci'
 import { wybierzStatusFirmy } from '@/lib/panel/statusy'
 import { drukujKarty } from '@/lib/stanowisko/karty'
 import { oznaczWygasle, WAZNOSC_MS } from '@/lib/druk/zlecenia'
@@ -1095,6 +1097,15 @@ describe('Pełny obieg zamówienia ZK', () => {
     identyfikatory.orderId = orderId
     await poprawIlosc(orderId)
 
+    // biuro: zwrot różnicy za 1 szt. z karty („Zwrot różnicy”), kwota z rozliczenia karty po korekcie; bez niego PA
+    // powstałby z nadpłatą (kwota sprzed edycji większa od brutto dokumentu)
+    const poKorekcie = rozliczenie(await db.order.findUniqueOrThrow({ where: { id: orderId } }), [])
+    expect(poKorekcie.zwrotMaxGr).toBeGreaterThan(0)
+    expect(poKorekcie.zaplaconoGr - poKorekcie.zwrotMaxGr).toBe(poKorekcie.zamowienieGr)
+    const kwotaZwrotu = (poKorekcie.zwrotMaxGr / 100).toFixed(2)
+    expect(await zapiszPlatnosc(db, { orderId, rodzaj: 'ZWROT', kwota: kwotaZwrotu, metoda: 'przelew', userId, uprawnienia: new Set(['zwroty.pieniadze']) })).toEqual({ blad: null, zmiana: true })
+    expect(await db.orderPayment.findMany({ where: { orderId }, select: { kind: true, amount: true } })).toMatchObject([{ kind: 'ZWROT' }])
+
     // korekta RES w przebiegu Fakturowni, „Błąd” schodzi
     expect(await wykonaj()).toMatchObject({ korektyRes: { UTWORZONA: 1 }, bledy: [] })
     const nowyResId = (await obieg.rez())!.docId!
@@ -1131,7 +1142,9 @@ describe('Pełny obieg zamówienia ZK', () => {
     const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'system:test', secrets, fetch: async () => { throw new Error('PDF ma być zapisany w Kompletorze') } })
     expect(Buffer.from(pdf.bytes).toString()).toMatch(/^%PDF-/)
     expect(dokument).toMatchObject({ orderId, shipmentId: przesylka.id, rezId: nowyResId, saleId: String(fk.faktury[0]?.id), wzId: String(fk.dokumenty[0]?.id), pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
-    expect(fk.faktury).toMatchObject([{ number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id }])
+    // po zwrocie różnicy: zapłacono = brutto 1 szt., dzień wpłaty pierwotnej z kanału
+    expect(fk.faktury).toMatchObject([{ number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id,
+      paid: (poKorekcie.zamowienieGr / 100).toFixed(2), price_gross: (poKorekcie.zamowienieGr / 100).toFixed(2), status: 'paid', paid_date: dzienWystawienia(new Date(createdAt)) }])
     expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '1' }] }])
     expect(await obieg.rez()).toMatchObject({ docId: nowyResId, stan: 'ZWOLNIONA' })
     expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([

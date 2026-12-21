@@ -58,4 +58,20 @@ describe('Potwierdzenie płatności', () => {
     expect(() => dataWplatyDokumentu({ data, waluta: 'EUR' }, [], 2000, 'PLN')).toThrow('waluta')
     expect(() => dataWplatyDokumentu({ data }, [{ kind: 'DOPLATA', amount: 1, paidAt: new Date(data) }], 2000, 'PLN')).toThrow('Kilka wpłat')
   })
+  it('zwrot różnicy po korekcie ilości: kwota kanału − zwrot = zapłacono, dzień pierwotnej wpłaty z kanału', () => {
+    const zwrot = { kind: 'ZWROT', amount: '10.00', paidAt: new Date('2026-12-21T12:00:00Z') }
+    expect(dataWplatyDokumentu({ data, kwota: '20.00', waluta: 'PLN' }, [zwrot], 1000, 'PLN')).toBe('2026-10-14')
+  })
+  it('dopłata z karty: kwota kanału + dopłata = zapłacono; bez daty kanału dzień najwcześniejszej wpłaty z karty', () => {
+    const doplata = { kind: 'DOPLATA', amount: 5, paidAt: new Date('2026-12-20T12:00:00Z') }
+    expect(dataWplatyDokumentu({ data, kwota: '20.00' }, [doplata], 2500, 'PLN')).toBe('2026-10-14')
+    expect(dataWplatyDokumentu({ kwota: '20.00' }, [doplata], 2500, 'PLN')).toBe('2026-12-20')
+  })
+  it('niewyjaśniona różnica, brak zwrotu nadpłaty i pełny zwrot dalej wymagają sprawdzenia', () => {
+    const zwrot = (amount: string) => ({ kind: 'ZWROT', amount, paidAt: new Date(data) })
+    expect(() => dataWplatyDokumentu({ data, kwota: '20.00' }, [zwrot('5.00')], 1000, 'PLN')).toThrow('Kwota wpłaty')
+    expect(() => dataWplatyDokumentu({ data, kwota: '20.00' }, [], 1000, 'PLN')).toThrow('Kwota wpłaty')
+    expect(() => dataWplatyDokumentu({ data, kwota: '20.00' }, [zwrot('20.00')], 0, 'PLN')).toThrow('Kilka wpłat')
+    expect(() => dataWplatyDokumentu({ kwota: '20.00' }, [zwrot('10.00')], 1000, 'PLN')).toThrow('daty wpłaty')
+  })
 })
