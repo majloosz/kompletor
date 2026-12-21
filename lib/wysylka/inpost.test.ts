@@ -162,6 +162,24 @@ describe('buildShipmentPayload', () => {
     expect(() => buildShipmentPayload({ ...p, codAmount: 5001 }, ODBIORCA_ALLEGRO, ust)).toThrow(/5000 zł/)
   })
 
+  it.each([98, 99])('Allegro: Kurier24 przyjmuje %i paczek łącznie z główną i numeruje je kolejno', (ile) => {
+    const p = wyliczPrzesylkeInpost(KURIER_ALLEGRO, ustawieniaInpost({}))
+    const payload = buildShipmentPayload(p, ODBIORCA_ALLEGRO, {
+      ...ust,
+      dodatkowePaczki: Array.from({ length: ile - 1 }, () => p),
+    })
+    expect(payload['parcels']).toHaveLength(ile)
+    expect(payload['parcels']).toMatchObject(Array.from({ length: ile }, (_, i) => ({ id: String(i + 1) })))
+  })
+
+  it('Allegro: Kurier24 odrzuca 100 paczek łącznie z główną', () => {
+    const p = wyliczPrzesylkeInpost(KURIER_ALLEGRO, ustawieniaInpost({}))
+    expect(() => buildShipmentPayload(p, ODBIORCA_ALLEGRO, {
+      ...ust,
+      dodatkowePaczki: Array.from({ length: 99 }, () => p),
+    })).toThrow(/ShipX obsługuje maksymalnie 99 paczek/)
+  })
+
   it('paczkomat: szablon, punkt docelowy, sposób nadania, odbiorca tylko w treści', () => {
     const parcel = wyliczPrzesylkeInpost({ ...PACZKOMAT, gabaryt: 'INPOST_B' }, ustawieniaInpost({}))
     const b = buildShipmentPayload(parcel, ODBIORCA, ust)
