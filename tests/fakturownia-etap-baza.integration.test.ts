@@ -54,6 +54,33 @@ describe('Fakturownia: ograniczenia etapu dokumentu (KOMP-16)', () => {
     expect(await db.fakturowniaDokument.findMany({ where: { orderId: a.orderId } })).toMatchObject([{ shipmentId: a.shipmentId, rezId: '49', state: 'OCZEKUJE_NA_WZ' }])
   })
 
+  // Decyzja Miłosza 21.12.2026 (luka opisana w PR #79): poza obiegiem ZK dokument blokują tylko braki otwarte. Brak
+  // cofnięty („Jednak jest”, RESOLVED) albo zamknięty korektą ilości (CANCELLED) nie zatrzymuje „Generowania dokumentu”.
+  it('poza obiegiem ZK braki zamknięte (cofnięty, anulowany) nie blokują dokumentu, otwarty blokuje', async () => {
+    const api = new KlientFakturowni({ subdomena: 'przyklad', token: 'test', minIntervalMs: 0, proby: 1, fetch: async (url) => {
+      const adres = new URL(String(url))
+      if (adres.pathname === '/warehouse_documents/61.json') return Response.json({ id: 61, kind: 'res', warehouse_id: 30115 })
+      return Response.json(adres.searchParams.get('page') === '1' ? [{ id: 1061, warehouse_document_id: 61, product_id: 101, quantity: 2 }] : [])
+    } })
+    const a = await przygotuj('61', db, kluczKontaFakturowni(api))
+    await db.shipment.update({ where: { id: a.shipmentId }, data: {
+      trackingNumber: '630123456789012345678961', labelFormat: 'PDF', labelFetchedAt: new Date(),
+      labelCiphertext: Buffer.from([8]), labelIv: Buffer.alloc(12), labelAuthTag: Buffer.alloc(16), labelKeyVersion: 1,
+    } })
+    const linia = await db.orderLine.findFirstOrThrow({ where: { orderId: a.orderId }, select: { id: true, productId: true } })
+    const brak = (state: 'OPEN' | 'RESOLVED' | 'CANCELLED') => db.shortage.create({ data: { orderId: a.orderId, orderLineId: linia.id, productId: linia.productId!, qtyBase: 1, state } })
+    const zapisz = () => zapiszOczekiwanieNaDokument(db, api, a.orderId, 30115, ['BOMBKA-61'], new Map([['bombka-61', 101]]))
+    const otwarty = await brak('OPEN')
+    expect(await zapisz()).toBe(false)
+    expect(await db.fakturowniaDokument.count({ where: { orderId: a.orderId } })).toBe(0)
+    // „Jednak jest”: brak cofnięty; drugi brak zamknięty korektą ilości
+    await db.shortage.update({ where: { id: otwarty.id }, data: { state: 'RESOLVED', resolvedAt: new Date() } })
+    await brak('CANCELLED')
+    expect(await zapisz()).toBe(true)
+    expect(await zapisz()).toBe(false)
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId: a.orderId } })).toMatchObject([{ shipmentId: a.shipmentId, rezId: '61', state: 'OCZEKUJE_NA_WZ' }])
+  })
+
   it('wiąże rezerwację i przesyłkę z tym samym zamówieniem i paczką', async () => {
     const a = await przygotuj('41')
     const b = await przygotuj('42')

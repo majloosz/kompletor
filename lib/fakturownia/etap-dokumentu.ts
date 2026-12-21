@@ -5,7 +5,7 @@ import { kluczBlokadyPrzesylki } from '../rdzen/brakuje'
 import { lockOrder } from '../rdzen/przejscia'
 import { advisoryLock, runTx, type Tx } from '../rdzen/stan'
 import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
-import { mapujPozycjeZk, stanObieguZk } from './obieg-zk'
+import { BRAKI_OTWARTE, mapujPozycjeZk, stanObieguZk } from './obieg-zk'
 import { odczytajGotowosc } from './oczekiwanie-na-dokument'
 import { pozycjePelnejPaczki } from './pelna-paczka'
 import { paczkaOdlozona } from '../wysylka/druk-paczki'
@@ -41,7 +41,9 @@ export async function zapiszOczekiwanieNaDokument(db: PrismaClient, api: KlientF
     } else {
       const [rezerwacje, braki, produkty] = await Promise.all([
         tx.reservation.findMany({ where: { orderId }, select: { orderLineId: true, productId: true, warehouseId: true, qtyBase: true, state: true } }),
-        tx.shortage.count({ where: { orderId } }),
+        // tylko braki otwarte (decyzja Miłosza 21.12.2026): brak cofnięty przed spakowaniem („Jednak jest”) albo
+        // zamknięty korektą ilości nie blokuje dokumentu; paczkę niepełną i tak odrzuca `pozycjePelnejPaczki`
+        tx.shortage.count({ where: { orderId, state: { in: BRAKI_OTWARTE } } }),
         tx.product.findMany({ where: { id: { in: linie.flatMap((l) => l.productId ? [l.productId] : []) } }, select: { id: true, sku: true, kind: true, unit: true } }),
       ])
       lokalnyMagazynId = rezerwacje.find((r) => r.state === 'ACTIVE')?.warehouseId

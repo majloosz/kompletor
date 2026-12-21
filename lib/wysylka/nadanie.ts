@@ -30,7 +30,7 @@ import { AdapterConfigError, deriveReference, type AdapterRegistry } from '../ad
 import { executeWrite } from '../adaptery/zapis'
 import { organizationIdOf } from '../db'
 import { kluczAutomatycznejEtykiety, prefiksRecznejEtykiety } from '../druk/klucz-etykiety'
-import { stanObieguZk } from '../fakturownia/obieg-zk'
+import { OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK, POWOD_BRAKU_TOWARU_ZK, stanObieguZk } from '../fakturownia/obieg-zk'
 import { ZNACZNIK_ZAWIESZENIA } from '../integracje/oslona'
 import { ETYKIETA_USUNIETA, zaszyfrujEtykiete } from '../klienci/etykieta'
 import { BladSzyfruKlienta, KOMUNIKAT_BRAK_KLUCZA } from '../klienci/szyfr'
@@ -248,6 +248,9 @@ export async function bramkaTrybu(
 async function powodNadaniaZk(db: Db | Tx, orderId: string, status: OrderStatus): Promise<string | null> {
   const zk = await stanObieguZk(db, orderId)
   if (!zk) return null
+  // brak towaru nie blokuje nadania w żadnym trybie (decyzja Miłosza 21.12.2026: „zawsze można nadać”); zostaje
+  // komunikat po utworzeniu przesyłki (`OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK`), „Błąd” i alert do korekty ilości
+  if (zk.powod === POWOD_BRAKU_TOWARU_ZK) return null
   if (zk.powod) return zk.powod
   return status === 'SPAKOWANE' ? null : 'ZK: przed nadaniem spakuj zamówienie.'
 }
@@ -785,6 +788,8 @@ async function zakonczUtworzona(
   const proc = s.extraNo > 0 || zk ? null : await poUtworzeniuEtykiety(db, { orderId: s.orderId, actorId, numer: numer.numer, now })
   const st = proc === null ? null : proc.obsluzone ? proc.info : await doWyslania(db, s.orderId, actorId, numer.numer)
   if (st) info.push(st)
+  // nadanie mimo braku towaru w obiegu ZK (decyzja 21.12.2026): przesyłka powstaje, operator dostaje ostrzeżenie
+  if (zk && zk.powod === POWOD_BRAKU_TOWARU_ZK) info.push(OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK)
   const e = await pobierzEtykiete(db, w.id, { ...o.deps, adapter })
   if (e.blad) info.push(e.blad)
   if (o.uwaga) info.unshift(o.uwaga)

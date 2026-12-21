@@ -15,7 +15,7 @@ import { pollAccount } from '@/lib/cien/odczyt-zamowien'
 import { zapiszZKanalu } from '@/lib/klienci/zapis'
 import { pdfFakturyZamowienia } from '@/lib/dokumenty/pdf'
 import { przebiegFakturowni } from '@/lib/fakturownia/zadanie'
-import { BRAK_TOWARU_ZK, POWOD_BRAKU_TOWARU_ZK, stanObieguZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/obieg-zk'
+import { BRAK_TOWARU_ZK, OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK, POWOD_BRAKU_TOWARU_ZK, stanObieguZk, ZDARZENIE_STATUSU_ZK } from '@/lib/fakturownia/obieg-zk'
 import { NADANIE_CZEKA_NA_DOKUMENT, przebiegZapisuKanalow } from '@/lib/kanaly/zapis-host'
 import { nadanieCzekaNaDokument } from '@/lib/fakturownia/statusy-obiegu'
 import { requirePermission } from '@/lib/panel/kontekst'
@@ -253,12 +253,12 @@ async function potwierdzRezerwacje(obieg: Obieg) {
   return rez!.docId!
 }
 
-/** Zbieranie, karta i skan na stanowisku: okno z jedną pozycją 2 szt., dane do „Spakowano”. */
-async function otworzNaStanowisku(obieg: Obieg) {
+/** Zbieranie, karta i skan na stanowisku: okno z jedną pozycją (domyślnie 2 szt.), dane do „Spakowano”. */
+async function otworzNaStanowisku(obieg: Obieg, ilosc = 2) {
   await moveOrder(db, obieg.orderId, 'ZBIERANIE', { actorId: `user:${userId}` })
   const { wydruki } = await drukujKarty(db, [obieg.orderId], { userId, nazwa: 'Magazyn' })
   const ekran = await skanujKarte(`]C1${wydruki[0]!.kod}\r\n`, false)
-  expect(ekran).toMatchObject({ typ: 'ok', zamowienie: { id: obieg.orderId, tryb: 'PRACA', pozycje: [{ sku: SKU, ilosc: 2 }] } })
+  expect(ekran).toMatchObject({ typ: 'ok', zamowienie: { id: obieg.orderId, tryb: 'PRACA', pozycje: [{ sku: SKU, ilosc }] } })
   if (ekran.typ !== 'ok') throw new Error('Zamówienie nie otworzyło się na stanowisku')
   const dane = { drillId: ekran.cwiczenie.drillId, wynik: 'SPAKOWANE' as const, gabaryt: gabarytyDla(ekran.zamowienie.carrier)[0]!, uwagiOdhaczone: true }
   return { dane, klucz: ekran.zamowienie.pozycje[0]!.klucz }
@@ -298,6 +298,34 @@ async function przygotujDruk() {
   const kolejka = () => zadanie(fetch, st.token, 'GET', `/api/druk/zlecenia?stanowisko=${st.code}`).then(r => r.json())
   await raportStanu(fetch, st.token, st.code, ['A4', 'TERMICZNA_1', 'TERMICZNA_2'].map(rola => drukarka(rola)))
   return { ...st, raport, kolejka, plik: (id: string) => zadanie(fetch, st.token, 'GET', `/api/druk/pliki/${id}`).then(r => r.text()) }
+}
+
+/**
+ * Obieg ZK Base Courier do braku 1 z 2 szt. po potwierdzonym RES (decyzja 19.12.2026, 17:00): „Na półce nie było”
+ * na stanowisku daje „Błąd” z przyczyną braku. `przed` = status firmy sprzed braku.
+ */
+async function brakTowaruPoRes() {
+  await db.orderStatusDef.createMany({ data: [
+    { key: 'ZK', name: 'ZK', baseStatus: 'DO_REALIZACJI' },
+    { key: 'BLAD', name: 'Błąd', baseStatus: 'DO_REALIZACJI' },
+    { key: 'GENEROWANIE_DOKUMENTU', name: 'Generowanie dokumentu', baseStatus: 'SPAKOWANE' },
+  ] })
+  const obieg = await uruchom('Woo Base Courier PA')
+  const resId = await potwierdzRezerwacje(obieg)
+  const { dane, klucz } = await otworzNaStanowisku(obieg)
+  const przed = (await db.order.findUniqueOrThrow({ where: { id: obieg.orderId }, select: { companyStatus: true } })).companyStatus
+  const brak = await zapiszBrak(dane.drillId, klucz, 1)
+  expect(brak).toMatchObject({ ok: true, wynik: { ilosc: 1, doZebrania: [{ klucz, ilosc: 1 }] } })
+  expect(await db.order.findUniqueOrThrow({ where: { id: obieg.orderId } })).toMatchObject({ status: 'ZBIERANIE', companyStatus: 'BLAD' })
+  return { obieg, resId, dane, klucz, przed }
+}
+
+/** Korekta ilości przez biuro istniejącym mechanizmem karty: „Przerwij zbieranie”, potem ilość pozycji 2 → 1 (brak CANCELLED). */
+async function poprawIlosc(orderId: string) {
+  await cancelPicking(db, orderId, { actorId: `user:${userId}` })
+  const linia = await db.orderLine.findFirstOrThrow({ where: { orderId, removed: false }, select: { id: true } })
+  expect(await changeLineQty(db, orderId, linia.id, 1, { actorId: `user:${userId}` })).toEqual({ reserved: 0, short: 0 })
+  expect(await db.shortage.findMany({ where: { orderId }, select: { state: true } })).toEqual([{ state: 'CANCELLED' }])
 }
 
 function zapiszWynikProby(scenariusz: Scenariusz, wynik: 'zaliczony' | 'błąd', identyfikatory: Record<string, string | null>) {
@@ -987,15 +1015,10 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ outcome: null })
     expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'OPEN', qtyBase: 1 }])
 
-    // nadanie z guzika odmawia z tą samą przyczyną: bez przesyłki, etykiety, druku i zapytań do Base Courier
-    const druk = await przygotujDruk()
-    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: expect.stringContaining('Brak towaru przy kompletacji') })
-    expect(await db.shipment.count({ where: { orderId } })).toBe(0)
-    expect(await zleceniaDruku(orderId)).toEqual([])
-    expect(bc.calls).toEqual([])
+    // nadanie mimo braku (decyzja 21.12.2026, brak nie blokuje nadania): osobny test „nie blokuje nadania z guzika” niżej
 
-    // przebieg Fakturowni: bez PA/FS, WZ i zwolnienia RES, „Błąd” zostaje (czeka na biuro)
-    expect(await wykonaj()).toMatchObject({ bledy: [] })
+    // przebieg Fakturowni: bez PA/FS, WZ, zwolnienia ani korekty RES (brak otwarty), „Błąd” zostaje (czeka na biuro)
+    expect(await wykonaj()).toEqual(expect.objectContaining({ korektyRes: {}, bledy: [] }))
     expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
     expect(fk.faktury).toHaveLength(0)
     expect(fk.dokumenty).toMatchObject([{ id: Number(resId), kind: 'res' }])
@@ -1014,21 +1037,148 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(await db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { qtyBase: true } })).toEqual([{ qtyBase: 1 }])
     expect(await stockOf(db, obieg.productId)).toMatchObject({ reserved: 1 })
 
-    // RES w Fakturowni jest dalej na 2 szt.: do jego korekty pakowanie i nadanie czekają, „Błąd” zostaje, bez przesyłki
+    // przed przebiegiem Fakturowni RES jest jeszcze na 2 szt.: pakowanie czeka, „Błąd” zostaje
     expect(await stanObieguZk(db, orderId)).toMatchObject({ stan: 'OCZEKUJE', powod: expect.stringMatching(/różnią się od potwierdzonego RES/) })
     expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: 'BLAD' })
+
+    // korekta RES (decyzja 21.12.2026): przebieg zwalnia stary RES na 2 szt. (DELETE) i zakłada nowy na 1 szt. z tym samym
+    // numerem, „Błąd” schodzi do poprzedniego statusu, alert braku zamknięty
+    expect(await wykonaj()).toMatchObject({ korektyRes: { UTWORZONA: 1 }, bledy: [] })
+    const nowyRes = (await obieg.rez())!
+    expect(nowyRes).toMatchObject({ stan: 'AKTYWNA', docId: expect.any(String), lastError: null, pozycje: { '101': 1 } })
+    expect(nowyRes.docId).not.toBe(resId)
+    identyfikatory.resId = nowyRes.docId
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+    expect(fk.dokumenty).toMatchObject([{ id: Number(nowyRes.docId), kind: 'res', number: `REZ/${orderId}`, warehouse_actions: [{ product_id: 101, quantity: 1 }] }])
+    expect(await stanObieguZk(db, orderId)).toMatchObject({ stan: 'POTWIERDZONA', powod: null })
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: przed })
+    expect(await db.alert.count({ where: { ref: orderId, kind: BRAK_TOWARU_ZK, closedAt: null } })).toBe(0)
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []).not.toContainEqual(expect.objectContaining({ powod: POWOD_BRAKU_TOWARU_ZK }))
+
+    // ponowny przebieg: bez drugiej korekty, bez przesyłki
+    expect(await wykonaj()).toEqual(expect.objectContaining({ korektyRes: {}, bledy: [] }))
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toHaveLength(1)
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/warehouse_documents.json'])
     expect(await db.shipment.count({ where: { orderId } })).toBe(0)
     expect(bc.calls).toEqual([])
     await expectInvariants(db)
     zapiszWynikProby('Częściowa paczka', 'zaliczony', identyfikatory)
   }, 60_000)
 
-  // Luka (plan 1.1, decyzja 19.12.2026, 17:00): po korekcie ilości przez biuro RES w Fakturowni zostaje na pierwotną ilość
-  // (`zarezerwuj` przy AKTYWNA zwraca JUZ_JEST, `stanObieguZk` → „różnią się od potwierdzonego RES”). Do dopisania, gdy
-  // powstanie korekta RES: po zmianie 2 → 1 szt. RES na 1 szt., „Błąd” schodzi (`przejdzDoRealizacji`), skan i
-  // „Spakowano” 1 szt., nadanie Base Courier guzikiem z drukiem, „Generowanie dokumentu”, PA i WZ na 1 szt., PDF
-  // w Kompletorze, zwolnienie RES przed dokumentem końcowym, „Wysłane”, numer i „completed” do Woo raz, bez duplikatów.
-  it.todo('brak towaru w obiegu ZK: po korekcie ilości na 1 szt. pełny obieg Base Courier do „Wysłane” z PA/WZ na 1 szt. i zwolnieniem RES przed dokumentem (czeka na korektę RES po zmianie ilości)')
+  // Pełny obieg po korekcie ilości (decyzja 21.12.2026, dawne `it.todo`): brak 1 z 2 szt. → „Błąd” → biuro poprawia
+  // ilość na 1 szt. → RES koryguje się sam (stary DELETE, nowy na 1 szt.) → „Błąd” schodzi → skan i „Spakowano” 1 szt.
+  // → nadanie Base Courier guzikiem z drukiem → PA i WZ na 1 szt., PDF w Kompletorze, zwolnienie nowego RES przed
+  // dokumentem → „Wysłane”, „completed” i numer do Woo raz, bez duplikatów.
+  it('brak towaru w obiegu ZK: po korekcie ilości na 1 szt. RES koryguje się sam i pełny obieg Base Courier do „Wysłane” z PA/WZ na 1 szt. i zwolnieniem RES przed dokumentem', async () => {
+    const identyfikatory: Record<string, string | null> = { externalId: WO_ID }
+    onTestFailed(() => zapiszWynikProby('Częściowa paczka', 'błąd', identyfikatory))
+    const { obieg, resId, przed } = await brakTowaruPoRes()
+    const { orderId, status, wykonaj, paczka, fk, bc, shipx, woo } = obieg
+    identyfikatory.orderId = orderId
+    await poprawIlosc(orderId)
+
+    // korekta RES w przebiegu Fakturowni, „Błąd” schodzi
+    expect(await wykonaj()).toMatchObject({ korektyRes: { UTWORZONA: 1 }, bledy: [] })
+    const nowyResId = (await obieg.rez())!.docId!
+    expect(nowyResId).not.toBe(resId)
+    identyfikatory.resId = nowyResId
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: przed })
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 10, reserved: 1 })
+
+    // magazyn: nowa karta, okno z 1 szt., „Spakowano” 1 szt.
+    const { dane, klucz } = await otworzNaStanowisku(obieg, 1)
+    identyfikatory.pakowanieId = dane.drillId
+    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: true, wynik: { wynik: 'SPAKOWANE' } })
+    expect(await status()).toBe('SPAKOWANE')
+    expect(await db.packDrill.findUnique({ where: { id: dane.drillId } })).toMatchObject({ orderId, outcome: 'SPAKOWANE', lines: [{ p: obieg.productId, q: 1, zebrane: 1 }] })
+
+    // nadanie Base Courier: etykieta i zlecenie druku przy pierwszym kliknięciu, bez ostrzeżenia o braku, ponowienie bez duplikatów
+    const druk = await przygotujDruk()
+    const pierwsze = await nadaj(orderId, druk.id)
+    expect(pierwsze).toMatchObject({ blad: null, druk: { id: expect.any(String) } })
+    expect(pierwsze.info ?? '').not.toContain(OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK)
+    const printId = pierwsze.druk!.id
+    const przesylka = await paczka()
+    Object.assign(identyfikatory, { shipmentId: przesylka.id, numerNadania: przesylka.trackingNumber, operatorPrzesylkiId: przesylka.externalRef, printId })
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', adapterKey: 'basecourier.zapis.v1', trackingNumber: expect.any(String) })
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null, druk: { id: printId } })
+    expect(bc.calls.map(c => c.endpoint)).toEqual(['createOrderV2.json', 'getWaybill.json'])
+    expect((await druk.raport(printId, { wynik: 'OK', drukarka: 'Termiczna testowa' })).ok).toBe(true)
+
+    // sprzedaż: PA i WZ na 1 szt., PDF w Kompletorze, nowy RES zwolniony przed dokumentem, „Wysłane”
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(await status()).toBe('WYSLANE')
+    const dokument = await db.fakturowniaDokument.findFirstOrThrow({ where: { orderId } })
+    Object.assign(identyfikatory, { saleId: dokument.saleId, wzId: dokument.wzId })
+    const pdf = await pdfFakturyZamowienia(db, orderId, { actorId: 'system:test', secrets, fetch: async () => { throw new Error('PDF ma być zapisany w Kompletorze') } })
+    expect(Buffer.from(pdf.bytes).toString()).toMatch(/^%PDF-/)
+    expect(dokument).toMatchObject({ orderId, shipmentId: przesylka.id, rezId: nowyResId, saleId: String(fk.faktury[0]?.id), wzId: String(fk.dokumenty[0]?.id), pdfSavedAt: expect.any(Date), completedAt: expect.any(Date) })
+    expect(fk.faktury).toMatchObject([{ number: pdf.numer, kind: 'receipt', warehouse_document_id: fk.dokumenty[0]?.id }])
+    expect(fk.dokumenty).toMatchObject([{ kind: 'wz', warehouse_actions: [{ product_id: 101, quantity: '1' }] }])
+    expect(await obieg.rez()).toMatchObject({ docId: nowyResId, stan: 'ZWOLNIONA' })
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([
+      { metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` },
+      { metoda: 'DELETE', sciezka: `/warehouse_documents/${nowyResId}.json` },
+    ])
+    const rozchody = await obieg.wydane()
+    expect(rozchody).toMatchObject([{ productId: obieg.productId, deltaPhysical: -1 }])
+
+    // zapis do Woo po dokumencie: „completed” i notatka z numerem przesyłki, raz
+    let minuty = 0
+    const zapisy = () => przebiegZapisuKanalow(db, { registry, secrets, fetch: obieg.transport.fetch, http, now: new Date(Date.now() + (minuty += 10) * 60_000) })
+    await zapisy()
+    await zapisy()
+    expect(woo.zmianyStatusu.filter(s => s === 'completed')).toHaveLength(1)
+    expect(woo.notatki.filter(n => n.note.includes(przesylka.trackingNumber!))).toHaveLength(1)
+
+    // ponowiony przebieg: ta sama przesyłka, dokument, rozchód i zlecenie druku
+    expect((await wykonaj()).bledy).toEqual([])
+    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(shipx.shipments).toEqual([])
+    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
+    expect(await obieg.wydane()).toEqual(rozchody)
+    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 0 })
+    await expectInvariants(db)
+    zapiszWynikProby('Częściowa paczka', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
+  }, 60_000)
+
+  // Nadanie mimo braku (decyzja Miłosza 21.12.2026: żadnych blokad nadania, co najwyżej komunikat). W obu trybach
+  // (`NADANIE_BEZ_BLOKAD` 0 i 1) przycisk tworzy przesyłkę i zlecenie druku, odpowiedź niesie ostrzeżenie o braku.
+  // „Błąd” i alert braku zostają do korekty ilości; „Spakowano” częściowe dalej odrzucone (obieg ZK: dokument tylko
+  // dla pełnej paczki zgodnej z RES), więc bez PA/FS, WZ i zwolnienia RES. Ponowne kliknięcie nie tworzy drugiej przesyłki.
+  it.each(['0', '1'] as const)('brak towaru w obiegu ZK nie blokuje nadania z guzika (NADANIE_BEZ_BLOKAD=%s): przesyłka z ostrzeżeniem, „Błąd” i alert zostają, bez dokumentu', async (tryb) => {
+    vi.stubEnv('NADANIE_BEZ_BLOKAD', tryb)
+    const { obieg, resId, dane, klucz } = await brakTowaruPoRes()
+    const { orderId, status, wykonaj, paczka, fk, bc } = obieg
+    const druk = await przygotujDruk()
+    const pierwsze = await nadaj(orderId, druk.id)
+    expect(pierwsze).toMatchObject({ blad: null, info: expect.stringContaining(OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK) })
+    const przesylka = await paczka()
+    expect(przesylka).toMatchObject({ state: 'UTWORZONA', adapterKey: 'basecourier.zapis.v1', trackingNumber: expect.any(String) })
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(await nadaj(orderId, druk.id)).toMatchObject({ blad: null })
+    expect(bc.ile('createOrderV2.json')).toBe(1)
+    expect(await db.shipment.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: przesylka.id }])
+
+    // informacja do korekty zostaje: „Błąd”, alert i sprawa w „Wymaga działania”; brak dalej otwarty
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'ZBIERANIE', companyStatus: 'BLAD' })
+    expect(await db.alert.count({ where: { ref: orderId, kind: BRAK_TOWARU_ZK, closedAt: null } })).toBe(1)
+    expect((await sprawyObieguNaZadanie(db)).get(orderId)?.sprawy ?? []).toContainEqual(expect.objectContaining({ rodzaj: 'res', powod: POWOD_BRAKU_TOWARU_ZK }))
+    expect(await db.shortage.findMany({ where: { orderId }, select: { state: true, qtyBase: true } })).toEqual([{ state: 'OPEN', qtyBase: 1 }])
+
+    // „Spakowano” częściowe dalej odrzucone; przebieg Fakturowni bez dokumentu, WZ i zwolnienia RES
+    expect(await zapiszWynik({ ...dane, zebrane: { [klucz]: 1 } })).toMatchObject({ ok: false, komunikat: expect.stringContaining('Brak towaru przy kompletacji') })
+    expect(await status()).toBe('ZBIERANIE')
+    expect(await wykonaj()).toEqual(expect.objectContaining({ korektyRes: {}, bledy: [] }))
+    expect(await db.fakturowniaDokument.count({ where: { orderId } })).toBe(0)
+    expect(fk.faktury).toHaveLength(0)
+    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([])
+    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'AKTYWNA' })
+    expect(await obieg.wydane()).toEqual([])
+  }, 60_000)
 
   // Plan 1.2 (moment sprzedaży, decyzja Miłosza z 18.12.2026): PA/FS po spakowaniu całej paczki, nadaniu i pobraniu etykiety
   // z numerem, nie po fizycznym wydruku. Agent Windows potwierdza tylko przyjęcie zlecenia, więc wynik druku (brak, BLAD,

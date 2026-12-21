@@ -26,8 +26,11 @@ export async function czyZamowienieWObieguZk(db: Db | Tx, o: ZamowienieZk, u: Us
 export type PozycjaZk = { id: string; sku: string; tysiaczne: number }
 export type PelnePozycjeZk = { pozycje: PozycjaZk[]; lokalnyMagazynId: string | null; migawka: string }
 
-/** Braki, na które paczka jeszcze czeka (przed spakowaniem). */
-const BRAKI_OTWARTE: ShortageState[] = ['OPEN', 'SHIP_LATER']
+/**
+ * Braki otwarte: paczka jeszcze czeka na towar (przed spakowaniem). Brak cofnięty („Jednak jest”, RESOLVED) albo
+ * zamknięty korektą ilości (CANCELLED) już nie wstrzymuje obiegu ani dokumentu (decyzja Miłosza 21.12.2026).
+ */
+export const BRAKI_OTWARTE: ShortageState[] = ['OPEN', 'SHIP_LATER']
 
 export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<PelnePozycjeZk | { powod: string }> {
   const [linie, rezerwacje, brak] = await Promise.all([
@@ -109,14 +112,17 @@ export function flagiPotwierdzeniaZk(o: Pick<Order, 'flags'>, migawka: string, d
 export const BRAK_TOWARU_ZK = 'BRAK_TOWARU_ZK'
 /**
  * Przyczyna statusu „Błąd” przy braku towaru w obiegu ZK (decyzja Miłosza 19.12.2026, 17:00): bez paczki częściowej,
- * bez ręcznego domykania. Biuro poprawia ilości na dostępne, potem zwykły tok do dokumentu i „Wysłane”.
+ * bez ręcznego domykania. Biuro poprawia ilości na dostępne, potem RES koryguje się sam (`skorygujRezerwacjeZk`,
+ * decyzja 21.12.2026) i zwykły tok do dokumentu i „Wysłane”. Nadania brak nie blokuje (decyzja 21.12.2026).
  */
-export const POWOD_BRAKU_TOWARU_ZK = 'Brak towaru przy kompletacji. Paczki nie spakujesz ani nie nadasz, dopóki biuro nie poprawi ilości zamówienia na te, które są na stanie (Przerwij zbieranie, potem zmiana ilości pozycji). Po korekcie zamówienie wraca do zwykłego toku: pakowanie, nadanie, dokument sprzedaży i „Wysłane”.'
+export const POWOD_BRAKU_TOWARU_ZK = 'Brak towaru przy kompletacji. Paczki nie spakujesz, dopóki biuro nie poprawi ilości zamówienia na te, które są na stanie (Przerwij zbieranie, potem zmiana ilości pozycji). Po korekcie rezerwacja RES w Fakturowni poprawi się sama, a zamówienie wróci do zwykłego toku: pakowanie, nadanie, dokument sprzedaży i „Wysłane”.'
+/** Komunikat po nadaniu mimo braku towaru w obiegu ZK (decyzja Miłosza 21.12.2026: brak nie blokuje nadania). */
+export const OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK = 'Uwaga: zamówienie ma brak towaru (status „Błąd”). Przesyłka powstała mimo braku. Dokument sprzedaży powstanie dopiero po korekcie ilości przez biuro i spakowaniu.'
 /** Zdarzenie zmiany statusu firmy w obiegu ZK (statusy-obiegu.ts). */
 export const ZDARZENIE_STATUSU_ZK = 'STATUS_OBIEGU_ZK'
 const POWOD_COFNIECIA_BRAKU_ZK = 'Brak towaru cofnięty („Jednak jest”). Cały towar zgodny z RES, zamówienie wraca do toku.'
 /** Etapy przed spakowaniem: tu brak towaru wstrzymuje obieg ZK (po spakowaniu brak już nie wchodzi, `markMissingInTx`). */
-const PRZED_SPAKOWANIEM_ZK: readonly string[] = ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE']
+export const PRZED_SPAKOWANIEM_ZK: readonly string[] = ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE']
 
 /**
  * Brak towaru zgłoszony przy kompletacji (stanowisko, transakcja „Na półce nie było”) w obiegu ZK z potwierdzonym RES:
