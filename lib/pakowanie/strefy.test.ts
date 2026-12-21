@@ -204,7 +204,7 @@ describe('sortowanie, nazwa i kolor strefy', () => {
       { sortOrder: 0, name: 'Żurawie' },
     ]
     expect(sortZones(wejscie).map((d) => d.name)).toEqual(['Żurawie', 'Czarny', 'Ćma', 'Lody', 'Łąka'])
-    expect(wejscie[0].name).toBe('Łąka')
+    expect(wejscie[0]?.name).toBe('Łąka')
   })
 
   it('nieznany klucz: nazwa to sam klucz, kolor szary', () => {
