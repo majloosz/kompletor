@@ -11,6 +11,7 @@ import type { PrismaClient } from '@prisma/client'
 import { organizationIdOf } from '@/lib/db'
 import { warsawRanges } from '@/lib/panel/dane'
 import { brakJednakWPaczceInTx, cofnijBrakNaPolceInTx, markMissingInTx, ShortageActionError } from '@/lib/rdzen/brakuje'
+import { oznaczBrakTowaruZkTx, zdejmijBrakTowaruZkTx } from '@/lib/fakturownia/obieg-zk'
 import { moveOrderInTx } from '@/lib/rdzen/przejscia'
 import { blokadaPakowaniaFakturaBl } from '@/lib/rdzen/faktura-bl'
 import { PackError, packOrderInTx } from '@/lib/rdzen/rozchod'
@@ -569,6 +570,9 @@ async function brakNaprawde(db: Db, d: { id: string; orderId: string }, z: Zamow
       throw e
     }
     const zestawPoza = rdzen.zestaw && rdzen.units > 0
+    // obieg ZK z potwierdzonym RES (decyzja Miłosza 19.12.2026, 17:00): brak → „Błąd” z przyczyną, bez paczki częściowej;
+    // „Spakowano” i nadanie czekają, aż biuro poprawi ilości
+    await oznaczBrakTowaruZkTx(tx, d.orderId, `user:${a.userId}`)
     if (jest) {
       await tx.packDrillFix.update({ where: { id: jest.id }, data: { qtyBase: a.ilosc } })
       return { fixId: jest.id, ilosc: a.ilosc, zestawPoza }
@@ -630,6 +634,8 @@ async function cofnijBrakNaprawde(db: Db, d: { id: string; orderId: string }, a:
       where: { orderId: d.orderId, orderLineId: fix.orderLineId, productId: fix.productId, closedBy: ZAPIS_PRACA, state: { not: 'WITHDRAWN' } },
       data: { state: 'WITHDRAWN', withdrawnAt: now, withdrawnBy: a.userId },
     })
+    // obieg ZK: „Błąd” z braku towaru schodzi, gdy cały towar znów zgadza się z RES
+    await zdejmijBrakTowaruZkTx(tx, d.orderId)
     return r.units
   })
   const [po] = await wczytajZamowienia(db, [d.orderId])

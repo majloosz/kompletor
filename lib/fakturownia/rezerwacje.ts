@@ -5,7 +5,7 @@ import { lockOrder } from '../rdzen/przejscia'
 import { alert, runTx, type Tx } from '../rdzen/stan'
 import { indeksTowarow } from './katalog'
 import { kluczKontaFakturowni, type KlientFakturowni } from './klient'
-import { czyZamowienieWObieguZk, dowodZk, flagiPotwierdzeniaZk, kanalObieguZk, mapujPozycjeZk, obiegZkWlaczony, pelnePozycjeZk } from './obieg-zk'
+import { BRAK_TOWARU_ZK, czyZamowienieWObieguZk, dowodZk, flagiPotwierdzeniaZk, kanalObieguZk, mapujPozycjeZk, obiegZkWlaczony, pelnePozycjeZk, PRZED_SPAKOWANIEM_ZK } from './obieg-zk'
 import { FAKTUROWNIA_KEY, identyfikatorFakturowni, normalizujSku, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
 
 export const numerRezerwacji = (orderId: string) => `REZ/${orderId}`
@@ -301,6 +301,102 @@ export async function zwolnij(db: PrismaClient, api: KlientFakturowni, orderId: 
     const r = await tx.fakturowniaRezerwacja.updateMany({ where: { orderId, docId, stan: 'ZWALNIANIE' }, data: { stan: 'ZWOLNIONA', lastError: null } })
     return r.count ? 'ZWOLNIONA' : 'JUZ_ZWOLNIONA'
   })
+}
+
+/** Ślad korekty RES w `lastError` wiersza (widać go w „Wymaga działania” i na banerze ZK, dopóki nowy RES nie powstanie). */
+export const KOREKTA_RES_W_TOKU = 'Korekta RES po zmianie ilości: zwalniam poprzednią rezerwację w Fakturowni, potem Kompletor założy nową na poprawione pozycje.'
+const KOREKTA_RES_ZWOLNIONA = 'Korekta RES po zmianie ilości: poprzednia rezerwacja zwolniona, Kompletor zakłada nową na poprawione pozycje.'
+
+export type WynikKorektyRezerwacji = WynikRezerwacji | 'NIE_DOTYCZY'
+
+/**
+ * Korekta RES w obiegu ZK po zmianie ilości przez biuro (decyzja Miłosza 21.12.2026): brak towaru → „Błąd” → biuro
+ * zmienia ilości („Przerwij zbieranie”, `changeLineQty`) → stary RES (`REZ/<id>`) jest zwalniany (DELETE w Fakturowni,
+ * ta sama kontrola dokumentu co przy anulowaniu: numer, magazyn, brak powiązań, ilości zgodne z zapisem) → wiersz
+ * wraca do stanu „do ponowienia” (BLAD bez dokumentu) → `zarezerwuj` zakłada nowy RES na poprawione pozycje z nową
+ * migawką. „Błąd” zdejmuje potem worker (`przejdzDoRealizacji`) jak po każdym potwierdzonym RES. Nie buduje
+ * równoległego zapisu: zwolnienie i założenie to te same żądania co w `zwolnij` i `zarezerwuj`.
+ *
+ * Dotyczy tylko zamówienia przed spakowaniem, bez dokumentu sprzedaży, z aktywnym RES, którego migawka różni się od
+ * aktualnych pełnych pozycji (ten sam magazyn Fakturowni). Otwarty brak = nic (czeka na korektę ilości). Po awarii
+ * w trakcie (wiersz ZWALNIANIE) kolejny przebieg tylko sprawdza, czy dokument zniknął; DELETE nie jest ponawiany.
+ */
+export async function skorygujRezerwacjeZk(db: PrismaClient, api: KlientFakturowni, orderId: string, u: UstawieniaFakturowni, towary: () => Promise<ReadonlyMap<string, number>>, opts: { now?: Date } = {}): Promise<WynikKorektyRezerwacji> {
+  if (!u.magazynId || !obiegZkWlaczony(u)) return 'NIE_DOTYCZY'
+  const magazyn = u.magazynId
+  const providerAccountKey = kluczKontaFakturowni(api)
+  const where = { organizationId_orderId: { organizationId: organizationIdOf(db), orderId } }
+  // indeks towarów Fakturowni dopiero, gdy korekta dotyczy zamówienia (bez zbędnych odczytów w każdym przebiegu)
+  let poKodzie: ReadonlyMap<string, number> | null = null
+  /** Warunki korekty pod blokadą zamówienia; null = korekta nie dotyczy (albo zamówienie się zmieniło). */
+  const sprawdz = async (tx: Tx) => {
+    const o = await lockOrder(tx, orderId)
+    if (!kanalObieguZk(o.channel) || !PRZED_SPAKOWANIEM_ZK.includes(o.status) || o.pendingAction) return null
+    if (await tx.invoiceAttempt.count({ where: { orderId, state: { in: [...stanyFaktury] } } }) || await tx.fakturowniaDokument.count({ where: { orderId } })) return null
+    const w = await tx.fakturowniaRezerwacja.findUnique({ where })
+    if (!w?.docId || w.providerAccountKey !== providerAccountKey) return null
+    // ZWALNIANIE przed spakowaniem, bez dokumentu i bez anulowania ustawia tylko korekta (sprzedaż zwalnia RES
+    // przy zadaniu dokumentu, `zwolnij` tylko anulowane zamówienie)
+    if (w.stan === 'ZWALNIANIE') return { w }
+    if (w.stan !== 'AKTYWNA' || !await czyZamowienieWObieguZk(tx, o, u)) return null
+    const dowod = dowodZk(o)
+    if (dowod['docId'] !== w.docId || dowod['magazynId'] !== magazyn) return null
+    const pelne = await pelnePozycjeZk(tx, orderId)
+    if ('powod' in pelne || !pelne.pozycje.length || pelne.migawka === dowod['migawka']) return null
+    // nowe pozycje muszą mieć jednoznaczne towary w Fakturowni, zanim stary RES zostanie zwolniony
+    if (poKodzie && 'powod' in mapujPozycjeZk(pelne, poKodzie)) return null
+    return { w }
+  }
+  if (!await runTx(db, sprawdz)) return 'NIE_DOTYCZY'
+  if (u.suchyPrzebieg) return 'SUCHY'
+  const mapa = await towary()
+  poKodzie = mapa
+  const przed = await runTx(db, sprawdz)
+  if (!przed) return 'NIE_DOTYCZY'
+  const { w } = przed
+  const docId = w.docId!
+  const sciezka = `/warehouse_documents/${docId}.json`
+  const doc = await api.odczyt<Dok>(sciezka)
+
+  if (w.stan === 'AKTYWNA') {
+    if (!doc) throw new BladRezerwacji(`Rezerwacja ${w.numer} nie ma odczytu w Fakturowni: sprawdź ją przed korektą ilości`, true)
+    await sprawdzDokument(api, doc, docId, orderId, magazyn, w.pozycje as PozycjeRezerwacji)
+    const gotowaProba = await runTx(db, async (tx) => {
+      if (!await sprawdz(tx) || (u.rezerwacjeOd && !await zapisNadalWlaczony(tx, where.organizationId_orderId.organizationId, u))) return false
+      const r = await tx.fakturowniaRezerwacja.updateMany({ where: { orderId, docId, stan: 'AKTYWNA', updatedAt: w.updatedAt }, data: { stan: 'ZWALNIANIE', lastError: KOREKTA_RES_W_TOKU } })
+      return r.count === 1
+    })
+    if (!gotowaProba) return 'WSTRZYMANA'
+    const usunieto = await runTx(db, async (tx) => {
+      if ((await tx.fakturowniaRezerwacja.findUnique({ where }))?.stan !== 'ZWALNIANIE') return false
+      if (u.rezerwacjeOd && !await zapisNadalWlaczony(tx, where.organizationId_orderId.organizationId, u)) return false
+      await api.zadanie('DELETE', sciezka, { jednokrotnie: true })
+      return true
+    }, { retries: 0 })
+    if (!usunieto) return 'WSTRZYMANA'
+    if (await api.odczyt(sciezka)) {
+      await alertNiepewnej(db, orderId, 'Korekta RES: Fakturownia nadal zwraca poprzednią rezerwację po próbie zwolnienia. Kompletor nie ponowi usunięcia, sprawdź dokument w Fakturowni.')
+      return 'NIEPOTWIERDZONA'
+    }
+  } else if (doc) {
+    // wznowienie po awarii: nie wiadomo, czy DELETE doszedł; bez ponawiania usunięcia (jak `zwolnij`)
+    await alertNiepewnej(db, orderId, 'Korekta RES: Fakturownia nadal zwraca poprzednią rezerwację po próbie zwolnienia. Kompletor nie ponowi usunięcia, sprawdź dokument w Fakturowni.')
+    return 'NIEPOTWIERDZONA'
+  }
+
+  // stary RES zwolniony: wiersz do stanu „do ponowienia” (jak błąd przed zapisem), `zarezerwuj` zakłada nowy RES
+  const zwolniony = await runTx(db, async (tx) => {
+    if (!await sprawdz(tx)) return false
+    const r = await tx.fakturowniaRezerwacja.updateMany({ where: { orderId, docId, stan: 'ZWALNIANIE' }, data: { stan: 'BLAD', docId: null, providerAccountKey: null, pozycje: {}, lastError: KOREKTA_RES_ZWOLNIONA } })
+    if (r.count) await tx.alert.updateMany({ where: { kind: 'FAKTUROWNIA_REZERWACJA', ref: orderId, closedAt: null, dedupeKey: `fakturownia-niepewna-rezerwacja:${orderId}` }, data: { closedAt: opts.now ?? new Date(), dedupeKey: null } })
+    return r.count === 1
+  })
+  if (!zwolniony) return 'WSTRZYMANA'
+  const wynik = await zarezerwuj(db, api, orderId, u, mapa, opts)
+  // nowy RES na poprawione pozycje: alert braku towaru zamknięty („Błąd” zdejmuje `przejdzDoRealizacji`)
+  if (wynik === 'UTWORZONA' || wynik === 'ZNALEZIONA')
+    await db.alert.updateMany({ where: { kind: BRAK_TOWARU_ZK, ref: orderId, closedAt: null }, data: { closedAt: opts.now ?? new Date(), dedupeKey: null } })
+  return wynik
 }
 
 async function alertNiepewnej(db: PrismaClient, orderId: string, message: string): Promise<void> {

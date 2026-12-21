@@ -4,10 +4,10 @@ import { lockOrder } from '../rdzen/przejscia'
 import { czekaWZk, STATUS_BLAD, STATUS_GENEROWANIE_DOKUMENTU, STATUS_ZK, STATUSY_BLEDU_ZK } from '../rdzen/statusy'
 import { runTx, type Tx } from '../rdzen/stan'
 import { programFaktur } from '../dokumenty/ustawienia'
-import { czyZamowienieWObieguZk, kanalObieguZk, stanObieguZk } from './obieg-zk'
+import { czyZamowienieWObieguZk, kanalObieguZk, stanObieguZk, ZDARZENIE_STATUSU_ZK } from './obieg-zk'
 import { FAKTUROWNIA_KEY, parseUstawieniaFakturowni } from './ustawienia'
 
-export const ZDARZENIE_STATUSU_ZK = 'STATUS_OBIEGU_ZK'
+export { ZDARZENIE_STATUSU_ZK }
 const AKTOR = 'system:fakturownia'
 
 /** Status firmy „do realizacji” dla przewoźnika po potwierdzonym RES: bez ZK i statusów błędów. null = nazwa etapu. */

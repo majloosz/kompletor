@@ -12,6 +12,9 @@
 // na karcie, nadanie masowe. Nie zmienia statusów, dokumentów, stanów magazynu ani wysyłki statusu do kanału:
 // zamówienie w ZK dostaje przesyłkę i etykietę, a status zostaje (jak dotąd po nadaniu w ZK).
 //
+// Brak towaru w obiegu ZK („Błąd”, `POWOD_BRAKU_TOWARU_ZK`) nie blokuje nadania w żadnym trybie, także przy
+// NADANIE_BEZ_BLOKAD=0 (decyzja Miłosza 21.12.2026: „zawsze można nadać”); po nadaniu operator dostaje ostrzeżenie.
+//
 // Zostaje (to nie są blokady obiegu): idempotencja (jedna aktywna przesyłka paczki, ta sama referencja po błędzie),
 // wyłącznik nadawania przewoźnika `zapisWlaczony` (pilnuje go też sam adapter), konto przewoźnika wyłączone, reguła
 // przewoźnika z modułem zapisu, status nadania (anulowane / nieopłacone NOWE / wysłane), walidacja danych paczki.

@@ -1,7 +1,8 @@
 // Przebieg Fakturowni firmy (zadanie workera `fakturownia`, co 2 min). Działa tylko, gdy program do faktur firmy to
 // `fakturownia.v1`, jest magazyn i są sekrety. Każdy krok za własnym przełącznikiem (domyślnie wyłączone):
 //   1. rezerwacje `res` dla zamówień przyjętych po włączeniu rezerwacji (konta w trybie Aktywny);
-//   2. zwolnienie rezerwacji anulowanych zamówień (dokument sprzedaży już jest = błąd dla obsługi, nie usuwanie);
+//   2. zwolnienie rezerwacji anulowanych zamówień (dokument sprzedaży już jest = błąd dla obsługi, nie usuwanie)
+//      oraz korekta RES w obiegu ZK po zmianie ilości przez biuro (stary RES zwolniony, nowy na poprawione pozycje);
 //   3. katalog: stany co 10 min oraz po zmianach RES w pełnym obiegu ZK, ceny co 90 min;
 //   4. sprzedaż w obiegu ZK po etykiecie oraz odczyt wcześniejszych prób.
 // Suchy przebieg nie zmienia bazy ani Fakturowni.
@@ -23,9 +24,9 @@ import { zapisKorektFakturowni } from '../zwroty/dane-korekty-fakturowni'
 import { zapiszOczekiwanieNaDokument } from './etap-dokumentu'
 import { przebiegKatalogu, type WynikKatalogu, indeksTowarow } from './katalog'
 import { BladFakturowni, KlientFakturowni } from './klient'
-import { KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
+import { BRAK_TOWARU_ZK, BRAKI_OTWARTE, KANALY_OBIEGU_ZK, kanalObieguZk, obiegZkWlaczony } from './obieg-zk'
 import { CZEKA_NA_KSEF } from './oczekiwanie-ksef'
-import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
+import { BladRezerwacji, oznaczBladRezerwacji, oznaczBladZk, skorygujRezerwacjeZk, STATUSY_REZERWACJI, zarezerwuj, zwolnij } from './rezerwacje'
 import { STATUS_BLAD, STATUS_ZK } from '../rdzen/statusy'
 import { OPLACONE_DO_REALIZACJI, oznaczBladDokumentuZk, oznaczBladRezerwacjiZk, przejdzDoRealizacji, oznaczGenerowanieDokumentuZk } from './statusy-obiegu'
 import { FAKTUROWNIA_BRAK_NADANIA, FAKTUROWNIA_JOB, FAKTUROWNIA_KEY, katalogNalezny, parseUstawieniaFakturowni, SEKRET_DOMENA, SEKRET_TOKEN, SEKRETY_FAKTUROWNI } from './ustawienia'
@@ -37,6 +38,8 @@ export interface WynikPrzebiegu {
   katalog?: Pick<WynikKatalogu, 'zapisane' | 'suchy'> & { zmian: { stany: number; ceny: number }; pominiete: number }
   rezerwacje?: Record<string, number>
   zwolnienia?: Record<string, number>
+  /** korekty RES po zmianie ilości przez biuro (`skorygujRezerwacjeZk`, decyzja 21.12.2026): wynik → liczba */
+  korektyRes?: Record<string, number>
   /** zamówienia z ZK po potwierdzonym RES przeniesione do realizacji u przewoźnika (statusy-obiegu.ts) */
   doRealizacji?: number
   /** `wstrzymane`: paczki odłożone do wyjaśnienia (sprzedaż albo finalizacja czeka na „Wznów paczkę”) */
@@ -137,6 +140,34 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
         else wynik.bledy.push(`rezerwacja ${id}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300))
       }
     }
+    // korekta RES po zmianie ilości przez biuro (decyzja Miłosza 21.12.2026): zamówienie z „Błąd” albo po braku towaru,
+    // przed spakowaniem, bez otwartego braku; stary RES zwolniony, nowy na poprawione pozycje (`skorygujRezerwacjeZk`)
+    if (zk && !u.suchyPrzebieg) {
+      wynik.korektyRes = {}
+      const doKorekty = await db.order.findMany({
+        where: {
+          channel: { in: [...KANALY_OBIEGU_ZK] }, status: { in: ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE'] },
+          shortages: { none: { state: { in: BRAKI_OTWARTE } } },
+          OR: [
+            { fakturowniaRezerwacje: { some: { stan: 'ZWALNIANIE' } } },
+            { fakturowniaRezerwacje: { some: { stan: 'AKTYWNA', docId: { not: null } } },
+              OR: [{ companyStatus: { in: [STATUS_BLAD, 'BLAD_REZERWACJI'] } }, { events: { some: { kind: BRAK_TOWARU_ZK } } }] },
+          ],
+        },
+        orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }], take: 50, select: { id: true },
+      })
+      for (const { id } of doKorekty) {
+        deps.signal?.throwIfAborted()
+        try {
+          const stan = await skorygujRezerwacjeZk(db, api, id, u, towary, { now })
+          if (stan !== 'NIE_DOTYCZY') licz(wynik.korektyRes, stan)
+        } catch (e) {
+          licz(wynik.korektyRes, 'BLAD')
+          if (e instanceof BladRezerwacji || e instanceof BladFakturowni) await oznaczBladZk(db, id, e instanceof BladRezerwacji ? e : new BladRezerwacji(e.message, false))
+          wynik.bledy.push(`korekta RES ${id}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300))
+        }
+      }
+    }
     // workflow krok 1: potwierdzony RES → realizacja u przewoźnika (z „ZK” i z „Błąd” po udanym ponowieniu)
     if (zk && !u.suchyPrzebieg) {
       const potwierdzone = await db.order.findMany({
@@ -175,7 +206,7 @@ export async function przebiegFakturowni(db: PrismaClient, deps: ZaleznosciPrzeb
   }
 
   const nalezny = katalogNalezny(u, ostatni, now)
-  if (zewnetrznyStan(u) && (wynik.rezerwacje?.UTWORZONA || wynik.rezerwacje?.ZNALEZIONA || wynik.zwolnienia?.ZWOLNIONA)) nalezny.stany = true
+  if (zewnetrznyStan(u) && (wynik.rezerwacje?.UTWORZONA || wynik.rezerwacje?.ZNALEZIONA || wynik.zwolnienia?.ZWOLNIONA || wynik.korektyRes?.UTWORZONA || wynik.korektyRes?.ZNALEZIONA)) nalezny.stany = true
   deps.signal?.throwIfAborted()
   if (nalezny.stany || nalezny.ceny) {
     try {

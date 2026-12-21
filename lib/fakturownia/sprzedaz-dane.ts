@@ -77,14 +77,30 @@ export function metodaFakturowni(metoda: string, pobranie: boolean) {
   return metoda.trim()
 }
 
+/**
+ * Dzień wpłaty na dokument i kontrola kwoty. Przy znanej kwocie z kanału różnicę muszą wyjaśnić wpisy z karty
+ * (kwota kanału + wpłaty/dopłaty − zwroty = zapłacono, np. zwrot różnicy po korekcie ilości przez biuro); dzień
+ * wpłaty to wtedy dzień pierwotnej wpłaty z kanału albo najwcześniejszej wpłaty/dopłaty z karty. Bez kwoty kanału
+ * jak dotąd: najwyżej jedna wpłata z karty równa kwocie zapłaconej.
+ */
 export function dataWplatyDokumentu(kanal: Flags['platnoscKanalu'], wpisy: { kind: string; amount: { toString(): string }; paidAt: Date }[], zaplaconoGr: number, waluta: string) {
+  const gr = (v: { toString(): string }) => Math.round(Number(v) * 100)
   if (kanal?.waluta && kanal.waluta !== waluta) throw new BladTresci('Inna waluta wpłaty niż zamówienia')
-  if (kanal?.kwota && Math.round(Number(kanal.kwota) * 100) !== zaplaconoGr) throw new BladTresci('Kwota wpłaty z kanału nie odpowiada zamówieniu')
+  const ruchGr = wpisy.reduce((s, w) => s + (w.kind === 'ZWROT' ? -1 : 1) * gr(w.amount), 0)
+  if (kanal?.kwota && gr(kanal.kwota) + ruchGr !== zaplaconoGr) throw new BladTresci('Kwota wpłaty z kanału nie odpowiada zamówieniu')
   if (!zaplaconoGr && !wpisy.length) return undefined
-  if (wpisy.length > 1 || (kanal?.data && wpisy.length)) throw new BladTresci('Kilka wpłat lub zwrot wymaga sprawdzenia')
-  const wpis = wpisy[0]
-  if (wpis && (wpis.kind === 'ZWROT' || Math.round(Number(wpis.amount) * 100) !== zaplaconoGr)) throw new BladTresci('Niezgodna wpłata z karty zamówienia')
-  const data = wpis?.paidAt ?? new Date(kanal?.data ?? '')
+  let data: Date
+  if (kanal?.kwota) {
+    // cała wpłata zwrócona: dokument bez wpłaty wymaga decyzji biura
+    if (zaplaconoGr <= 0) throw new BladTresci('Kilka wpłat lub zwrot wymaga sprawdzenia')
+    const wplaty = wpisy.filter(w => w.kind !== 'ZWROT').map(w => w.paidAt).sort((a, b) => a.getTime() - b.getTime())
+    data = kanal.data ? new Date(kanal.data) : wplaty[0] ?? new Date('')
+  } else {
+    if (wpisy.length > 1 || (kanal?.data && wpisy.length)) throw new BladTresci('Kilka wpłat lub zwrot wymaga sprawdzenia')
+    const wpis = wpisy[0]
+    if (wpis && (wpis.kind === 'ZWROT' || gr(wpis.amount) !== zaplaconoGr)) throw new BladTresci('Niezgodna wpłata z karty zamówienia')
+    data = wpis?.paidAt ?? new Date(kanal?.data ?? '')
+  }
   if (!Number.isFinite(data.getTime()) || data.getTime() <= 0) throw new BladTresci('Brak potwierdzonej daty wpłaty')
   return dzienWystawienia(data)
 }
@@ -166,6 +182,8 @@ export async function daneSprzedazy(db: PrismaClient, api: KlientFakturowni, ord
   const flagi = flagsOf(d.o)
   const zaplaconoGr = d.o.paymentState === 'PARTIAL' ? Math.round(Number(flagi.wplataKanalu) * 100)
     : d.zaplaconoGr === 'CALOSC' ? p.bruttoGr : d.zaplaconoGr
+  // nadpłata (np. po korekcie ilości przez biuro) nie trafia na dokument: najpierw zwrot różnicy z karty zamówienia
+  if (zaplaconoGr > p.bruttoGr) throw new BladTresci(`Wpłata większa od kwoty dokumentu o ${((zaplaconoGr - p.bruttoGr) / 100).toFixed(2)} ${d.waluta}: zapisz zwrot różnicy na karcie zamówienia`)
   const dataWplaty = dataWplatyDokumentu(flagi.platnoscKanalu, d.o.payments, zaplaconoGr, d.waluta)
   const t = zlozDokumentFakturowni({ oid, orderId, linie: p.linie, kontrahent, chceFakture: d.chceFakture, vatUe, krajDostawy: odbiorca?.dostawa?.kraj, magazynId: u.magazynId,
     towary, wysylka, platnosc, zaplaconoGr, dataWplaty, data: dzienWystawienia(now), waluta: d.waluta })

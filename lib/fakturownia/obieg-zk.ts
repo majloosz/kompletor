@@ -1,10 +1,10 @@
 import { obiegZkWlaczony } from './zrodlo-stanu'
-import { czekaWZk } from '../rdzen/statusy'
+import { czekaWZk, STATUS_BLAD } from '../rdzen/statusy'
 import { createHash } from 'node:crypto'
-import type { Order, Prisma } from '@prisma/client'
+import type { Order, Prisma, ShortageState } from '@prisma/client'
 import { programFaktur } from '../dokumenty/ustawienia'
 import { obiekt } from '../pomocniki/json'
-import { DEFAULT_WAREHOUSE, loadCatalog, partsOf, type Db, type Tx } from '../rdzen/stan'
+import { alert, DEFAULT_WAREHOUSE, loadCatalog, partsOf, type Db, type Tx } from '../rdzen/stan'
 import { FAKTUROWNIA_KEY, normalizujSku, parseUstawieniaFakturowni, type UstawieniaFakturowni } from './ustawienia'
 
 type ZamowienieZk = Pick<Order, 'id' | 'channel' | 'channelAccountId' | 'flags' | 'status'>
@@ -26,11 +26,17 @@ export async function czyZamowienieWObieguZk(db: Db | Tx, o: ZamowienieZk, u: Us
 export type PozycjaZk = { id: string; sku: string; tysiaczne: number }
 export type PelnePozycjeZk = { pozycje: PozycjaZk[]; lokalnyMagazynId: string | null; migawka: string }
 
+/**
+ * Braki otwarte: paczka jeszcze czeka na towar (przed spakowaniem). Brak cofnięty („Jednak jest”, RESOLVED) albo
+ * zamknięty korektą ilości (CANCELLED) już nie wstrzymuje obiegu ani dokumentu (decyzja Miłosza 21.12.2026).
+ */
+export const BRAKI_OTWARTE: ShortageState[] = ['OPEN', 'SHIP_LATER']
+
 export async function pelnePozycjeZk(db: Db | Tx, orderId: string): Promise<PelnePozycjeZk | { powod: string }> {
   const [linie, rezerwacje, brak] = await Promise.all([
     db.orderLine.findMany({ where: { orderId, removed: false }, select: { id: true, productId: true, qty: true, qtyRejected: true, channelSku: true } }),
     db.reservation.findMany({ where: { orderId, state: 'ACTIVE' }, select: { orderLineId: true, productId: true, warehouseId: true, qtyBase: true } }),
-    db.shortage.findFirst({ where: { orderId, state: { in: ['OPEN', 'SHIP_LATER'] } }, select: { id: true } }),
+    db.shortage.findFirst({ where: { orderId, state: { in: BRAKI_OTWARTE } }, select: { id: true } }),
   ])
   const katalog = await loadCatalog(db, linie.flatMap((l) => l.productId && l.qty > l.qtyRejected ? [l.productId] : []))
   const oczekiwane = new Map<string, number>()
@@ -102,6 +108,60 @@ export function flagiPotwierdzeniaZk(o: Pick<Order, 'flags'>, migawka: string, d
   return { ...obiekt(o.flags), fakturowniaZk: { migawka, docId, magazynId } } as Prisma.InputJsonValue
 }
 
+/** Zdarzenie zamówienia: brak towaru zgłoszony przy kompletacji w obiegu ZK po potwierdzonym RES (decyzja Miłosza 19.12.2026, 17:00). */
+export const BRAK_TOWARU_ZK = 'BRAK_TOWARU_ZK'
+/**
+ * Przyczyna statusu „Błąd” przy braku towaru w obiegu ZK (decyzja Miłosza 19.12.2026, 17:00): bez paczki częściowej,
+ * bez ręcznego domykania. Biuro poprawia ilości na dostępne, potem RES koryguje się sam (`skorygujRezerwacjeZk`,
+ * decyzja 21.12.2026) i zwykły tok do dokumentu i „Wysłane”. Nadania brak nie blokuje (decyzja 21.12.2026).
+ */
+export const POWOD_BRAKU_TOWARU_ZK = 'Brak towaru przy kompletacji. Paczki nie spakujesz, dopóki biuro nie poprawi ilości zamówienia na te, które są na stanie (Przerwij zbieranie, potem zmiana ilości pozycji). Po korekcie rezerwacja RES w Fakturowni poprawi się sama, a zamówienie wróci do zwykłego toku: pakowanie, nadanie, dokument sprzedaży i „Wysłane”.'
+/** Komunikat po nadaniu mimo braku towaru w obiegu ZK (decyzja Miłosza 21.12.2026: brak nie blokuje nadania). */
+export const OSTRZEZENIE_NADANIA_Z_BRAKIEM_ZK = 'Uwaga: zamówienie ma brak towaru (status „Błąd”). Przesyłka powstała mimo braku. Dokument sprzedaży powstanie dopiero po korekcie ilości przez biuro i spakowaniu.'
+/** Zdarzenie zmiany statusu firmy w obiegu ZK (statusy-obiegu.ts). */
+export const ZDARZENIE_STATUSU_ZK = 'STATUS_OBIEGU_ZK'
+const POWOD_COFNIECIA_BRAKU_ZK = 'Brak towaru cofnięty („Jednak jest”). Cały towar zgodny z RES, zamówienie wraca do toku.'
+/** Etapy przed spakowaniem: tu brak towaru wstrzymuje obieg ZK (po spakowaniu brak już nie wchodzi, `markMissingInTx`). */
+export const PRZED_SPAKOWANIEM_ZK: readonly string[] = ['DO_REALIZACJI', 'ZBIERANIE', 'ZEBRANE']
+
+/**
+ * Brak towaru zgłoszony przy kompletacji (stanowisko, transakcja „Na półce nie było”) w obiegu ZK z potwierdzonym RES:
+ * zdarzenie z przyczyną, alert i status firmy „Błąd” (gdy jest aktywny). Spakowanie i nadanie odmawiają
+ * (`stanObieguZk` → OCZEKUJE z `POWOD_BRAKU_TOWARU_ZK`), aż biuro poprawi ilości. Poza obiegiem ZK nic nie robi.
+ */
+export async function oznaczBrakTowaruZkTx(tx: Tx, orderId: string, actorId: string): Promise<boolean> {
+  const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, companyStatus: true } })
+  if (!PRZED_SPAKOWANIEM_ZK.includes(o.status)) return false
+  if ((await stanObieguZk(tx, orderId))?.powod !== POWOD_BRAKU_TOWARU_ZK) return false
+  await tx.orderEvent.create({ data: { orderId, kind: BRAK_TOWARU_ZK, actorId, data: { powod: POWOD_BRAKU_TOWARU_ZK } } })
+  await alert(tx, BRAK_TOWARU_ZK, orderId, POWOD_BRAKU_TOWARU_ZK, `brak-towaru-zk:${orderId}`)
+  if (o.companyStatus === STATUS_BLAD) return true
+  if (!await tx.orderStatusDef.count({ where: { key: STATUS_BLAD, active: true, baseStatus: 'DO_REALIZACJI' } })) return true
+  const n = await tx.order.updateMany({ where: { id: orderId, status: o.status, companyStatus: o.companyStatus }, data: { companyStatus: STATUS_BLAD } })
+  if (n.count) await tx.orderEvent.create({ data: { orderId, kind: ZDARZENIE_STATUSU_ZK, actorId: 'system:fakturownia', data: { etap: o.status, z: o.companyStatus, na: STATUS_BLAD, powod: POWOD_BRAKU_TOWARU_ZK.slice(0, 300) } } })
+  return true
+}
+
+/**
+ * „Jednak jest” przed spakowaniem: gdy cały towar znów zgadza się z RES (POTWIERDZONA), alert braku się zamyka, a gdy
+ * „Błąd” ustawił brak towaru (`oznaczBrakTowaruZkTx`), status firmy wraca do poprzedniego. Inny „Błąd” zostaje.
+ * Z „Do realizacji” zdejmuje go też worker (`przejdzDoRealizacji`), gdy pozycje znów zgadzają się z RES.
+ */
+export async function zdejmijBrakTowaruZkTx(tx: Tx, orderId: string): Promise<boolean> {
+  const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true, companyStatus: true } })
+  if (!PRZED_SPAKOWANIEM_ZK.includes(o.status)) return false
+  if ((await stanObieguZk(tx, orderId))?.stan !== 'POTWIERDZONA') return false
+  await tx.alert.updateMany({ where: { kind: BRAK_TOWARU_ZK, ref: orderId, closedAt: null }, data: { closedAt: new Date(), dedupeKey: null } })
+  if (o.companyStatus !== STATUS_BLAD) return false
+  const ostatnia = await tx.orderEvent.findFirst({ where: { orderId, kind: ZDARZENIE_STATUSU_ZK }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { data: true } })
+  const d = obiekt(ostatnia?.data)
+  if (d['na'] !== STATUS_BLAD || d['powod'] !== POWOD_BRAKU_TOWARU_ZK.slice(0, 300)) return false
+  const z = typeof d['z'] === 'string' ? d['z'] : null
+  const n = await tx.order.updateMany({ where: { id: orderId, status: o.status, companyStatus: STATUS_BLAD }, data: { companyStatus: z } })
+  if (n.count) await tx.orderEvent.create({ data: { orderId, kind: ZDARZENIE_STATUSU_ZK, actorId: 'system:fakturownia', data: { etap: o.status, z: STATUS_BLAD, na: z, powod: POWOD_COFNIECIA_BRAKU_ZK } } })
+  return n.count > 0
+}
+
 type StanZk =
   | { stan: 'POTWIERDZONA'; powod: null; pelne: PelnePozycjeZk }
   | { stan: 'OCZEKUJE' | 'BEZ_TOWARU' | 'ANULOWANA'; powod: string | null }
@@ -125,7 +185,12 @@ export async function stanObieguZk(db: Db | Tx, orderId: string): Promise<StanZk
     return { stan: 'ANULOWANA', powod }
   }
   const p = await pelnePozycjeZk(db, orderId)
-  if ('powod' in p) return { stan: 'OCZEKUJE', powod: p.powod }
+  if ('powod' in p) {
+    // brak towaru po potwierdzonym RES (decyzja 19.12.2026, 17:00): czeka na korektę ilości przez biuro, bez paczki częściowej
+    if (r?.stan === 'AKTYWNA' && r.docId && await db.shortage.count({ where: { orderId, state: { in: BRAKI_OTWARTE } } }))
+      return { stan: 'OCZEKUJE', powod: POWOD_BRAKU_TOWARU_ZK }
+    return { stan: 'OCZEKUJE', powod: p.powod }
+  }
   if (!p.pozycje.length && !r?.docId) return { stan: 'BEZ_TOWARU', powod: null }
   if (!u.magazynId) return { stan: 'OCZEKUJE', powod: 'Wybierz magazyn Fakturowni, aby zarezerwować towar.' }
   const proof = dowodZk(o)
