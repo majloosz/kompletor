@@ -125,6 +125,8 @@ Test granicy terminu (20.12.2026): `lib/pakowanie/termin-kolejki.test.ts` sprawd
 
 Test granicy przekazania paczki kurierowi w kolejce (21.12.2026): `lib/pakowanie/pakowanie.test.ts` sprawdza `handedOver`. Zamówienie w stanie SPAKOWANE ze znacznikiem spakowania 1 ms przed „Przyjechał” lub dokładnie w chwili przyjazdu znika z kolejki i zwiększa licznik przekazanych. Spakowane 1 ms później pozostaje w kolejce na następny odbiór. Zamówienie cofnięte do zbierania pozostaje do spakowania mimo wcześniejszego znacznika spakowania. Testy sprawdzają również liczniki grupy przewoźnika. Bez zmiany działania.
 
+Testy granic pilnego kuriera i strony kolejki (21.12.2026): `lib/pakowanie/pakowanie.test.ts` sprawdza `isUrgent` razem z minutami do odjazdu z `buildQueue` (`minutesUntil` zaokrągla w dół). Dokładnie 60 minut przed odbiorem grupa nie jest pilna („do odjazdu 1:00”), 1 ms później jest (59 minut). Od 1 ms przed odbiorem do samej godziny odbioru pokazuje „do odjazdu 0:00”, a 1 ms po odbiorze bez „Przyjechał” odbiór zostaje dzisiejszy z „po czasie 0:01”. Grupa z samymi spakowanymi albo bez harmonogramu nie jest pilna. `pageOfQueue`: liczba stron przy liczbie zamówień równej rozmiarowi strony i większej o 1, pusta kolejka ma jedną stronę z paskiem kuriera, numer 0 i ujemny dają pierwszą stronę, za duży ostatnią bez pustych grup, a granica grupy na końcu strony nie daje pustego wycinka. Bez zmiany działania.
+
 **Odbiór.** Sprawdzić święto, weekend, zmianę czasu, brak harmonogramu, wcześniejszy odbiór i termin Allegro wcześniejszy niż kolejny odbiór. Gdy nie ma już pasującego odbioru, pokazać ostrzeżenie. Zachować obecne reguły płatności i trybu podglądu.
 
 #### 1.5. Jeden widok spraw do wyjaśnienia
