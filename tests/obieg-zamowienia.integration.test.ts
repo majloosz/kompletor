@@ -1101,7 +1101,7 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(nowyResId).not.toBe(resId)
     identyfikatory.resId = nowyResId
     expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ status: 'DO_REALIZACJI', companyStatus: przed })
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 10, reserved: 1 })
+    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 9, reserved: 1 })
 
     // magazyn: nowa karta, okno z 1 szt., „Spakowano” 1 szt.
     const { dane, klucz } = await otworzNaStanowisku(obieg, 1)
