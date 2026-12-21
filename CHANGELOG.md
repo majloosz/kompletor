@@ -60,6 +60,7 @@ Zmiany tego forka, których nie ma w wydaniach upstreamu. Wydanie upstreamu 2026
 
 ### Dokumentacja, testy i CI
 
+- **Test granicy liczby paczek ShipX** (2026-12-21, tylko testy i dokumentacja): `lib/wysylka/inpost.test.ts` sprawdza 98, 99 i 100 paczek łącznie z główną w zleceniu Allegro Kurier24, kolejną numerację przy dopuszczalnej liczbie oraz odmowę po przekroczeniu limitu 99. Opis w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 3.1.
 - **Test granicy przekazania paczki kurierowi w kolejce** (2026-12-21, tylko testy i dokumentacja): `lib/pakowanie/pakowanie.test.ts` sprawdza spakowanie 1 ms przed „Przyjechał”, w tej samej chwili i 1 ms później, zamówienie cofnięte do zbierania oraz widoczność zamówień i liczniki grupy przewoźnika. Opis w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 1.4.
 - **Testy granic wyboru terminu podjazdu** (2026-12-21, tylko testy i dokumentacja): `lib/wysylka/podjazd.test.ts` sprawdza minimum 60 minut do końca okna, zaokrąglanie początku do kwadransa, stałe przedziały, brak dostępnej daty oraz granice odczytu godzin i dat przewoźnika. Opis i pytania do decyzji w [Planie obiegu zamówień](docs/plan-obiegu-zamowien.md), 3.1.
 - **Testy granic domyślnych parametrów przesyłki** (2026-12-20, tylko testy i dokumentacja): `lib/wysylka/przesylka.test.ts` sprawdza `ustawieniaPrzesylki` przy granicach wymiarów 1–1000 cm i wagi do 1000 kg, ułamki, puste i błędne wartości konfiguracji. Opis: [Plan obiegu zamówień](docs/plan-obiegu-zamowien.md), 3.1.
