@@ -132,7 +132,7 @@ describe('zglosNumerNadania: wiersz AuditLog', () => {
   it('after ma klucze czytane przez plan zapisów do kanału (orderId, trackingNumber, carrier)', async () => {
     const { tx, create } = atrapaTx()
     await zglosNumerNadania(tx, zdarzenie({ orderId: 'o_9', trackingNumber: 'NR-1', carrier: 'DPD' }), 'system:wysylka')
-    const after = (create.mock.calls[0][0] as { data: { after: Record<string, unknown> } }).data.after
+    const after = (create.mock.calls[0]?.[0] as { data: { after: Record<string, unknown> } }).data.after
     expect(after.orderId).toBe('o_9')
     expect(after.trackingNumber).toBe('NR-1')
     expect(after.carrier).toBe('DPD')
@@ -144,7 +144,7 @@ describe('zglosNumerNadania: wiersz AuditLog', () => {
     const z = zdarzenie()
     const przed = { ...z }
     await zglosNumerNadania(tx, z, 'user:u_1')
-    const after = (create.mock.calls[0][0] as { data: { after: unknown } }).data.after
+    const after = (create.mock.calls[0]?.[0] as { data: { after: unknown } }).data.after
     expect(after).not.toBe(z)
     expect(after).toEqual(z)
     expect(z).toEqual(przed)
@@ -153,7 +153,7 @@ describe('zglosNumerNadania: wiersz AuditLog', () => {
   it('entityId to id przesyłki, nie zamówienia (dosyłka i paczka n mają własny wiersz)', async () => {
     const { tx, create } = atrapaTx()
     await zglosNumerNadania(tx, zdarzenie({ shipmentId: 'sh_2', orderId: 'o_1', packageNo: 2 }), 'user:u_1')
-    const data = (create.mock.calls[0][0] as { data: { entityId: string; after: { packageNo: number } } }).data
+    const data = (create.mock.calls[0]?.[0] as { data: { entityId: string; after: { packageNo: number } } }).data
     expect(data.entityId).toBe('sh_2')
     expect(data.after.packageNo).toBe(2)
   })
@@ -161,7 +161,7 @@ describe('zglosNumerNadania: wiersz AuditLog', () => {
   it('funkcja nie sprawdza numeru ani przewoźnika: pusty numer i przewoźnik BRAK też trafiają do wiersza', async () => {
     const { tx, create } = atrapaTx()
     await zglosNumerNadania(tx, zdarzenie({ trackingNumber: '', carrier: 'BRAK' }), '')
-    const data = (create.mock.calls[0][0] as { data: { actorId: string; after: { trackingNumber: string; carrier: string } } }).data
+    const data = (create.mock.calls[0]?.[0] as { data: { actorId: string; after: { trackingNumber: string; carrier: string } } }).data
     expect(data.actorId).toBe('')
     expect(data.after.trackingNumber).toBe('')
     expect(data.after.carrier).toBe('BRAK')
@@ -171,7 +171,7 @@ describe('zglosNumerNadania: wiersz AuditLog', () => {
     const { tx, create } = atrapaTx()
     const z = { ...zdarzenie(), dodatkowe: 'x' } as NumerNadaniaGotowy
     await zglosNumerNadania(tx, z, 'user:u_1')
-    const after = (create.mock.calls[0][0] as { data: { after: Record<string, unknown> } }).data.after
+    const after = (create.mock.calls[0]?.[0] as { data: { after: Record<string, unknown> } }).data.after
     expect(after.dodatkowe).toBe('x')
   })
 
