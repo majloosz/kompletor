@@ -1,0 +1,5 @@
+- [x] Blocking first steps. Trace panel, shipment and carrier gates.
+- [x] Independent workstreams. Parcel processing in detached worktree, service and UI in main.
+- [x] Shared mutable state. Existing shipment lock and order service change.
+- [x] Smallest safe decomposition. One parcel per manual request. Use transient dimensions instead of saving company profiles.
+- [x] Verify on the matching surface.

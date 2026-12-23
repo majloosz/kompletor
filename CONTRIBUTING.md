@@ -1,7 +1,7 @@
 # Jak pomóc przy Kompletorze
 
 Dziękujemy, że chcesz pomóc. Ten plik opisuje, jak postawić środowisko, jak uruchomić testy i jakich zasad pilnujemy
-w kodzie. Opis architektury jest w [`README.md`](README.md), w części „Dla developerów”.
+w kodzie. Wizja projektu jest opisana w [`vision.md`](vision.md), a opis architektury w [`README.md`](README.md), w części „Dla developerów”.
 
 ## Środowisko
 

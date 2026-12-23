@@ -6,6 +6,8 @@ złożenia zamówienia, pilnuje braków, prowadzi kolejkę pakowania z godzinami
 zamówień. Jest pisany jako własny zamiennik BaseLinkera dla małej firmy, którą obsługuje kilka osób: właściciel,
 biuro i magazyn.
 
+Wizja projektu i docelowy obieg (WooCommerce, Allegro, Fakturownia i szybkie nadawanie paczek): [`vision.md`](vision.md).
+
 Kod jest otwarty na licencji GNU AGPL 3.0 (plik `LICENSE`), prawa autorskie: ETIN Group Sp. z o.o.
 Nazwy BaseLinker, Allegro, Empik, WooCommerce, Fakturownia, wFirma, nazwy przewoźników i inne znaki towarowe należą do ich
 właścicieli. Używamy ich tylko do wskazania, z czym Kompletor się łączy albo skąd przenosi dane; Kompletor nie jest
