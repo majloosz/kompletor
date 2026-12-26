@@ -67,10 +67,10 @@ function sprawdzLimityOpcji(waga: number, wymiary: WymiaryPaczkiCm, raw: readonl
     if (opcjeZWymiarami.every((opcja) => {
       const pojedyncza = dopasujWymiaryDoLimitu(wymiary, [opcja])
       const { length, width, height } = pojedyncza.wymiary
-      return !pojedyncza.przyciete && length === wymiary.length && width === wymiary.width && height === wymiary.height
+      return !pojedyncza.przekroczony && length === wymiary.length && width === wymiary.width && height === wymiary.height
     })) return { ok: true, wymiary }
     return { ok: false, blad: 'Brak jednoznacznego limitu wymiarów usługi.' }
   }
-  if (dop.przyciete) return { ok: false, blad: 'Paczka przekracza limit wymiarów usługi.' }
+  if (dop.przekroczony) return { ok: false, blad: 'Paczka przekracza limit wymiarów usługi.' }
   return { ok: true, wymiary: dop.wymiary }
 }

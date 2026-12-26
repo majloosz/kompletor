@@ -15,7 +15,12 @@ Kompletor przekazuje numer wewnętrzny i numer źródłowy w komentarzu [ShipX](
 
 ## Jak nadawać według wymiarów kartonu
 
-1. W **Ustawienia → Wysyłka i druk → Przewoźnicy → Przyciski paczek** wybierz **Dodaj przycisk paczki**. Wpisz nazwę, np. „25×25×8”, trzy wymiary w cm i pozostaw wagę pustą, aby obliczać wagę gabarytową (długość × szerokość × wysokość / 4000 w kg, zaokrąglenie w górę do pełnego kilograma). Możesz też wpisać wagę w gramach. Wybierz **Wszystkie obsługiwane moduły**, aby używać tego samego kartonu dla trzech umów.
+1. W **Ustawienia → Wysyłka i druk → Przewoźnicy → Przyciski paczek** wybierz **Dodaj przycisk paczki**. Wpisz nazwę, np. „25×25×8”, i trzy wymiary w cm. Wpisz wagę w gramach lub zostaw pole puste, aby Kompletor obliczył wagę gabarytową. Wybierz **Wszystkie obsługiwane moduły**, aby używać tego samego kartonu dla trzech umów.
+
+   Kompletor mnoży długość, szerokość i wysokość w cm. Wynik dzieli przez 6000 dla [kuriera InPost przez BL Paczkę](https://basecourier.com/przewoznicy/inpost) lub przez 4000 dla pozostałych profili. Wagę gabarytową zaokrągla w górę do pełnego kilograma.
+
+   Dla jednego kartonu Kompletor podnosi wagę z profilu do sumy znanych wag towarów, jeśli profil podaje niższą wagę. Ta zasada nie dotyczy ręcznego pomiaru ani nadania kilku kartonów razem.
+
 2. Sprawdź kolejność reguł. Pierwsza pasująca reguła wybiera umowę przy przyjęciu zamówienia. Dla wcześniejszych zamówień sprawdź sposób wysyłki na karcie.
 
 | Źródło | Metoda | Umowa |
@@ -35,7 +40,7 @@ W pilotażu Woo nie oferuje DPD. W **Przyciskach paczek** ustaw „Pokaż dla mo
 
 ### Ubezpieczenie do wartości towaru (od 2026-12-18)
 
-Decyzja Miłosza: paczka jest ubezpieczana do wartości towaru. Kwotę Kompletor bierze z wartości zamówienia, którą podgląd przesyłki przekazuje do nadania (karton z przycisku paczki, zamówienie bez podziału na paczki i bez braków). Przy pobraniu ubezpieczenie wynosi co najmniej kwotę pobrania.
+Dla całego zamówienia w PLN bez braków BL Paczka domyślnie otrzymuje wartość towaru także bez profilu kartonu. Przy brakach lub podziale zamówienia na osobne wysyłki Kompletor nie przypisuje paczce wartości całego zamówienia.
 
 | Moduł | Co idzie do przewoźnika |
 |---|---|
@@ -47,13 +52,13 @@ Decyzja Miłosza: paczka jest ubezpieczana do wartości towaru. Kwotę Kompletor
 | DPD bezpośrednio (DPDServices), GLS, Orlen Paczka, Poczta Polska | Kompletor nie wysyła ubezpieczenia. DPD daje w cenie ubezpieczenie do 1000 zł. W Orlen Paczce usługę ubezpieczenia wycofano 4.12.2024. GLS i Poczta Polska nie mają w Kompletorze potwierdzonego pola ubezpieczenia. |
 
 Kompletor nie dodaje ubezpieczenia, gdy:
-- nie zna wartości towaru, a zamówienie nie ma pobrania. Kompletor nie zgaduje wartości. Dotyczy to na przykład zamówienia podzielonego na paczki, z brakami albo nadawanego bez przycisku kartonu i bez pobrania;
+- nie zna wartości towaru, a zamówienie nie ma pobrania. Kompletor nie zgaduje wartości. Dotyczy to np. zamówienia z brakami lub podzielonego na osobne wysyłki.
 - zamówienie jest w innej walucie niż PLN. Kompletor nie wysyła kwot w EUR ani CZK jako kwot w złotych;
 - ubezpieczenie wychodzi 0 zł, np. przy wpisie `dpd:PLN:0`. Wtedy żądanie nie ma pola ubezpieczenia (`cover` w BL Paczce, `insurance` w ShipX i Wysyłam z Allegro) zamiast kwoty 0 (decyzja Miłosza z 20.12.2026).
 
 Ustawienia na koncie przewoźnika (**Ustawienia → Wysyłka i druk → Przewoźnicy → Konta przewoźników**):
 - `bezplatneUbezpieczenie` ma format `usługa:PLN:limit`, wpisy oddziel przecinkami, np. `inpost:PLN:100,paczkomaty:PLN:100,dpd:PLN:1000`. Dla DPD wpis `dpd:PLN:…` zmienia górną granicę ubezpieczenia dla kodu `dpd` i wszystkich wariantów `dpd_…`. Wpis z dokładnym kodem wariantu (np. `dpd_classic:PLN:…`) ma pierwszeństwo dla tego wariantu. Bez wpisu albo przy wpisie nieczytelnym granica wynosi 1000 zł. Wyższy limit wpisz tylko wtedy, gdy umowa obejmuje wyższe ubezpieczenie. Dla innych usług BL Paczki limit pokazuje, ile ubezpieczenia jest w cenie przesyłki, ale nie ogranicza ubezpieczenia.
-- `ubezpieczenie` (BL Paczka) działa tylko bez przycisku kartonu. Pozostaw puste, aby ubezpieczać do wartości towaru. Wpisz `pobranie`, aby ubezpieczać na kwotę pobrania, albo liczbę, aby ubezpieczać na stałą kwotę w zł. Wypełnione pole ma pierwszeństwo przed wartością towaru.
+- `ubezpieczenie` (BL Paczka) działa tylko bez przycisku kartonu. Pozostaw puste, aby ubezpieczać do wartości towaru. Wpisz `pobranie`, aby ubezpieczać na kwotę pobrania, albo liczbę, aby ubezpieczać na stałą kwotę w zł. Wypełnione pole ma pierwszeństwo przed wartością towaru. Dla InPost i paczkomatów Kompletor podnosi niższą stałą kwotę do kwoty pobrania.
 
 ### Podpowiedź „Z historii”
 
@@ -111,7 +116,7 @@ Tryb **nie zmienia** niczego poza tym: zamówienie w ZK dostaje przesyłkę i et
 ## Co się dzieje po kliknięciu
 
 1. System liczy przesyłkę od nowa (gabaryt, wymiary, waga, pobranie, punkt odbioru z danych klienta).
-2. Błąd (np. brak kodu paczkomatu, waga ponad limit) zatrzymuje nadanie z opisem. Wartości robocze (wymiary wbudowane, waga wbudowana, gdy firma nie ustawiła własnej, waga niepełna) trzeba świadomie potwierdzić. Gdy przesyłka jest policzona („Policz przesyłkę”) i zamówienie nie zmieniło się od tej chwili, blok pokazuje je od razu jako krok „Sprawdź przed nadaniem” z polem wyboru przy każdej pozycji, a przycisk zmienia się na „Potwierdzam i tworzę przesyłkę” i działa po zaznaczeniu wszystkich pól (jedno kliknięcie, bez odmowy po drodze); po ponownym policzeniu krok odświeża się sam, z pustymi polami. Bez policzonej przesyłki albo przy podglądzie nieaktualnym pierwsze kliknięcie „Utwórz przesyłkę” liczy przesyłkę od nowa, niczego nie wysyła i dopiero wtedy pokazuje krok z aktualnymi tekstami. Zaznaczenie dotyczy dokładnie tego tekstu: jeśli przy tworzeniu wyjdzie inna waga, inne wymiary albo inna kwota pobrania, nadanie nic nie wysyła, a pole wraca niezaznaczone z nowym tekstem. Po utworzeniu albo anulowaniu przesyłki zaznaczenia się czyszczą. Na stanowisku pakowania automat po „Spakowane” sam potwierdza wymiary wbudowane i wagę domyślną; inne ostrzeżenia zostawia do zaznaczenia w zamówieniu (pasek mówi wtedy „przesyłka czeka na potwierdzenie (nic nie nadano)”). Waga paczki to suma wag sztuk z kart produktów (Produkty → karta → „Waga”), bez kartonu i wypełnienia; zestaw liczy się wagami składników, a waga z karty zestawu jest pomijana. Szczegóły w dokumencie „Produkty”, sekcja „Waga i wymiary a przesyłka”.
+2. Błąd (np. brak kodu paczkomatu, waga ponad limit) zatrzymuje nadanie z opisem. Wartości robocze (wymiary wbudowane, waga wbudowana, gdy firma nie ustawiła własnej, waga niepełna) trzeba świadomie potwierdzić. Gdy przesyłka jest policzona („Policz przesyłkę”) i zamówienie nie zmieniło się od tej chwili, blok pokazuje je od razu jako krok „Sprawdź przed nadaniem” z polem wyboru przy każdej pozycji, a przycisk zmienia się na „Potwierdzam i tworzę przesyłkę” i działa po zaznaczeniu wszystkich pól (jedno kliknięcie, bez odmowy po drodze); po ponownym policzeniu krok odświeża się sam, z pustymi polami. Bez policzonej przesyłki albo przy podglądzie nieaktualnym pierwsze kliknięcie „Utwórz przesyłkę” liczy przesyłkę od nowa, niczego nie wysyła i dopiero wtedy pokazuje krok z aktualnymi tekstami. Zaznaczenie dotyczy dokładnie tego tekstu: jeśli przy tworzeniu wyjdzie inna waga, inne wymiary albo inna kwota pobrania, nadanie nic nie wysyła, a pole wraca niezaznaczone z nowym tekstem. Po utworzeniu albo anulowaniu przesyłki zaznaczenia się czyszczą. Na stanowisku pakowania automat po „Spakowane” sam potwierdza wymiary wbudowane i wagę domyślną; inne ostrzeżenia zostawia do zaznaczenia w zamówieniu (pasek mówi wtedy „przesyłka czeka na potwierdzenie (nic nie nadano)”). Waga towarów to suma wag sztuk z kart produktów (Produkty → karta → „Waga”), bez kartonu i wypełnienia; zestaw liczy się wagami składników, a waga z karty zestawu jest pomijana. Szczegóły w dokumencie „Produkty”, sekcja „Waga i wymiary a przesyłka”.
 3. Przesyłka powstaje u przewoźnika. Zapisuje się numer nadania i etykieta.
 4. Gdy zamówienie jest spakowane i ma fakturę, status zmienia się na „Do wysłania”. Bez faktury status zostaje i ekran to mówi.
 5. Numer nadania trafia do historii zamówienia. Po wdrożeniu zapisu na kanały trafia też do sklepu (status i numer w kanale); do tego czasu numer w sklepie wpisuje się jak dziś.

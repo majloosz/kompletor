@@ -120,6 +120,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     fake.wys.proposals.set(FORM, proposal)
 
     const pid = await product(db, 'KARTON-DPD', 50)
+    await db.product.update({ where: { id: pid }, data: { weightG: 2500 } })
     const orderData = order([{ productId: pid, qty: 1, unitPriceGross: 100 }], { ...SCOPE, externalId: FORM, paymentState: 'PAID', paymentMethod: 'ONLINE (P24)', totalGross: 100, currency: 'PLN', deliveryMethod })
     const { orderId } = await ingestOrder(db, orderData, { now: T0 })
     await zapiszRekordKlienta(db, orderId!, rekordZOdbiorcy(ODBIORCA), { source: 'RECZNE', fetchedAt: T0, env: ENV })
@@ -158,7 +159,7 @@ describe('nadanie przez Wysyłam z Allegro', () => {
     expect([...fake.createCommands.values()][0]?.input.packages).toMatchObject([
       tryb === 'z własnymi wymiarami'
         ? { type: 'PACKAGE', length: { value: 47 }, width: { value: 30 }, height: { value: 15 }, weight: { value: 2.25 } }
-        : { type: 'PACKAGE', length: { value: 32 }, width: { value: 24 }, height: { value: 12 }, weight: { value: 1.3 } },
+        : { type: 'PACKAGE', length: { value: 32 }, width: { value: 24 }, height: { value: 12 }, weight: { value: 2.5 } },
     ])
     if (auto) {
       // przesyłka z przycisku profilu: jedna, bez automatycznego zlecenia wydruku na stanowisko dawnego automatu

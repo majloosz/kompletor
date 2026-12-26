@@ -91,7 +91,7 @@ export function parseUbezpieczenie(v: unknown): UbezpieczenieBaseCourier {
 
 /**
  * `cover` Base Courier (decyzja Miłosza 2026-12-18: ubezpieczenie do wartości towaru). Bez profilu paczki jawne ustawienie
- * reguły `ubezpieczenie` („pobranie” albo kwota) zostaje jak dotąd; puste = do wartości towaru. Profil paczki nie bierze
+ * reguły `ubezpieczenie` zastępuje wartość towaru, z zachowaniem minimum pobrania i limitu DPD; puste = do wartości towaru. Profil paczki nie bierze
  * ustawienia `ubezpieczenie` (jak dotąd), tylko wartość towaru. Kwota: `ubezpieczenieDoWartosci` (PLN, co najmniej
  * pobranie, DPD do 1000 zł albo do wpisu `dpd:PLN:…` w `bezplatneUbezpieczenie`). Brak waluty w requeście = PLN (kontrakt).
  */
@@ -100,8 +100,8 @@ export function ubezpieczenieBaseCourier(
   config: Record<string, unknown>,
 ): UbezpieczenieBaseCourier {
   const jawne = d.profil ? null : parseUbezpieczenie(config['ubezpieczenie'])
-  if (jawne !== null) return jawne
-  return ubezpieczenieDoWartosci({ wartoscZamowienia: d.wartoscZamowienia, waluta: d.waluta ?? 'PLN', pobranie: d.pobranie }, config['bezplatneUbezpieczenie'], d.usluga)
+  const wartoscZamowienia = jawne === 'pobranie' ? undefined : jawne ?? d.wartoscZamowienia
+  return ubezpieczenieDoWartosci({ wartoscZamowienia, waluta: d.waluta ?? 'PLN', pobranie: d.pobranie }, config['bezplatneUbezpieczenie'], d.usluga)
 }
 
 /**

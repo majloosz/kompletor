@@ -94,34 +94,30 @@ describe('utworzenie przesyłki', () => {
     expect(cmd.input).not.toHaveProperty('deliveryMethodId')
   })
 
-  it('metoda z mniejszą skrytką: wymiary gabarytu przycięte do limitu z propozycji Allegro', async () => {
+  it.each([['ALLEGRO_A', 8], ['ALLEGRO_B', 19], ['ALLEGRO_C', 41]] as const)('za duży %s: odmowa przed POST, po korekcie jedna komenda', async (gabaryt, sideXCm) => {
     const fake = fakeNow()
-    fake.wys.proposals.set(ORDER, deliveryProposal(ORDER, [defaultOption({ limits: { dimensions: { length: { value: 50, unit: 'CENTIMETER' }, width: { value: 30, unit: 'CENTIMETER' }, height: { value: 45, unit: 'CENTIMETER' } } } })]))
+    const adapter = make(fake)
+    fake.wys.proposals.set(ORDER, deliveryProposal(ORDER, [defaultOption({ limits: { dimensions: { length: 50, width: 30, height: 45 } } })]))
+    const out = await adapter.createShipment(req({ parcel: { ...parcel, gabaryt, sideXCm } }), REF)
+    expect(out).toMatchObject({ kind: 'TRWALY', message: expect.stringContaining(`64×38×${sideXCm} cm przekracza limit wymiarów usługi (50×30×45 cm). Wpisz rzeczywiste wymiary ręcznie lub wybierz profil paczki.`) })
+    expect(fake.requests.some(r => r.startsWith('POST /shipment-management/shipments/create-commands'))).toBe(false)
+    expect(fake.createCommands.size).toBe(0)
+
+    const poprawiona = { ...parcel, problems: [], sideZCm: 48 }
+    expect(await adapter.createShipment(req({ parcel: poprawiona, potwierdzoneOstrzezenia: [] }), REF)).toMatchObject({ kind: 'OK' })
+    expect(fake.createCommands.size).toBe(1)
+    const cmd = fake.createCommands.get(commandIdUtworzenia(REF, 1))!
+    expect(cmd.input['packages']).toMatchObject([{ length: { value: 48 }, width: { value: 8 }, height: { value: 38 } }])
+  })
+
+  it('obraca gabaryt bez zmniejszania boków', async () => {
+    const fake = fakeNow()
+    fake.wys.proposals.set(ORDER, deliveryProposal(ORDER, [defaultOption({ limits: { dimensions: { length: 38, width: 8, height: 64 } } })]))
     const out = await make(fake).createShipment(req(), REF)
     expect(out.kind).toBe('OK')
-    const cmd = fake.createCommands.get(commandIdUtworzenia(REF, 1))!
-    expect(cmd.input['packages']).toEqual([{ type: 'PACKAGE', length: { value: 50, unit: 'CENTIMETER' }, width: { value: 8, unit: 'CENTIMETER' }, height: { value: 38, unit: 'CENTIMETER' }, weight: { value: 1, unit: 'KILOGRAMS' } }])
-    // ślad dla obsługi: przycięte wymiary i polecenie sprawdzenia kartonu, bez danych osobowych
-    if (out.kind === 'OK') {
-      expect(out.info).toBe('Wymiary przycięte do limitu metody dostawy: 64×38×8 → 50×8×38 cm. Paczka musi się zmieścić w 50×8×38 cm: sprawdź karton, zanim go nadasz.')
-      for (const s of PII_SENTINELS) expect(out.info).not.toContain(s)
-    }
-  })
-
-  it('paczka w limicie: bez informacji o przycięciu', async () => {
-    const out = await make(fakeNow()).createShipment(req(), REF)
-    expect(out).toMatchObject({ kind: 'OK' })
-    if (out.kind === 'OK') expect(out.info).toBeUndefined()
-  })
-
-  it('wymiary bez ostrzeżenia wymiary_domyslne (nie robocze): nie są przycinane', async () => {
-    const fake = fakeNow()
-    fake.wys.proposals.set(ORDER, deliveryProposal(ORDER, [defaultOption({ limits: { dimensions: { length: { value: 50, unit: 'CENTIMETER' }, width: { value: 30, unit: 'CENTIMETER' }, height: { value: 45, unit: 'CENTIMETER' } } } })]))
-    const out = await make(fake).createShipment(req({ parcel: { ...parcel, problems: [] }, potwierdzoneOstrzezenia: [] }), REF)
-    expect(out.kind).toBe('OK')
     if (out.kind === 'OK') expect(out.info).toBeUndefined()
     const cmd = fake.createCommands.get(commandIdUtworzenia(REF, 1))!
-    expect(cmd.input['packages']).toEqual([{ type: 'PACKAGE', length: { value: 64, unit: 'CENTIMETER' }, width: { value: 38, unit: 'CENTIMETER' }, height: { value: 8, unit: 'CENTIMETER' }, weight: { value: 1, unit: 'KILOGRAMS' } }])
+    expect(cmd.input['packages']).toMatchObject([{ length: { value: 38 }, width: { value: 8 }, height: { value: 64 } }])
   })
 
   describe('odmowa DIMENSIONS_VALIDATION_ERROR: komunikat z wysłanymi wymiarami i limitem', () => {
@@ -138,10 +134,10 @@ describe('utworzenie przesyłki', () => {
       return message
     }
 
-    it('limit jest (ułamkowy, z milimetrów): wysłane przycięte wymiary i limit z przecinkiem', async () => {
-      const m = await odmowa([defaultOption({ limits: { dimensions: dims({ value: 505, unit: 'MILLIMETER' }, { value: 30, unit: 'CENTIMETER' }, { value: 45, unit: 'CENTIMETER' }) } })])
+    it('limit jest (ułamkowy, z milimetrów): wysłane obrócone wymiary i limit z przecinkiem', async () => {
+      const m = await odmowa([defaultOption({ limits: { dimensions: dims({ value: 645, unit: 'MILLIMETER' }, { value: 30, unit: 'CENTIMETER' }, { value: 45, unit: 'CENTIMETER' }) } })])
       expect(m).toContain('DIMENSIONS_VALIDATION_ERROR')
-      expect(m).toContain('Wysłane wymiary: 50,5×8×38 cm; limit tej metody dostawy wg Allegro: 50,5×30×45 cm')
+      expect(m).toContain('Wysłane wymiary: 64×8×38 cm; limit tej metody dostawy wg Allegro: 64,5×30×45 cm')
     })
 
     it('limitu brak: wymiary gabarytu i „Allegro nie podało”', async () => {

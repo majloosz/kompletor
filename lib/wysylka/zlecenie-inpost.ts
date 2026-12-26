@@ -81,7 +81,7 @@ export function buildShipmentPayload(parcel: PreparedParcel, recipient: Odbiorca
     // ShipX określa skrytkę jako length do 380 mm, width do 640 mm i height zależną od gabarytu.
     if (allegro && paczkomat) [height, length, width] = [height, width, length].sort((a, b) => a - b) as [number, number, number]
     return {
-      ...(allegro && paczki.length > 1 ? { id: String(index + 1) } : {}),
+      ...(paczki.length > 1 ? { id: String(index + 1) } : {}),
       ...(paczkomat ? { template: szablon } : {}),
       dimensions: { length: length * 10, width: width * 10, height: height * 10, unit: 'mm' },
       weight: { amount: p.weightKg, unit: 'kg' },

@@ -15,7 +15,7 @@ import { wczytajZamowienia, type ZamowienieStanowiska } from '@/lib/stanowisko/z
 import { POWOD_BRAK_REGULY, regulaDlaZamowienia } from '@/lib/rdzen/przewoznicy'
 import { LICZENIE_PRZESYLKI, maLiczeniePrzesylki, type KluczPrzesylki } from './moduly'
 import { kwotyPobraniaRodziny } from './pobranie-paczek'
-import { POWOD_KWOTY, wagaZeSkladu } from './przesylka'
+import { kodKuriera, POWOD_KWOTY, wagaZeSkladu } from './przesylka'
 import { konfiguracjaZKontem } from './ustawienia-konta'
 import { KOD_PROBLEMU_TELEFONU, problemTelefonu } from './telefon'
 import { DPD_PICKUP } from './dpd'
@@ -25,7 +25,7 @@ import { problemUbezpieczeniaPobrania, ubezpieczenieBaseCourier } from './zlecen
 import { obiekt } from '../pomocniki/json'
 import { profilePaczki } from './profile-paczki-baza'
 import { darmoweUbezpieczenie } from './ubezpieczenie'
-import { gabarytProfilu, poprawnaRecznaPaczka, profilDlaModulu, recznaDlaModulu, type ProfilPaczki, type RecznaPaczka } from './profil-paczki'
+import { gabarytProfilu, poprawnaRecznaPaczka, profilDlaModulu, recznaDlaModulu, wagaProfiluG, type ProfilPaczki, type RecznaPaczka } from './profil-paczki'
 import { tekstWagiPonownej } from '../zamowienia/ponowna-wysylka-widok'
 
 type Db = PrismaClient
@@ -41,7 +41,7 @@ export const PUNKT_DANE_NIEODCZYTANE = 'Punkt odbioru zostanie sprawdzony przy t
 const TEKST_PUNKTU = { BRAK: PUNKT_PRZY_NADANIU, USUNIETE: PUNKT_DANE_USUNIETE, NIEODCZYTANE: PUNKT_DANE_NIEODCZYTANE } as const
 const jestBrakPunktu = (p: ShipmentProblem) => p.kod === 'punkt' && p.poziom === 'BLAD'
 
-export type WynikPrzygotowania = { wynik: 'przygotowane'; orderId: string; packageNo: number; parcel: PreparedParcel; wartoscZamowienia?: number; wagaRzeczywistaKg?: number } | { wynik: 'nie_dotyczy'; powod: string }
+export type WynikPrzygotowania = { wynik: 'przygotowane'; orderId: string; packageNo: number; parcel: PreparedParcel; profil?: ProfilPaczki; wartoscZamowienia?: number; wagaRzeczywistaKg?: number } | { wynik: 'nie_dotyczy'; powod: string }
 
 // Przy pakowaniu braki zmniejszają pobranie (lib/rdzen/rozchod.ts), więc przy nich totalGross nie jest kwotą do pobrania.
 const BRAKI_ZMIENIAJACE_KWOTE = ['OPEN', 'SHIP_LATER', 'REFUND_PENDING', 'COD_REDUCED'] as const
@@ -139,7 +139,7 @@ export async function prepareForOrder(
   orderId: string,
   gabaryt?: string | null,
   /** `odbiorca`: odbiorca nadania, tylko w pamięci, do ostrzeżeń o długości pól; brak = podgląd czyta bazę. */
-  opcje: { punktOdbioru?: string | null; odbiorca?: RecipientAddress | null; recznaPaczka?: RecznaPaczka } = {},
+  opcje: { punktOdbioru?: string | null; odbiorca?: RecipientAddress | null; recznaPaczka?: RecznaPaczka; wieleKartonow?: boolean } = {},
 ): Promise<WynikPrzygotowania> {
   const organizationId = organizationIdOf(db)
   const [z] = await wczytajZamowienia(db, [orderId])
@@ -186,9 +186,13 @@ export async function prepareForOrder(
   const gabarytZProfilu = profil ? gabarytProfilu(profil, regula.adapterKey, z.carrier) : null
   if (profil && !gabarytZProfilu) throw new BladPrzesylki('Paczka nie mieści się w dostępnych gabarytach lub moduł nie obsługuje tego przewoźnika.')
   const wybrany = gabarytZProfilu ? { gabaryt: gabarytZProfilu, zPodpowiedzi: false } : recznaDpd ? { gabaryt: gabarytyDla(z.carrier)[0]!, zPodpowiedzi: false } : await wybierzGabaryt(db, z, gabaryt)
-  const waga = reczna ? { gramy: reczna.weightG, pelna: true } : profil ? { gramy: profil.weightG, pelna: true } : wagaZeSkladu(z.pozycje)
+  const baseCourier = regula.adapterKey.startsWith('basecourier.')
+  const kurierInPostBL = baseCourier && z.carrier === 'INPOST_KURIER' && kodKuriera(z.carrier, regula.config['courierCode']) === 'inpost'
+  const sklad = wagaZeSkladu(opcje.wieleKartonow || reczna ? [] : z.pozycje)
+  const waga = reczna ? { gramy: reczna.weightG, pelna: true }
+    : profil ? { gramy: wagaProfiluG(profil, sklad.gramy, kurierInPostBL), pelna: true } : sklad
   const wysylamZAllegro = regula.adapterKey.startsWith('allegro.wysylam')
-  const wagaRzeczywista = wysylamZAllegro ? (profil?.wagaGabarytowa ? wagaZeSkladu(z.pozycje) : waga) : undefined
+  const wagaRzeczywista = wysylamZAllegro ? (profil?.wagaGabarytowa ? sklad : waga) : undefined
   const wagaRzeczywistaKg = wagaRzeczywista?.pelna && Number.isFinite(wagaRzeczywista.gramy) && wagaRzeczywista.gramy > 0 ? wagaRzeczywista.gramy / 1000 : undefined
   const podzielone = o.parentOrderId !== null || (await db.order.count({ where: { parentOrderId: orderId } })) > 0
   // runda 2 (wariant 2): pieniądze rodziny są na zamówieniu głównym (kwota paczki dodatkowej 0,
@@ -229,7 +233,7 @@ export async function prepareForOrder(
     if (punkt.stan === 'JEST') parcel = licz(punkt.kod)
     else if (punkt.stan === 'NIEZNANY') parcel.problems = parcel.problems.map((p): ShipmentProblem => (jestBrakPunktu(p) ? { kod: 'punkt_przy_nadaniu', poziom: 'INFO', tekst: TEKST_PUNKTU[punkt.powod] } : p))
   }
-  const wartoscZamowienia = (profil || wysylamZAllegro) && !podzielone && !o.lines.length && !o.shortages.length ? Number(o.totalGross) : undefined
+  const wartoscZamowienia = (profil || wysylamZAllegro || baseCourier) && !z.ponownaWysylka && !podzielone && !o.lines.length && !o.shortages.length ? Number(o.totalGross) : undefined
   const bezplatne = o.currency === 'PLN' ? darmoweUbezpieczenie({ wartoscZamowienia, waluta: o.currency }, regula.config['bezplatneUbezpieczenie'], parcel.courierCode) : null
   if (profil) {
     parcel.profilPaczkiId = profil.id
@@ -290,7 +294,7 @@ export async function prepareForOrder(
   }
   // Bez `include` relacji: tylko wtedy Prisma robi natywne INSERT … ON CONFLICT i równoległe wywołania nie dają P2002.
   await db.preparedShipment.upsert({ where: klucz, create: { organizationId, orderId, packageNo: o.packageNo, ...dane }, update: dane })
-  return { wynik: 'przygotowane', orderId, packageNo: o.packageNo, parcel, ...(wartoscZamowienia !== undefined ? { wartoscZamowienia } : {}), ...(wagaRzeczywistaKg !== undefined ? { wagaRzeczywistaKg } : {}) }
+  return { wynik: 'przygotowane', orderId, packageNo: o.packageNo, parcel, ...(profil && { profil }), ...(wartoscZamowienia !== undefined ? { wartoscZamowienia } : {}), ...(wagaRzeczywistaKg !== undefined ? { wagaRzeczywistaKg } : {}) }
 }
 
 export interface PodgladPrzesylki {
@@ -397,9 +401,9 @@ async function zmienioneOd(db: Db, orderId: string, od: Date): Promise<boolean> 
  * zapisanego wiersza PreparedShipment — ten jest tylko podglądem i mógł się zestarzeć. Host nadania (
  * lib/wysylka/nadanie.ts) bierze parametry stąd, z punktem odbioru z danych klienta. „Nie dotyczy” = przesyłki nie będzie.
  */
-export async function przesylkaDoNadania(db: Db, orderId: string, gabaryt?: string | null, punktOdbioru?: string | null, odbiorca?: RecipientAddress | null, recznaPaczka?: RecznaPaczka): Promise<WynikPrzygotowania> {
+export async function przesylkaDoNadania(db: Db, orderId: string, gabaryt?: string | null, punktOdbioru?: string | null, odbiorca?: RecipientAddress | null, recznaPaczka?: RecznaPaczka, wieleKartonow = false): Promise<WynikPrzygotowania> {
   // odświeża też podgląd (wiersz znów odpowiada zamówieniu); punkt odbioru nie ma kolumny, znika tylko problem „punkt”.
   // `null` (nie `undefined`): punkt podał odczyt odbiorcy nadania, więc podgląd nie czyta go drugi raz;
   // tak samo odbiorca do limitów długości pól
-  return prepareForOrder(db, orderId, gabaryt, { punktOdbioru: punktOdbioru ?? null, odbiorca: odbiorca ?? null, recznaPaczka })
+  return prepareForOrder(db, orderId, gabaryt, { punktOdbioru: punktOdbioru ?? null, odbiorca: odbiorca ?? null, recznaPaczka, wieleKartonow })
 }

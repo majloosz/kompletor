@@ -127,6 +127,20 @@ describe('utworzenie przesyłki', () => {
     expect(a.calls).toEqual([])
   })
 
+  it('stała ochrona bez profilu nie zaniża pobrania InPost', async () => {
+    const a = bcAtrapa()
+    const parcel = paczka({ carrier: 'INPOST_KURIER', gabaryt: 'INPOST_KURIER', pickupPoint: null, paymentState: 'COD', totalGross: 312.55 }, WYMIARY)
+    await wlaczony(a, { ubezpieczenie: '50' }).createShipment({ carrier: 'INPOST_KURIER', parcel, recipient: ODBIORCA, waluta: 'PLN' }, 'cod')
+    expect(utworzenie(a)['CourierSearch']).toMatchObject({ courier_code: 'inpost', uptake: 312.55, cover: 312.55 })
+  })
+
+  it('jawna ochrona respektuje limit DPD, zero i walutę', () => {
+    const d = { profil: false, pobranie: 1500, usluga: 'dpd', waluta: 'PLN' }
+    expect(ubezpieczenieBaseCourier(d, { ubezpieczenie: 'pobranie' })).toBe(1000)
+    expect(ubezpieczenieBaseCourier(d, { ubezpieczenie: '50', bezplatneUbezpieczenie: 'dpd:PLN:0' })).toBeNull()
+    expect(ubezpieczenieBaseCourier({ ...d, waluta: 'EUR' }, { ubezpieczenie: '50' })).toBeNull()
+  })
+
   it('karton kuriera InPost bez punktu z pobraniem i bezpłatną ochroną', async () => {
     const a = bcAtrapa()
     const parcel = { ...paczka({ carrier: 'INPOST_KURIER', gabaryt: 'INPOST_KURIER', pickupPoint: null, paymentState: 'COD' }, WYMIARY), profilPaczkiId: 'maly' }
@@ -859,7 +873,7 @@ describe('odmowa: ubezpieczenie o wartości pobrania', () => {
     const pobranieBez = ubezpieczenieBaseCourier({ profil: false, waluta: 'PLN', pobranie: 89.9, usluga: 'paczkomaty' }, {})
     expect(pobranieBez).toBe(89.9)
     expect(problemUbezpieczeniaPobrania('basecourier.zapis.v1', 89.9, pobranieBez)).toBeNull()
-    expect(ubezpieczenieBaseCourier({ profil: false, waluta: 'PLN', pobranie: 89.9, usluga: 'paczkomaty' }, { ubezpieczenie: '50' })).toBe(50)
+    expect(ubezpieczenieBaseCourier({ profil: false, waluta: 'PLN', pobranie: 89.9, usluga: 'paczkomaty' }, { ubezpieczenie: '50' })).toBe(89.9)
     expect(ubezpieczenieBaseCourier({ profil: true, wartoscZamowienia: 60, waluta: 'PLN', pobranie: null, usluga: 'paczkomaty' }, { ubezpieczenie: '50' })).toBe(60)
     const eur = ubezpieczenieBaseCourier({ profil: true, wartoscZamowienia: 60, waluta: 'EUR', pobranie: 60, usluga: 'paczkomaty' }, {})
     expect(eur).toBeNull()

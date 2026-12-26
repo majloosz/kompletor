@@ -26,8 +26,9 @@ beforeEach(async () => {
   await zapiszProfilePaczek(db, [{ id: 'mala', nazwa: '25×25×8 cm', lengthCm: 25, widthCm: 25, heightCm: 8, weightG: 600 }], 'u')
 })
 
-async function zamowienie(metoda: string) {
+async function zamowienie(metoda: string, weightG?: number) {
   const pid = await product(db, 'PROFIL-25', 50)
+  if (weightG) await db.product.update({ where: { id: pid }, data: { weightG } })
   const r = await ingestOrder(db, order([{ productId: pid, qty: 1, unitPriceGross: 30 }], { deliveryMethod: metoda, paymentState: 'PAID' }), { now: T0 })
   await zapiszRekordKlienta(db, r.orderId!, rekordZOdbiorcy(odbiorca), { source: 'RECZNE', fetchedAt: T0, env })
   return r.orderId!
@@ -56,6 +57,14 @@ describe('profil paczki i nadanie ShipX według KOMP-9', () => {
     expect(shipx.calls.filter(c => c.method === 'POST')).toMatchObject([{ body: { parcels: [{
       template, dimensions: { length: dl * 10, width: szer * 10, height: wys * 10, unit: 'mm' }, weight: { amount: kg, unit: 'kg' },
     }] } }])
+  })
+
+  it('profil 600 g nie pozwala nadać 26 kg do Paczkomatu przez ShipX', async () => {
+    const orderId = await zamowienie('Paczkomaty InPost', 26000)
+    const shipx = inpostAtrapa()
+    const w = await utworzPrzesylke(db, { orderId, gabaryt: 'profil_mala', userId: 'u' }, { fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true } })
+    expect(w).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringMatching(/25 kg/) })
+    expect(shipx.calls.filter(c => c.method === 'POST')).toEqual([])
   })
 
   it('pokazuje zapisany przycisk i przekazuje wymiary oraz wagę atrapie', async () => {
@@ -112,7 +121,7 @@ describe('profil paczki i nadanie ShipX według KOMP-9', () => {
   })
 
   it('odmawia, gdy profil zmienił się w czasie przygotowania nadania', async () => {
-    const id = await zamowienie('Paczkomaty InPost')
+    const id = await zamowienie('Paczkomaty InPost', 1500)
     const shipx = inpostAtrapa()
     const w = await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, {
       fetch: shipx.fetchImpl, env, secrets: { env, envFallback: true },

@@ -291,7 +291,7 @@ describe('zapis z włączonym wyłącznikiem (atrapa)', () => {
     const parcel = { ...PARCEL, courierCode: 'inpost_courier_standard', pickupPoint: null, codAmount: 123 }
     expect(await wlaczony(a).createShipment({ ...REQ, parcel, additionalParcels: [{ ...parcel, weightKg: 2, codAmount: null }] }, 'ref-multi')).toMatchObject({ kind: 'OK' })
     expect(a.calls).toHaveLength(1)
-    expect(a.calls[0]!.body).toMatchObject({ parcels: [{ weight: { amount: 0.5 } }, { weight: { amount: 2 } }], cod: { amount: 123 } })
+    expect(a.calls[0]!.body).toMatchObject({ parcels: [{ id: '1', weight: { amount: 0.5 } }, { id: '2', weight: { amount: 2 } }], cod: { amount: 123 } })
   })
 
   it('ShipX paczkomat odmawia wielu paczek przed POST', async () => {

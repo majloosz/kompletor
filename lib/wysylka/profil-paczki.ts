@@ -77,6 +77,13 @@ export function odczytajProfile(value: unknown): ProfilPaczki[] {
   return profile.sort((a, b) => paczkomat(b) - paczkomat(a) || objetosc(a) - objetosc(b))
 }
 
+export function wagaProfiluG(profil: ProfilPaczki, znanaWagaG: number, kurierInPostBL: boolean): number {
+  const wagaG = profil.wagaGabarytowa && kurierInPostBL
+    ? Math.ceil(profil.lengthCm * profil.widthCm * profil.heightCm / 6000) * 1000
+    : profil.weightG
+  return Math.max(wagaG, znanaWagaG)
+}
+
 export function miesciSieWLimicie(p: ProfilPaczki, limit: { length: number; width: number; height: number }): boolean {
   const boki = [p.lengthCm, p.widthCm, p.heightCm].sort((a, b) => b - a)
   const limity = [limit.length, limit.width, limit.height].sort((a, b) => b - a)

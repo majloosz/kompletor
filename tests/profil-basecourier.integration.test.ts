@@ -49,9 +49,12 @@ beforeEach(async () => {
   await zapiszProfilePaczek(db, [profil], 'u')
 })
 
-async function zamowienie(metoda = 'Paczkomaty InPost', punkt: string | null = 'POZ08M') {
+async function zamowienie(metoda = 'Paczkomaty InPost', punkt: string | null = 'POZ08M', weightG?: number, niepelna = false) {
   const pid = await product(db, `KARTON-${Math.random()}`, 50)
-  const r = await ingestOrder(db, order([{ productId: pid, qty: 1, unitPriceGross: 30 }], { deliveryMethod: metoda, paymentState: 'PAID' }), { now: T0 })
+  if (weightG) await db.product.update({ where: { id: pid }, data: { weightG } })
+  const pozycje = [{ productId: pid, qty: 1, unitPriceGross: 30 }]
+  if (niepelna) pozycje.push({ productId: await product(db, 'BEZ-WAGI', 50), qty: 1, unitPriceGross: 10 })
+  const r = await ingestOrder(db, order(pozycje, { deliveryMethod: metoda, paymentState: 'PAID' }), { now: T0 })
   await zapiszRekordKlienta(db, r.orderId!, rekordZOdbiorcy({ ...odbiorca, punktOdbioru: punkt ? { kod: punkt, nazwa: null } : null }), { source: 'RECZNE', fetchedAt: T0, env })
   return r.orderId!
 }
@@ -59,6 +62,43 @@ async function zamowienie(metoda = 'Paczkomaty InPost', punkt: string | null = '
 const kliknij = (orderId: string) => utworzPrzesylke(db, { orderId, gabaryt: 'profil_mala', userId: 'u' }, deps())
 
 describe('BL Paczka: jeden przycisk kartonu', () => {
+  it.each([false, true])('profil 600 g nie omija limitu 25 kg, niepełna waga: %s', async (niepelna) => {
+    const id = await zamowienie('Paczkomaty InPost', 'POZ08M', 26000, niepelna)
+    expect(await kliknij(id)).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringMatching(/limit/) })
+    expect(bc.calls).toEqual([])
+  })
+
+  it('ręczny pomiar zastępuje wagę katalogową', async () => {
+    const orderId = await zamowienie('Paczkomaty InPost', 'POZ08M', 26000)
+    const recznaPaczka = { lengthCm: 25, widthCm: 25, heightCm: 8, weightG: 2100 }
+    expect(await utworzPrzesylke(db, { orderId, recznaPaczka, userId: 'u' }, deps())).toMatchObject({ wynik: 'UTWORZONA' })
+    expect(bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({ CourierSearch: { weight: 2.1 } })
+  })
+
+  it.each([[40, 20], [50, 25]])('kurier BL liczy 60×%i×50 jako %i kg przy masie fizycznej 1 kg', async (widthCm, weight) => {
+    const id = await zamowienie('Kurier', null, 1000)
+    await zapiszProfilePaczek(db, [{ ...profil, lengthCm: 60, widthCm, heightCm: 50, wagaGabarytowa: true }], 'u')
+    expect(await kliknij(id)).toMatchObject({ wynik: 'UTWORZONA' })
+    expect(bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({ CourierSearch: { courier_code: 'inpost', weight } })
+  })
+
+  it.each([1000, undefined])('kurier BL odmawia przed API dla 60×40×65 (26 kg), masa w g: %s', async (weightG) => {
+    const id = await zamowienie('Kurier', null, weightG)
+    await zapiszProfilePaczek(db, [{ ...profil, lengthCm: 60, widthCm: 40, heightCm: 65, wagaGabarytowa: true }], 'u')
+    expect(await kliknij(id)).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringMatching(/limit/) })
+    expect(bc.calls).toEqual([])
+  })
+
+  it.each(['PLN', 'EUR'])('opłacony gabaryt bez profilu przekazuje ochronę tylko w PLN (%s)', async (currency) => {
+    const orderId = await zamowienie('Paczkomaty InPost', 'POZ08M', 1000)
+    await db.order.update({ where: { id: orderId }, data: { currency, totalGross: 312.55 } })
+    expect(await utworzPrzesylke(db, { orderId, gabaryt: 'INPOST_A', userId: 'u' }, deps())).toMatchObject({ wynik: 'UTWORZONA' })
+    const cs = (bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body as { CourierSearch: Record<string, unknown> }).CourierSearch
+    if (currency === 'PLN') expect(cs.cover).toBe(312.55)
+    else expect(cs).not.toHaveProperty('cover')
+    expect(cs).not.toHaveProperty('uptake')
+  })
+
   it('pokazuje profil operatora, nadaje paczkomat z dokładnymi wymiarami i wagą oraz nie dubluje etykiety', async () => {
     const id = await zamowienie()
     expect((await bramkaNadania(db, id, deps()))?.gabaryty).toContainEqual({ kod: 'profil_mala', nazwa: profil.nazwa })
@@ -77,7 +117,7 @@ describe('BL Paczka: jeden przycisk kartonu', () => {
   })
 
   it('kurier InPost przez BL wysyła dwa kartony w jednym zleceniu i zapisuje oba numery', async () => {
-    const id = await zamowienie('Kurier', null)
+    const id = await zamowienie('Kurier', null, 1200)
     const { kompletorNo, externalId } = await db.order.findUniqueOrThrow({ where: { id } })
     const numery = ['68000009100002', '68000009100003']
     bc.awarie['getOrderParcels.json'] = [bcJson({ success: true, data: { Parcels: numery.map((waybill_no, i) => ({ lp: i + 1, waybill_no })) } })]
@@ -85,7 +125,7 @@ describe('BL Paczka: jeden przycisk kartonu', () => {
     expect(await utworzPrzesylke(db, z, deps())).toMatchObject({ wynik: 'UTWORZONA', przesylka: { parcelTrackingNumbers: numery } })
     expect(bc.ile('createOrderV2.json')).toBe(1)
     expect(bc.calls.find(c => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({
-      CourierSearch: { courier_code: 'inpost' }, SearchParcel: [{ weight: 0.6 }],
+      CourierSearch: { courier_code: 'inpost', weight: 0.6 }, SearchParcel: [{ weight: 0.6 }],
       Cart: [{ Order: { ref_number: `Kompletor #${kompletorNo}; zam. ${externalId}` } }],
     })
   })
@@ -135,13 +175,13 @@ describe('BL Paczka: jeden przycisk kartonu', () => {
   })
 
   it('worker dostaje wybrany identyfikator kartonu i nadaje go z tą samą wagą i wymiarami', async () => {
-    const id = await zamowienie()
+    const id = await zamowienie('Paczkomaty InPost', 'POZ08M', 2300, true)
     const registry = new RejestrWTle()
     expect(await utworzPrzesylke(db, { orderId: id, gabaryt: 'profil_mala', userId: 'u' }, { ...deps(), registry, wTle: { czekajMs: 0 } })).toMatchObject({ wynik: 'W_TOKU' })
     expect(bc.calls).toEqual([])
     const job = await db.job.findFirstOrThrow({ where: { kind: ZADANIE_NADANIA } })
     expect(job.payload).toMatchObject({ gabaryt: 'profil_mala' })
     expect(await wykonajNadanieWTle(db, job.payload, { ...deps(), registry })).toMatchObject({ wynik: 'UTWORZONA' })
-    expect(bc.calls.find((c) => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({ CourierSearch: { side_x: 8, side_y: 25, side_z: 25, weight: 0.6 } })
+    expect(bc.calls.find((c) => c.endpoint === 'createOrderV2.json')?.body).toMatchObject({ CourierSearch: { side_x: 8, side_y: 25, side_z: 25, weight: 2.3 } })
   })
 })

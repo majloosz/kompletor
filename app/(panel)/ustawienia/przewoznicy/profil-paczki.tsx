@@ -18,10 +18,10 @@ const pola = [
 
 export function FormularzProfiluPaczki({ profile }: { profile: ProfilPaczki[] }) {
   return (
-    <Karta tytul="Przyciski paczek" opis="Na karcie zamówienia i stanowisku pakowania pojawią się przyciski zgodne z regułą wysyłki zamówienia. Każdy przycisk używa zapisanych wymiarów i wagi.">
+    <Karta tytul="Przyciski paczek" opis="Na karcie zamówienia i stanowisku pakowania pojawią się przyciski zgodne z regułą wysyłki zamówienia. Kompletor porównuje wagę wpisaną lub obliczoną z wymiarów dla danej usługi ze znaną wagą produktów i wybiera większą.">
       {profile.map((profil) => (
         <details key={profil.id} className="ui-zaawansowane">
-          <summary>{profil.nazwa} · {profil.lengthCm}×{profil.widthCm}×{profil.heightCm} cm · {profil.weightG} g{profil.ukryty ? ' · ukryty' : ''}</summary>
+          <summary>{profil.nazwa} · {profil.lengthCm}×{profil.widthCm}×{profil.heightCm} cm · {profil.wagaGabarytowa ? 'waga gabarytowa' : `${profil.weightG} g`}{profil.ukryty ? ' · ukryty' : ''}</summary>
           <FormularzProfilu profil={profil} />
         </details>
       ))}

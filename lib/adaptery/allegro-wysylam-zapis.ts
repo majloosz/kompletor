@@ -804,7 +804,7 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
         for (const [i, paczka] of [g, ...dodatkowe].entries()) {
           if (!paczka.sideXCm || !paczka.sideYCm || !paczka.sideZCm || !paczka.weightKg || paczka.weightKg > limit.weightKg) return { kind: 'TRWALY', reference, message: `${what}: Paczka ${i + 1} bez wymiarów, wagi lub przekracza limit wagi usługi.` }
           const dop = dopasujWymiaryDoLimitu({ length: paczka.sideZCm, width: paczka.sideYCm, height: paczka.sideXCm }, opcje)
-          if (dop.przyciete) return { kind: 'TRWALY', reference, message: `${what}: Paczka ${i + 1} przekracza limit wymiarów usługi.` }
+          if (dop.przekroczony) return { kind: 'TRWALY', reference, message: `${what}: Paczka ${i + 1} przekracza limit wymiarów usługi.` }
           if (i > 0) dodatkoweWymiary.push(dop.wymiary)
         }
       }
@@ -831,7 +831,8 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       ukryj.push(...[...Object.values(obj(input['receiver'])), ...Object.values(obj(input['sender'])), cod['iban'], cod['ownerName']].filter((v): v is string => typeof v === 'string'))
       // limit wymiarów metody dostawy z tej samej propozycji (metody zagraniczne mają mniejsze skrytki niż gabaryt
       // roboczy); nieczytelne limity nie blokują nadania: idą wymiary gabarytu, a odmowę Allegro pokaże komunikat.
-      // Przycinane są tylko wymiary robocze gabarytu (ostrzeżenie `wymiary_domyslne`), nigdy wpisane przez człowieka.
+      const liczba = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',')
+      const cmTxt = (w: { length: number; width: number; height: number }) => `${liczba(w.length)}×${liczba(w.width)}×${liczba(w.height)}`
       let dop: ReturnType<typeof dopasujWymiaryDoLimitu> | null = null
       let wyslane: WymiaryPaczkiCm | null = wymiary
       let limitNieczytelny = false
@@ -847,7 +848,10 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
         if (limityWagi.length === 1 && g.weightKg !== null && g.weightKg > limityWagi[0]!) return { kind: 'TRWALY', reference, message: `${what}: Paczka 1 przekracza limit wagi usługi (${limityWagi[0]} kg).` }
         const gabaryt = { length: g.sideZCm, width: g.sideYCm, height: g.sideXCm }
         dop = dopasujWymiaryDoLimitu(gabaryt, opcjeDostawy)
-        wyslane = g.problems.some((p) => p.kod === 'wymiary_domyslne') ? dop.wymiary : gabaryt
+        if (dop.przekroczony && dop.limit) {
+          return { kind: 'TRWALY', reference, message: `${what}: Paczka ${cmTxt(gabaryt)} cm przekracza limit wymiarów usługi (${cmTxt(dop.limit)} cm). Wpisz rzeczywiste wymiary ręcznie lub wybierz profil paczki.` }
+        }
+        wyslane = dop.wymiary
       }
       let payload: Record<string, unknown>
       try {
@@ -890,14 +894,6 @@ export class AllegroWysylamZapisAdapter extends AllegroWysylamAdapter implements
       }
       const odczyt = AllegroWysylamZapisAdapter.wynik(k, reference, what, !!tylkoTekst(obj(input['receiver'])['point']), ukryj)
       const wynik = odczyt.kind === 'OK' && g.weightKg !== null ? { ...odczyt, wagaNadaniaKg: g.weightKg } : odczyt
-      const liczba = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',')
-      const cmTxt = (w: { length: number; width: number; height: number }) => `${liczba(w.length)}×${liczba(w.width)}×${liczba(w.height)}`
-      // ślad dla obsługi: do Allegro poszły inne wymiary niż robocze z ostrzeżenia, które człowiek potwierdził
-      if (wynik.kind === 'OK' && dop?.przyciete && wyslane === dop.wymiary && g.sideXCm !== null && g.sideYCm !== null && g.sideZCm !== null) {
-        // potwierdzenie przed wysłaniem wymagałoby zmiany hosta (ostrzeżenia zbiera on przed wywołaniem adaptera, bez
-        // propozycji Allegro); do tego czasu ślad po fakcie z limitem, żeby pakujący sprawdził karton przed nadaniem
-        return { ...wynik, info: `Wymiary przycięte do limitu metody dostawy: ${cmTxt({ length: g.sideZCm, width: g.sideYCm, height: g.sideXCm })} → ${cmTxt(dop.wymiary)} cm. Paczka musi się zmieścić w ${cmTxt(dop.wymiary)} cm: sprawdź karton, zanim go nadasz.` }
-      }
       // odmowa wymiarów: same liczby (wysłane i limit metody), żeby dało się ją rozstrzygnąć bez zgadywania
       if (wynik.kind === 'TRWALY' && k.status === 'BLAD' && k.kody.includes('DIMENSIONS_VALIDATION_ERROR') && dop && wyslane) {
         const limit = dop.limit ? `${cmTxt(dop.limit)} cm` : limitNieczytelny ? 'nieczytelny w propozycji Allegro' : dop.niejednoznaczny ? 'niejednoznaczny (kilka metod z różnymi limitami)' : 'Allegro nie podało'

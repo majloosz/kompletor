@@ -440,13 +440,15 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   if (odb.zrodlo === 'BAZA' && wersjaOdbiorcy !== wersjaPrzed) return { wynik: 'ODMOWA', powod: ZMIANA_ODBIORCY }
   let p: Awaited<ReturnType<typeof przesylkaDoNadania>>
   const dodatkowePaczki: PreparedParcel[] = []
+  const dodatkoweProfile: ProfilPaczki[] = []
   try {
     for (const kod of dodatkoweGabaryty) {
-      const dodatkowa = await przesylkaDoNadania(db, o.id, kod, odb.punktOdbioru?.kod ?? null, odb.recipient)
+      const dodatkowa = await przesylkaDoNadania(db, o.id, kod, odb.punktOdbioru?.kod ?? null, odb.recipient, undefined, true)
       if (dodatkowa.wynik !== 'przygotowane') return { wynik: 'ODMOWA', powod: dodatkowa.powod }
+      if (dodatkowa.profil) dodatkoweProfile.push(dodatkowa.profil)
       dodatkowePaczki.push({ ...dodatkowa.parcel, codAmount: null })
     }
-    p = await przesylkaDoNadania(db, o.id, gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient, z.recznaPaczka)
+    p = await przesylkaDoNadania(db, o.id, gabaryt, odb.punktOdbioru?.kod ?? null, odb.recipient, z.recznaPaczka, dodatkoweGabaryty.length > 0)
   } catch (e) {
     if (e instanceof BladPrzesylki) return { wynik: 'ODMOWA', powod: e.message }
     throw e
@@ -509,10 +511,10 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
     if (p.parcel.profilPaczkiId && !z.recznaPaczka) {
       const rows = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`SELECT settings FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
       const profile = odczytajProfile(obiekt(rows[0]?.settings)['profilePaczek'])
-      for (const paczka of [p.parcel, ...dodatkowePaczki]) {
-        const aktualny = profile.find((profil) => profil.id === paczka.profilPaczkiId)
-        if (!aktualny || !profilDlaModulu(aktualny, b.regula!.adapterKey) || aktualny.lengthCm !== paczka.sideZCm || aktualny.widthCm !== paczka.sideYCm || aktualny.heightCm !== paczka.sideXCm || aktualny.weightG / 1000 !== paczka.weightKg) return { zmianaSposobu: true as const }
-        if (paczka === p.parcel) profil = aktualny
+      for (const wybrany of [p.profil, ...dodatkoweProfile]) {
+        const aktualny = profile.find((profil) => profil.id === wybrany?.id)
+        if (!wybrany || !aktualny || !profilDlaModulu(aktualny, b.regula!.adapterKey) || aktualny.lengthCm !== wybrany.lengthCm || aktualny.widthCm !== wybrany.widthCm || aktualny.heightCm !== wybrany.heightCm || aktualny.weightG !== wybrany.weightG || aktualny.wagaGabarytowa !== wybrany.wagaGabarytowa) return { zmianaSposobu: true as const }
+        if (wybrany === p.profil) profil = aktualny
       }
     }
     if (auto) {
@@ -590,7 +592,7 @@ export async function utworzPrzesylke(db: Db, z: ZlecenieNadania, deps: DepsNada
   // termin podjazdu z harmonogramu odbiorów firmy (używa go tylko moduł z włączonym zamawianiem podjazdu)
   const podjazd = await propozycjaPodjazduFirmy(db, b.carrier!, teraz(deps))
   const wysylamZAllegro = WYSYLAM_KEY_RE.test(b.regula.adapterKey)
-  const waluta = p.parcel.profilPaczkiId || wysylamZAllegro ? o.currency : p.parcel.codAmount !== null ? await walutaZamowieniaPoId(db, o.id) : null
+  const waluta = p.parcel.profilPaczkiId || wysylamZAllegro || p.wartoscZamowienia !== undefined ? o.currency : p.parcel.codAmount !== null ? await walutaZamowieniaPoId(db, o.id) : null
   const numerEtykiety = await numerNaEtykiete(db, o)
   const out = await executeWrite(adapter, s.reference, () =>
     adapter.createShipment({ parcel: p.parcel, ...(dodatkowePaczki.length ? { additionalParcels: dodatkowePaczki } : {}), kompletorNo: o.kompletorNo, carrier: b.carrier!, recipient: odb.recipient!, metodaDostawy: o.deliveryMethod, punktOdbioru: odb.punktOdbioru?.kod ?? null, potwierdzoneOstrzezenia: potwierdzone, orderExternalId: o.externalId, orderNumber: numerEtykiety, ponowienie, podjazd, ...(waluta ? { waluta } : {}), ...(p.wartoscZamowienia !== undefined ? { wartoscZamowienia: p.wartoscZamowienia } : {}), ...(p.wagaRzeczywistaKg !== undefined ? { wagaRzeczywistaKg: p.wagaRzeczywistaKg } : {}) }, s.reference),

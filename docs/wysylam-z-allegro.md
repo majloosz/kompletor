@@ -66,12 +66,12 @@ W **Ustawienia → Wysyłka i druk → Przewoźnicy → Konta przewoźników** o
   Metoda **nie jest podpięta do panelu**: specyfikacja wymaga do niej zakresu `allegro:api:shipments:write`.
 - **Treść komendy `create-commands`** (`lib/wysylka/zlecenie-allegro.ts`, `buildCreateCommandPayload`): nadpisuje
   w `suggestedInput` paczki, pobranie i ochronę według danych zamówienia oraz ustawień nadania. Pomija przestarzałe `deliveryMethodId` i `credentialsId`.
-- **Wymiary do limitu metody dostawy** (`dopasujWymiaryDoLimitu`): przy nadaniu robocze wymiary gabarytu (tylko
-  z ostrzeżeniem `wymiary_domyslne`) są przycinane do `limits.dimensions` opcji PACKAGE z `delivery-proposals`
-  (metody zagraniczne mają mniejsze skrytki). Kilka opcji z różnymi skrytkami = bez przycięcia (opcja nie ma
-  identyfikatora metody). Po przycięciu wynik nadania niesie informację „Wymiary przycięte … paczka musi się zmieścić
-  w … cm”; potwierdzenia przed wysłaniem nie ma (ostrzeżenia zbiera host bez propozycji Allegro). Odmowa
-  `DIMENSIONS_VALIDATION_ERROR` pokazuje wysłane wymiary i limit (albo: nie podało / nieczytelny / niejednoznaczny).
+- **Wymiary gabarytu.** Kompletor sprawdza robocze wymiary gabarytu z ostrzeżeniem `wymiary_domyslne`
+  względem limitu `limits.dimensions` dla opcji `PACKAGE` z `delivery-proposals`.
+  Jeśli karton mieści się po obróceniu, Kompletor zmienia kolejność boków bez ich skracania.
+  Jeśli żadna orientacja nie pasuje, Kompletor zatrzymuje nadanie. Wybierz właściwy karton lub wpisz ręcznie rzeczywiste wymiary.
+  Gdy opcje mają różne limity, Kompletor nie wybiera jednego z nich.
+  Przy odmowie `DIMENSIONS_VALIDATION_ERROR` komunikat podaje wysłane wymiary i limit lub powód, dla którego nie dało się go ustalić.
 - **Telefon z prefiksem kraju** (wymóg Allegro od 01.10.2026): przed wysłaniem komendy
   `create-commands` (tryb nadawania, `allegro.wysylam.zapis.v1`) telefon nadawcy i odbiorcy przechodzi przez wspólny
   odczyt `lib/wysylka/telefon.ts` do postaci „+48600100200”. Numer polski bez prefiksu (np. „600 100 200”) dostaje

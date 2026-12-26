@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { gabarytProfilu, miesciSieWLimicie, odczytajProfile, profilDlaModulu } from './profil-paczki'
+import { gabarytProfilu, miesciSieWLimicie, odczytajProfile, profilDlaModulu, wagaProfiluG } from './profil-paczki'
 
 describe('profil paczki z planu KOMP-9', () => {
   const profil = { id: 'mala', nazwa: '25×25×8 cm', lengthCm: 25, widthCm: 25, heightCm: 8, weightG: 600 }
+
+  it('waży co najmniej tyle, ile znane produkty, a dzielnik 6000 stosuje tylko dla kuriera InPost przez BL', () => {
+    expect(wagaProfiluG(profil, 26000, false)).toBe(26000)
+    expect(wagaProfiluG(profil, 100, true)).toBe(600)
+    const karton = odczytajProfile([{ ...profil, lengthCm: 60, widthCm: 40, heightCm: 50, wagaGabarytowa: true }])[0]!
+    expect(wagaProfiluG(karton, 1000, false)).toBe(30000)
+    expect(wagaProfiluG(karton, 1000, true)).toBe(20000)
+    expect(wagaProfiluG(karton, 22001, true)).toBe(22001)
+    expect(wagaProfiluG({ ...karton, heightCm: 51 }, 1000, true)).toBe(21000)
+  })
 
   it('zachowuje wymiary i wcześniej ustawioną wagę', () => {
     expect(odczytajProfile([profil])).toEqual([profil])
