@@ -45,7 +45,7 @@ const b = testDb({ organizationId: ORG_B })
 const PASS = 'haslo-testowe-0001'
 const T = new Date('2026-10-25T10:00:00Z')
 
-beforeEach(async () => {
+async function przygotujBaze() {
   await truncateAll()
   await seedBase(a)
   await seedBase(b)
@@ -57,7 +57,8 @@ beforeEach(async () => {
   await createUser(sys, { email: 'biuro@firma-b.test', name: 'Biuro B', password: PASS })
   await grantMembership(sys, { email: 'biuro@firma-b.test', organizationId: ORG_B, role: 'BIURO', permissions: ['zamowienia.anuluj_po_fakturze'] })
   await createUser(sys, { email: 'bez-firmy@x.test', name: 'Bez firmy', password: PASS })
-})
+}
+
 afterAll(async () => {
   await a.$disconnect()
   await b.$disconnect()
@@ -70,6 +71,8 @@ async function tokenOf(email: string, now = T): Promise<string> {
 }
 
 describe('logowanie i sesje', () => {
+  beforeEach(przygotujBaze)
+
   it('poprawne logowanie: sesja w firmie, w bazie tylko skrót tokenu; e-mail bez znaczenia wielkości liter', async () => {
     const r = await login(sys, '  WLASCICIEL@firma-a.test ', PASS, { now: T, userAgent: 'test' })
     expect(r.ok).toBe(true)
@@ -246,6 +249,8 @@ describe('logowanie i sesje', () => {
 })
 
 describe('panel: użytkownik firmy A nie widzi danych firmy B', () => {
+  beforeEach(przygotujBaze)
+
   async function seedOrders() {
     const pa = await product(a, 'WSPOLNY', 5)
     await a.product.update({ where: { id: pa }, data: { title: 'Przyprawa firmy A' } })
