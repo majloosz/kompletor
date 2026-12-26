@@ -99,6 +99,7 @@ export interface ZamowienieStanowiska {
   /** Tryb statusów konta kanału: CIEN = ćwiczenie na sucho, PRACA = ścieżka „naprawdę”. */
   tryb: ChannelMode
   kanal: string
+  zrealizowaneWKanale?: boolean
   status: OrderStatus
   carrier: Carrier | null
   przewoznik: string
@@ -277,7 +278,7 @@ export async function wczytajZamowienia(db: Db, ids: string[], opcje: { tx?: Pri
     q.channelConfig.findMany({ select: { channel: true, channelAccountId: true, name: true, config: true, statusMode: true } }),
     q.channelOrderSnapshot.findMany({
       where: { OR: numberSource.map((o) => ({ channel: o.channel, channelAccountId: o.channelAccountId, externalId: o.externalId })) },
-      select: { channel: true, channelAccountId: true, externalId: true, channelNumber: true, blOrderId: true },
+      select: { channel: true, channelAccountId: true, externalId: true, channelNumber: true, blOrderId: true, lifecycle: true },
     }),
   ])
   const key = (c: string, a: string, e = '') => `${c}|${a}|${e}`
@@ -403,6 +404,7 @@ export async function wczytajZamowienia(db: Db, ids: string[], opcje: { tx?: Pri
       // konto bez konfiguracji traktujemy jak cień: niczego nie zapisujemy w kanale, więc to bezpieczna strona
       tryb: c?.statusMode ?? 'CIEN',
       kanal,
+      zrealizowaneWKanale: !o.parentOrderId && s?.lifecycle === 'FULFILLED',
       status: o.status,
       carrier: o.carrier,
       przewoznik: o.carrier ? CARRIER_LABEL[o.carrier] : 'przewoźnik nieustalony',

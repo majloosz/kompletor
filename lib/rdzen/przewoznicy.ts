@@ -97,7 +97,10 @@ export function dopasowanaRegula<T extends CarrierRuleT>(rules: readonly T[], ch
   const przewoznikInpost = inpost === 'locker' ? 'PACZKOMATY' : 'INPOST_KURIER'
   for (const r of [...rules].sort((a, b) => a.priority - b.priority)) {
     if (r.channel && r.channel !== channel) continue
-    if (inpost && (r.carrier !== przewoznikInpost || r.shippingModule !== 'INPOST_SHIPX' ||
+    if (inpost === 'international') {
+      if (r.carrier !== 'ALLEGRO' || r.shippingModule !== 'WYSYLAM_Z_ALLEGRO' ||
+        (r.adapterKey && r.adapterKey !== 'allegro.wysylam.zapis.v1' && r.adapterKey !== 'allegro.wysylam.v1')) continue
+    } else if (inpost && (r.carrier !== przewoznikInpost || r.shippingModule !== 'INPOST_SHIPX' ||
       (r.adapterKey && r.adapterKey !== 'inpost.shipx.zapis.v1' && r.adapterKey !== 'inpost.shipx.v1'))) continue
     if (r.pattern !== null) {
       const re = regexOf(r.pattern)
@@ -158,6 +161,12 @@ export function regulaDlaZamowienia<T extends CarrierRuleT>(
   if (inpost && (!z.przewoznikRecznie || z.shippingModule === 'WYSYLAM_Z_ALLEGRO' || z.shippingModule === 'INPOST_SHIPX')) {
     if (inpost === 'unknown') return { regula: null, powod: POWOD_INPOST_ALLEGRO_NIEZNANA_METODA }
     const regula = dopasowanaRegula(rules, z.channel, z.metodaDostawy)
+    if (inpost === 'international') {
+      if (!regula) return { regula: null, powod: POWOD_BRAK_REGULY }
+      if (z.carrier !== regula.carrier || (z.shippingModule && z.shippingModule !== 'BRAK' && z.shippingModule !== regula.shippingModule))
+        return { regula: null, powod: 'Ta metoda Allegro International wymaga Wysyłam z Allegro. Zmień sposób wysyłki na karcie zamówienia.' }
+      return { regula, powod: null }
+    }
     if (!regula) return { regula: null, powod: POWOD_INPOST_ALLEGRO_BRAK_REGULY }
     if (regula.carrier !== z.carrier || (z.shippingModule && z.shippingModule !== 'BRAK' && z.shippingModule !== 'INPOST_SHIPX'))
       return { regula: null, powod: POWOD_INPOST_ALLEGRO_ZMIANA_SPOSOBU }

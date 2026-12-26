@@ -79,6 +79,8 @@ export function opisZdarzenia(kind: string, data: unknown, nazwy: ReadonlyMap<st
     return `${eventLabel(kind)}: anulowanie bez wpłaty ${f(d['zTerminu'])} → ${f(d['naTermin'])}${d['zapas'] === true ? ' (dzień roboczy zapasu od zastosowania)' : ''}`
   }
   const n = (k: string) => (typeof d[k] === 'number' ? (d[k] as number) : null)
+  if (kind === 'TOWAR_ZWOLNIONY' && d.powod === 'ZAMKNIETE_PRZY_PRZEJSCIU') return 'Zwolniono rezerwacje zamówienia zrealizowanego poza Kompletorem.'
+  if (kind === 'ZAMKNIETE_PRZY_PRZEJSCIU' && d.channelStatus) return d.potwierdzoneDoreczenie ? 'Zamknięto po potwierdzeniu doręczenia przez przewoźnika.' : 'Zamknięto po potwierdzeniu realizacji w kanale sprzedaży.'
   if (kind === 'TOWAR_ZWOLNIONY' && n('godzin') !== null) return `Towar zwolniony: płatność online nieudana albo nieukończona${n('godzin') ? `, minęły ${n('godzin')} h` : ''}. Zamówienie czeka na płatność.`
   if (kind === 'TOWAR_ZAREZERWOWANY_PONOWNIE' && n('short') !== null) return `${eventLabel(kind)}: zarezerwowano ${n('reserved') ?? 0} szt.${n('short') ? `, brakuje ${n('short')} szt. (lista braków)` : ''}`
   if (kind === 'ZMIANA_ILOSCI' && n('z') !== null && n('na') !== null) return `${eventLabel(kind)}: ${n('z')} → ${n('na')}`

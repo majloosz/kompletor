@@ -86,6 +86,21 @@ describe('przełącznik', () => {
 })
 
 describe('nadanie bez blokad: zamówienie w ZK', () => {
+  it('nie kupuje drugiej etykiety, gdy sklep już zrealizował zamówienie', async () => {
+    await firma()
+    const id = await zamowienieWZk()
+    const { channel, channelAccountId, externalId } = await db.order.findUniqueOrThrow({ where: { id } })
+    const snap = await db.channelOrderSnapshot.create({ data: {
+      channel, channelAccountId, externalId, orderId: id, channelStatus: 'completed', lifecycle: 'FULFILLED',
+      revision: '2', paymentState: 'PAID', totalGross: 30, currency: 'PLN', lineCount: 1,
+      createdAtChannel: T0, firstSeenAt: T0, lastSeenAt: T0,
+    } })
+    expect(await utworzPrzesylke(db, { orderId: id, userId: 'u-test' }, deps())).toMatchObject({ wynik: 'ODMOWA', powod: expect.stringContaining('zrealizowane') })
+    expect(numery()).toBe(0)
+    await db.channelOrderSnapshot.update({ where: { id: snap.id }, data: { lifecycle: 'OPEN', channelStatus: 'processing' } })
+    expect((await bramkaNadania(db, id, deps()))!.powod).toBeNull()
+  })
+
   it('ZK bez RES i bez dokumentu: przesyłka i etykieta powstają, status i dokumenty bez zmian', async () => {
     await firma()
     const id = await zamowienieWZk()

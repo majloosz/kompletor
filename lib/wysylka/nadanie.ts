@@ -283,6 +283,8 @@ export async function bramkaNadania(db: Db, orderId: string, deps: DepsNadania =
     return zRegula(`Moduł „${modul}” tylko liczy przesyłkę, nie nadaje jej. Do nadawania z Kompletora potrzebna jest wersja modułu z tworzeniem przesyłek (Ustawienia → Wysyłka i druk → Przewoźnicy).`)
   if (WYSYLAM_KEY_RE.test(key) && z.channel !== 'ALLEGRO') return zRegula('Wysyłam z Allegro nadaje tylko zamówienia z Allegro: dla tego zamówienia ustaw innego przewoźnika w Ustawienia → Wysyłka i druk → Przewoźnicy.')
   if (!STATUSY_NADANIA.includes(z.status)) return zRegula(z.status === 'NOWE' ? 'Zamówienie czeka na płatność: przesyłkę tworzy się po opłaceniu.' : 'W tym statusie zamówienia przesyłki się nie tworzy.')
+  if (z.zrealizowaneWKanale && !z.ponownaWysylka && (z.channel === 'ALLEGRO' || z.channel === 'WOO'))
+    return zRegula('Kanał sprzedaży oznaczył zamówienie jako zrealizowane. Sprawdź przesyłkę przed ponowną wysyłką.')
   // TRYB BEZ BLOKAD (pilotaż, decyzja Miłosza 2026-12-18, lib/wysylka/bez-blokad.ts): bez bramki trybu konta
   // (CIEN/PRACA, EKRANY_PRACA) i obiegu ZK. Ponowne włączenie: NADANIE_BEZ_BLOKAD=0.
   if (!nadanieBezBlokad()) {

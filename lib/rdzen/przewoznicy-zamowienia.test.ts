@@ -18,6 +18,17 @@ describe('routing Allegro InPost', () => {
     expect(carrierFromRules(reguly, 'ALLEGRO', metoda)).toEqual({ carrier, shippingModule: 'INPOST_SHIPX' })
   })
 
+  it('Allegro International do czeskich automatów pomija ShipX i wymaga pasującej reguły Wysyłam z Allegro', () => {
+    const metodaDostawy = 'Allegro International Automaty Paczkowe Czechy, InPost'
+    const z = { ...stare, metodaDostawy }
+    const shipx = REGULY.filter((r) => r.shippingModule === 'INPOST_SHIPX')
+    expect(carrierFromRules(REGULY, 'ALLEGRO', metodaDostawy)).toEqual({ carrier: 'ALLEGRO', shippingModule: 'WYSYLAM_Z_ALLEGRO' })
+    expect(regulaDlaZamowienia(REGULY, { ...z, przewoznikRecznie: true }).regula?.adapterKey).toBe('allegro.wysylam.zapis.v1')
+    expect(regulaDlaZamowienia(shipx, z)).toEqual({ regula: null, powod: POWOD_BRAK_REGULY })
+    expect(regulaDlaZamowienia(REGULY, { ...z, carrier: 'PACZKOMATY', shippingModule: 'INPOST_SHIPX' }).regula).toBeNull()
+    expect(carrierFromRules(REGULY, 'ALLEGRO', metodaDostawy.replace('Czechy', 'XYZ')).carrier).toBe('BRAK')
+  })
+
   it('brak ShipX lub nieznana usługa InPost blokuje wybór i nadanie', () => {
     const obcyAdapter = DEFAULT_CARRIER_RULES.map((r) => r.shippingModule === 'INPOST_SHIPX' ? { ...r, adapterKey: 'allegro.wysylam.zapis.v1' } : r)
     for (const reguly of [WCZESNIEJSZE_DEFAULT_CARRIER_RULES, obcyAdapter]) {

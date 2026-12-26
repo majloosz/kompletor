@@ -60,6 +60,11 @@ describe('historia: przejęcie pakowania', () => {
 })
 
 describe('historia zmian', () => {
+  it('odróżnia zamknięcie z kanału od nieudanej płatności', () => {
+    expect(opisZdarzenia('TOWAR_ZWOLNIONY', { powod: 'ZAMKNIETE_PRZY_PRZEJSCIU' })).toContain('Zwolniono rezerwacje')
+    expect(opisZdarzenia('ZAMKNIETE_PRZY_PRZEJSCIU', { channelStatus: 'completed' })).toContain('w kanale sprzedaży')
+    expect(opisZdarzenia('ZAMKNIETE_PRZY_PRZEJSCIU', { channelStatus: 'NEW', potwierdzoneDoreczenie: true })).toContain('doręczenia')
+  })
   const nazwy = new Map([['u1', 'Anna']])
   it('autor: osoba imieniem, stare tory panelu i stanowiska, reszta system (bez technicznych id)', () => {
     expect(autor('user:u1', nazwy)).toEqual({ kto: 'Anna', czlowiek: true })

@@ -190,9 +190,10 @@ type DaneOpcji = Pick<ZamowienieZmiany, 'channel' | 'parentOrderId' | 'deliveryM
 
 function powodNiedostepnejUslugi(reguly: Awaited<ReturnType<typeof regulyFirmy>>, o: DaneOpcji, opcja: OpcjaWysylki): string | null {
   if (o.parentOrderId && opcja.shippingModule === 'WYSYLAM_Z_ALLEGRO') return PACZKA_BEZ_ALLEGRO
-  if (o.channel !== 'ALLEGRO' || !rodzajInpostAllegro(o.deliveryMethod)) return null
-  if (opcja.shippingModule === 'WYSYLAM_Z_ALLEGRO') return POWOD_INPOST_ALLEGRO_ZMIANA_SPOSOBU
-  if (opcja.shippingModule === 'INPOST_SHIPX')
+  const inpost = o.channel === 'ALLEGRO' ? rodzajInpostAllegro(o.deliveryMethod) : null
+  if (!inpost) return null
+  if (opcja.shippingModule === 'WYSYLAM_Z_ALLEGRO' && inpost !== 'international') return POWOD_INPOST_ALLEGRO_ZMIANA_SPOSOBU
+  if (opcja.shippingModule === 'INPOST_SHIPX' || opcja.shippingModule === 'WYSYLAM_Z_ALLEGRO')
     return regulaDlaZamowienia(reguly, { ...opcja, channel: o.channel, metodaDostawy: o.deliveryMethod }).powod
   return null
 }
@@ -272,8 +273,10 @@ export async function stanZmianySposobu(db: PrismaClient, orderId: string, env: 
   const pobranie = jestPobranie(o)
   const uwagi = [KOSZT_KLIENTA]
   if (o.parentOrderId && o.shippingModule === 'WYSYLAM_Z_ALLEGRO') uwagi.unshift(PACZKA_BEZ_ALLEGRO)
-  if (o.channel === 'ALLEGRO' && o.carrier === 'ALLEGRO')
-    uwagi.unshift(rodzajInpostAllegro(o.deliveryMethod) ? POWOD_INPOST_ALLEGRO_ZMIANA_SPOSOBU : ALLEGRO_OGRANICZENIE)
+  if (o.channel === 'ALLEGRO' && o.carrier === 'ALLEGRO') {
+    const inpost = rodzajInpostAllegro(o.deliveryMethod)
+    uwagi.unshift(inpost && inpost !== 'international' ? POWOD_INPOST_ALLEGRO_ZMIANA_SPOSOBU : ALLEGRO_OGRANICZENIE)
+  }
   if (pobranie) uwagi.push('Zamówienie za pobraniem: usługi bez pobrania są na liście, ale zmiana na nie zostanie odrzucona.')
   // paczki z podziału i dosłania to osobne zamówienia: zmiana dotyczy tylko tej paczki (paczka wydzielona po zmianie dziedziczy wybór)
   const rodzic = o.parentOrderId ?? orderId
