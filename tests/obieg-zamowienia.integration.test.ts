@@ -353,6 +353,31 @@ async function poprawIlosc(orderId: string) {
   expect(await db.shortage.findMany({ where: { orderId }, select: { state: true } })).toEqual([{ state: 'CANCELLED' }])
 }
 
+async function potwierdzDomknietyObiegShipx(
+  obieg: Obieg,
+  { resId, dokumentId, rozchody, printId, druk }: {
+    resId: string
+    dokumentId: string
+    rozchody: Awaited<ReturnType<Obieg['wydane']>>
+    printId: string
+    druk: Awaited<ReturnType<typeof przygotujDruk>>
+  },
+) {
+  const { orderId, fk } = obieg
+  expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
+  expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
+  expect(fk.faktury).toHaveLength(1)
+  expect(fk.linki).toHaveLength(1)
+  expect(fk.wysylki).toBe(1)
+  expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokumentId }])
+  expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
+  expect(await obieg.wydane()).toEqual(rozchody)
+  expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
+  expect(await druk.kolejka()).toEqual({ zlecenia: [] })
+  expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
+  await expectInvariants(db)
+}
+
 function zapiszWynikProby(scenariusz: Scenariusz, wynik: 'zaliczony' | 'błąd', identyfikatory: Record<string, string | null>) {
   const wpis = { scenariusz, wersja, data: new Date().toISOString(), wynik, ...identyfikatory }
   if (process.env.RAPORT_OBIEGU_ZAMOWIEN) appendFileSync(process.env.RAPORT_OBIEGU_ZAMOWIEN, `- \`${JSON.stringify(wpis)}\`\n`)
@@ -1631,18 +1656,7 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(bc.calls).toEqual([])
     expect(dopisaneNumery()).toBe(1)
     expect(await zapisyNumeru()).toHaveLength(1)
-    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
-    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
-    expect(fk.faktury).toHaveLength(1)
-    expect(fk.linki).toHaveLength(1)
-    expect(fk.wysylki).toBe(1)
-    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
-    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
-    expect(await obieg.wydane()).toEqual(rozchody)
-    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
-    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
-    await expectInvariants(db)
+    await potwierdzDomknietyObiegShipx(obieg, { resId, dokumentId: dokument.id, rozchody, printId, druk })
     zapiszWynikProby('Allegro InPost ShipX PA', 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 
@@ -1782,18 +1796,7 @@ describe('Pełny obieg zamówienia ZK', () => {
     expect(bc.calls).toEqual([])
     expect(dopisaneNumery()).toBe(1)
     expect(await zapisyNumeru()).toHaveLength(1)
-    expect(fk.zadania.filter(x => x.metoda === 'POST').map(x => x.sciezka)).toEqual(['/warehouse_documents.json', '/invoices.json', '/warehouse_documents.json'])
-    expect(fk.zadania.filter(x => x.metoda === 'DELETE')).toEqual([{ metoda: 'DELETE', sciezka: `/warehouse_documents/${resId}.json` }])
-    expect(fk.faktury).toHaveLength(1)
-    expect(fk.linki).toHaveLength(1)
-    expect(fk.wysylki).toBe(1)
-    expect(await db.fakturowniaDokument.findMany({ where: { orderId }, select: { id: true } })).toEqual([{ id: dokument.id }])
-    expect(await obieg.rez()).toMatchObject({ docId: resId, stan: 'ZWOLNIONA' })
-    expect(await obieg.wydane()).toEqual(rozchody)
-    expect(await db.printJob.findMany({ where: { orderIds: { has: orderId } }, select: { id: true, status: true } })).toEqual([{ id: printId, status: 'OK' }])
-    expect(await druk.kolejka()).toEqual({ zlecenia: [] })
-    expect(await stockOf(db, obieg.productId)).toMatchObject({ physical: 8, reserved: 0 })
-    await expectInvariants(db)
+    await potwierdzDomknietyObiegShipx(obieg, { resId, dokumentId: dokument.id, rozchody, printId, druk })
     zapiszWynikProby(scenariusz, 'zaliczony', { ...identyfikatory, stockMovementId: rozchody[0]!.id })
   }, 60_000)
 

@@ -503,7 +503,7 @@ describe('zwroty klientów z Allegro (customer-returns, tylko odczyt)', () => {
     const o = await db.order.findUniqueOrThrow({ where: { id } })
     const strona = JSON.parse(JSON.stringify(NAGRANE_ZWROTY).replace('ORDER-PLACEHOLDER', o.externalId)) as typeof NAGRANE_ZWROTY
     const { items } = allegroReturnsFromApi(strona.customerReturns)
-    const reader: ReturnReader = { listCustomerReturns: async (_od: Date, kursor: string | null) => ({ items: kursor ? [] : items, unreadable: [], nextCursor: kursor ? null : null }) }
+    const reader: ReturnReader = { listCustomerReturns: async (_od: Date, kursor: string | null) => ({ items: kursor ? [] : items, unreadable: [], nextCursor: null }) }
     const acc = { channel: 'ALLEGRO' as const, channelAccountId: 'allegro' }
     const s1 = await wczytajZwroty(db, acc, reader, { praca: true, od: T0, now: at(M) })
     expect(s1).toMatchObject({ przeczytane: 2, nowe: 1, pominiete: 1 })

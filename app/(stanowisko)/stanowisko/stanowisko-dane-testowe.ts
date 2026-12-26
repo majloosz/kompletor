@@ -1,0 +1,33 @@
+import type { ZamowienieEkranu } from './akcje'
+
+export const zamowienie = (id: string, extra: Partial<ZamowienieEkranu> = {}): ZamowienieEkranu =>
+  ({
+    id,
+    channel: 'WOO',
+    channelAccountId: 'konto-test',
+    numer: `TEST ${id}`,
+    numerKarty: null,
+    kodZamowienia: null,
+    tryb: 'CIEN',
+    kanal: 'Sklep testowy',
+    status: 'NOWE',
+    carrier: null,
+    przewoznik: 'Kurier testowy',
+    metodaDostawy: null,
+    shippingModule: null,
+    przewoznikRecznie: false,
+    dataZamowienia: new Date('2026-12-01T10:00:00Z'),
+    komentarzKlienta: null,
+    uwagiBiura: null,
+    doWyjasnienia: null,
+    kartaNieaktualna: false,
+    maBrak: false,
+    brakujace: [],
+    czekaNaTowar: false,
+    przedsprzedaz: false,
+    tylkoBezStanu: false,
+    pozycjeBezStanu: [],
+    pozycje: [{ klucz: `l-${id}:p-${id}`, orderLineId: `l-${id}`, productId: `p-${id}`, nazwa: `Produkt testowy ${id}`, dopisek: null, sku: `SKU-${id}`, lokalizacja: null, ilosc: 2, jednostka: 'szt', zdjecie: null }],
+    koszyk: null,
+    ...extra,
+  })

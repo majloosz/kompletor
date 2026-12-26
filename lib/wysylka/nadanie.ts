@@ -1085,10 +1085,6 @@ async function formatEtykiety(db: Db, s: Shipment): Promise<LabelFormat> {
   return r?.config['formatEtykiety'] === 'ZPL' ? 'ZPL' : 'PDF'
 }
 
-async function adapterPrzesylki(db: Db, s: Shipment, deps: DepsNadania): Promise<ChannelAdapter & ShipmentCreator> {
-  return adapterDlaPrzesylki(db, s, deps)
-}
-
 /** Adapter, którym utworzono przesyłkę (reguła przewoźnika zamówienia); także do śledzenia przesyłki. */
 export async function adapterDlaPrzesylki(db: Db, s: Shipment, deps: DepsNadania): Promise<ChannelAdapter & ShipmentCreator> {
   // dodatkowa przesyłka: moduł z reguły wybranej przy jej dodaniu, nie z reguły zamówienia
@@ -1121,7 +1117,7 @@ export async function pobierzEtykiete(db: Db, shipmentId: string, deps: DepsNada
   if (s.labelError === ETYKIETA_USUNIETA) return { blad: 'Dane klienta tego zamówienia zostały usunięte: etykiety nie pobieramy ponownie.' }
   let adapter: ChannelAdapter & ShipmentCreator
   try {
-    adapter = deps.adapter ?? (await adapterPrzesylki(db, s, deps))
+    adapter = deps.adapter ?? (await adapterDlaPrzesylki(db, s, deps))
   } catch (e) {
     const m = `Etykieta niedostępna: ${krotko(e instanceof Error ? e.message : String(e))}`
     await db.shipment.update({ where: { id: s.id }, data: { labelError: m } })
@@ -1179,7 +1175,7 @@ export async function sprawdzPrzesylke(db: Db, shipmentId: string, o: { userId: 
   if (s.state !== 'NIEJEDNOZNACZNA' && !zawieszona) return { wynik: 'NADAL_NIEJASNE', komunikat: s.state === 'TWORZENIE' ? 'Przesyłka właśnie powstaje: odśwież za chwilę.' : 'Tej przesyłki nie trzeba sprawdzać.' }
   let adapter: ChannelAdapter & ShipmentCreator
   try {
-    adapter = await adapterPrzesylki(db, s, deps)
+    adapter = await adapterDlaPrzesylki(db, s, deps)
   } catch (e) {
     return { wynik: 'NADAL_NIEJASNE', komunikat: krotko(e instanceof Error ? e.message : String(e)) }
   }
@@ -1422,7 +1418,7 @@ export async function rozstrzygnijRecznie(db: Db, shipmentId: string, r: Rozstrz
   if (dubel) return { wynik: 'ODMOWA', komunikat: dubel }
   let adapter: ChannelAdapter & ShipmentCreator
   try {
-    adapter = await adapterPrzesylki(db, s, deps)
+    adapter = await adapterDlaPrzesylki(db, s, deps)
   } catch (e) {
     return { wynik: 'ODMOWA', komunikat: krotko(e instanceof Error ? e.message : String(e)) }
   }
@@ -1490,7 +1486,7 @@ export async function anulujPrzesylke(db: Db, shipmentId: string, o: { userId: s
   if (odmowaTrybu) return { wynik: 'ODMOWA', komunikat: odmowaTrybu }
   let adapter: ChannelAdapter & ShipmentCreator
   try {
-    adapter = await adapterPrzesylki(db, s, deps)
+    adapter = await adapterDlaPrzesylki(db, s, deps)
   } catch (e) {
     return { wynik: 'BLAD', komunikat: krotko(e instanceof Error ? e.message : String(e)) }
   }

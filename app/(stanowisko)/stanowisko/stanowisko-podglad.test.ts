@@ -7,38 +7,8 @@ import { createElement as h } from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WynikAkcji, ZamowienieEkranu } from './akcje'
-
-const zamowienie = (id: string, extra: Partial<ZamowienieEkranu> = {}): ZamowienieEkranu =>
-  ({
-    id,
-    channel: 'WOO',
-    channelAccountId: 'konto-test',
-    numer: `TEST ${id}`,
-    numerKarty: null,
-    kodZamowienia: null,
-    tryb: 'CIEN',
-    kanal: 'Sklep testowy',
-    status: 'NEW',
-    carrier: null,
-    przewoznik: 'Kurier testowy',
-    metodaDostawy: null,
-    shippingModule: null,
-    przewoznikRecznie: false,
-    dataZamowienia: new Date('2026-12-01T10:00:00Z'),
-    komentarzKlienta: null,
-    uwagiBiura: null,
-    doWyjasnienia: null,
-    kartaNieaktualna: false,
-    maBrak: false,
-    brakujace: [],
-    czekaNaTowar: false,
-    tylkoBezStanu: false,
-    pozycjeBezStanu: [],
-    pozycje: [{ klucz: `l-${id}:p-${id}`, orderLineId: `l-${id}`, productId: `p-${id}`, nazwa: `Produkt testowy ${id}`, dopisek: null, sku: `SKU-${id}`, lokalizacja: null, ilosc: 2, jednostka: 'szt', zdjecie: null }],
-    koszyk: null,
-    ...extra,
-  }) as unknown as ZamowienieEkranu
+import type { WynikAkcji } from './akcje'
+import { zamowienie } from './stanowisko-dane-testowe'
 
 const blokada = (id: string, komunikat: string, czerwona: boolean): WynikAkcji => ({
   typ: 'blokada',

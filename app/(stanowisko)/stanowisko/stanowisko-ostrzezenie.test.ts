@@ -9,37 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WynikAkcji, ZamowienieEkranu } from './akcje'
 import type { StanNadania } from '@/app/(panel)/zamowienia/[id]/akcje-przesylka'
 import { ETYKIETA_ODLOZONA, POWOD_WSTRZYMANIA_ODLOZONEJ } from '@/lib/wysylka/druk-paczki'
-
-const zamowienie = (id: string, extra: Partial<ZamowienieEkranu> = {}): ZamowienieEkranu =>
-  ({
-    id,
-    channel: 'WOO',
-    channelAccountId: 'konto-test',
-    numer: `TEST ${id}`,
-    numerKarty: null,
-    kodZamowienia: null,
-    tryb: 'CIEN',
-    kanal: 'Sklep testowy',
-    status: 'NEW',
-    carrier: null,
-    przewoznik: 'Kurier testowy',
-    metodaDostawy: null,
-    shippingModule: null,
-    przewoznikRecznie: false,
-    dataZamowienia: new Date('2026-12-01T10:00:00Z'),
-    komentarzKlienta: null,
-    uwagiBiura: null,
-    doWyjasnienia: null,
-    kartaNieaktualna: false,
-    maBrak: false,
-    brakujace: [],
-    czekaNaTowar: false,
-    tylkoBezStanu: false,
-    pozycjeBezStanu: [],
-    pozycje: [{ klucz: `l-${id}:p-${id}`, orderLineId: `l-${id}`, productId: `p-${id}`, nazwa: `Produkt testowy ${id}`, dopisek: null, sku: `SKU-${id}`, lokalizacja: null, ilosc: 2, jednostka: 'szt', zdjecie: null }],
-    koszyk: null,
-    ...extra,
-  }) as unknown as ZamowienieEkranu
+import { zamowienie } from './stanowisko-dane-testowe'
 
 const KOMUNIKAT = 'Zamówienie zmieniło się po wydruku karty: pakuj według ekranu, nie według kartki.'
 let tryb: 'CIEN' | 'PRACA' = 'CIEN'
@@ -698,7 +668,9 @@ describe('stanowisko: utrata połączenia podczas skanowania', () => {
       await przerwij(serwer, status)
       for (const t of ['Nie spakowano', 'Spakowano', 'Wszystko w koszyku']) expect(przycisk(t)?.disabled, t).toBe(true)
       for (const t of ['Wyczyść', 'Cofnij']) expect(przycisk(t)?.disabled, t).toBe(false)
-      expect([...document.querySelectorAll<HTMLButtonElement>('.st-poz-ster button')].every((b) => b.disabled)).toBe(true)
+      const liczniki = [...document.querySelectorAll<HTMLButtonElement>('li.st-poz .st-poz-ster button')]
+      expect(liczniki).toHaveLength(6)
+      expect(liczniki.every((b) => b.disabled)).toBe(true)
       expect(kontener.textContent).toContain('Działają tylko „Cofnij” i „Wyczyść”: zmiana od razu na ekranie, zapis po powrocie połączenia.')
       nicNieNadano()
     })
