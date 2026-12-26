@@ -160,7 +160,7 @@ jobs:
           bash scripts/ci/zmierz-etap.sh "Zwykła integracja" npm run test:integration -- --shard=${{ matrix.grupa }}/${{ strategy.job-total }}
 
       - name: Cache kompilacji Next.js
-        if: matrix.grupa == 3
+        if: matrix.grupa == 2
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
@@ -170,7 +170,7 @@ jobs:
 
       # Sprawdzanie typów w `next build` potrzebuje więcej sterty niż domyślny limit Node (jak w Dockerfile).
       - name: Build panelu
-        if: matrix.grupa == 3
+        if: matrix.grupa == 2
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: bash scripts/ci/zmierz-etap.sh "Build panelu (next build)" npm run build
