@@ -23,16 +23,18 @@ describe('harmonogram workera z env', () => {
   })
 
   // CIEN_ODCZYT=0 wyłącza odczyt zamówień z kanałów i porównanie z BL (dane osobowe) na serwerze
-  it('CIEN_ODCZYT: puste/1 = cień w harmonogramie, 0 = bez cien-*, reszta rdzenia zostaje', () => {
+  it('CIEN_ODCZYT: puste/1 = cień w harmonogramie, 0 wyłącza też odczyt zwrotów', () => {
     const kinds = (env: Record<string, string | undefined>) => harmonogramZEnv(env).map((h) => h.kind)
     for (const on of [{}, { CIEN_ODCZYT: '' }, { CIEN_ODCZYT: '1' }, { CIEN_ODCZYT: ' 1 ' }]) {
       expect(kinds(on)).toContain('cien-zamowienia-planuj')
       expect(kinds(on)).toContain('cien-bl-porownanie')
+      expect(kinds(on)).toContain('zwroty-kanalow')
     }
     const off = kinds({ CIEN_ODCZYT: '0' })
+    expect(off).not.toContain('zwroty-kanalow')
     expect(off.filter((k) => k.startsWith('cien-'))).toEqual([])
     expect(off).toContain('rdzen-propagacja-cien') // propagacja stanów to rdzeń, nie odczyt zamówień
-    expect(off).toEqual(HARMONOGRAM_RDZENIA.map((h) => h.kind).filter((k) => !k.startsWith('cien-')))
+    expect(off).toEqual(HARMONOGRAM_RDZENIA.map((h) => h.kind).filter((k) => !k.startsWith('cien-') && k !== 'zwroty-kanalow'))
     expect(kinds({ CIEN_ODCZYT: '0', KATALOG_IMPORT_CO_GODZIN: '24' })).toContain('import-katalogu')
   })
 

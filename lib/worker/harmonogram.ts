@@ -94,10 +94,11 @@ export const HARMONOGRAM_RDZENIA: ScheduleEntry[] = [
 
 const MIN_GODZIN = 1
 
-/** Rodzaje zadań cienia zamówień, które czytają zamówienia (dane osobowe) z kanałów i z BL. */
+/** Rodzaje zadań cienia zamówień, które czytają zamówienia i zwroty z kanałów i z BL. */
 export const ZADANIA_CIENIA: readonly string[] = [
   'cien-zamowienia-planuj',
   POLL_JOB,
+  ZWROTY_KANALOW_JOB,
   'cien-bl-porownanie',
   'cien-bl-faktury',
   'cien-sprzedaz-dnia',
