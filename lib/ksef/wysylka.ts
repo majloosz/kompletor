@@ -552,7 +552,7 @@ async function rozstrzygnij(
     if (!(await zapisz({ status: 'ODRZUCONA', lastError: o.message.slice(0, 1000), przyczyna: 'KSEF_ODMOWA', wysylkaOd: null, sesjaRef: null, fakturaRef: null, invoiceHash: null, probyOdczytu: 0, hasheWyslane: { set: hashe } }))) return przejeta
     return { wynik: 'odrzucona', numer, powod: o.message }
   }
-  const ksefNumer = o.state === 'accepted' ? o.ksefNumber : o.ksefNumber
+  const ksefNumer = o.ksefNumber
   let upo: string | null = null
   try {
     if (o.state === 'accepted') upo = await downloadInvoiceUpo(transport, sesjaRef, fakturaRef)
