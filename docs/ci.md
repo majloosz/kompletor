@@ -11,6 +11,8 @@ W [przebiegu przed zmianą](https://github.com/majloosz/kompletor/actions/runs/5
 Pełny poziom dzieli pliki przez Vitest `--shard` na cztery grupy. Każda ma własny runner i serwer Postgres.
 W obrębie grupy testy nadal działają kolejno, bo resetują bazę i zmieniają role. Każda grupa migruje bazę
 testową w `tests/global-setup.ts`. Grupa 3 sprawdza dryf schematu i migracje na czystej bazie. Grupa 2 buduje panel po swoich testach.
+Przy czterech grupach `vitest.config.mts` przydziela dwa długie pliki do lżejszych grup.
+Testy `fakturownia-obieg` trafiają do grupy 2, a `obieg-zamowienia` do grupy 4. Pozostałe pliki dzieli Vitest.
 Wymagany check `pelny` zbiera wyniki wszystkich grup. Awaria jednej grupy nie przerywa pozostałych.
 
 `npm ci --prefer-offline` korzysta z cache npm z `setup-node`. Audyt działa w osobnym jobie CI.
